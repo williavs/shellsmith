@@ -1,0 +1,52 @@
+// What a part is, so it can be given the right opening and place when it is added: guessed from its name, measured off its shape.
+import * as THREE from 'three';
+import type { Spot } from './state';
+
+// ponytail: what a part is, guessed from its name, first match wins. The opening is one click to change, and changing it moves the part.
+// Tag the shelf index by hand if the guesses annoy.
+const WANTS: [RegExp, Spot][] = [
+  [/batter|mah\b|coin ?cell|cr2032/i, {}],                                                                       // hidden away
+  [/speaker|buzzer/i, { port: -4 }],                                                                             // behind a grill
+  [/\bmic\b|microphone|sensor audio/i, { port: 2 }],
+  [/wroom|wrover|esp-12|^rf module|sipeed|coral/i, {}],                                                          // a bare radio / compute module: no socket of its own
+  [/slide|js20\d/i, { port: -3 }],                                                                              // a slide switch's lever comes out through a wall (before 'switch' makes it a knob)
+  [/encoder|rotary|joystick|thumbstick|gamepad|potentiometer|neopot|neoslider|button|pb86|trellis|toggle|tactile|trackball/i, { stem: 0 }],             // stands up through the top
+  [/(tft|oled|e-?ink|display|segment|alphanum|lcd|8x8.*matrix).*(wing|bonnet|backpack)|pyportal|pybadge|pygamer|edgebadge|magtag|funhouse|hallowing|clue\b/i, { port: -1 }],                           // a display on a wing is still a display
+  [/wing|bff|cowbell|bonnet|backpack/i, {}],                                                                     // rides on another board: no socket of its own
+  [/slide switch|jack|usb|charger|micro ?sd|hdmi|mag connector|kb2040|pico|teensy|trinke|qt ?py|itsybitsy|feather|huzzah|metro|gemma|playground|grand central|matrix portal|esp32|rp2040|rp2350|nrf52|powerboost|rj45|rj11|dvi|barrel/i, { port: -3 }],   // plugs in through a wall
+  [/tft|oled|e-?ink|epaper|display|matrix|segment|lcd|neopixel|neoring|jewel/i, { port: -1 }],                    // seen through a window
+];
+// bare connectors, whose solder lugs and pins fool the shape test: the end looked at in the file
+const ENDS: Record<string, number> = { '3692 TRS Jack': -2, '805 slide switch': -8 };
+/** What a part wants by its kind: its opening, or that it stands up through the top. A socket's end and a knob's stem are read off its
+ *  shape; a knob is also turned stem up, whichever way its file was drawn. */
+export function wants(name: string, geo: THREE.BufferGeometry): Spot {
+  const w = WANTS.find(([re]) => re.test(name))?.[1] ?? {};
+  return w.port === -3 ? { port: ENDS[name] ?? nose(geo) } : w.stem === 0 ? { stem: stand(geo) } : w;
+}
+/** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
+ *  everything from that end down to there spans (as shares, lower axis first). */
+function run(geo: THREE.BufferGeometry, axis: number, sign: number, narrow: (shares: number[]) => boolean) {
+  const p = geo.attributes.position, b = geo.boundingBox!, size = b.getSize(new THREE.Vector3()), edge = (sign > 0 ? b.max : b.min).getComponent(axis);
+  const sides = [0, 1, 2].filter(a => a !== axis), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+  for (const i of Array.from({ length: p.count }, (_, i) => i).sort((i, j) => sign * (p.getComponent(j, axis) - p.getComponent(i, axis)))) {
+    sides.forEach((a, n) => { lo[n] = Math.min(lo[n], p.getComponent(i, a)); hi[n] = Math.max(hi[n], p.getComponent(i, a)); });
+    if (!narrow(sides.map((a, n) => (hi[n] - lo[n]) / size.getComponent(a)))) return Math.abs(edge - p.getComponent(i, axis));
+  }
+  return 0;
+}
+/** Turn a knob or stick stem up, and say where its stem starts (in its own frame). The stem is the end that stays narrow longest:
+ *  under a third of the footprint (pins and lugs are spread out, so they do not count). Under 3 mm of it is no stem: it stays as it lies. */
+function stand(geo: THREE.BufferGeometry) {
+  const [long, axis, sign] = [0, 1, 2].flatMap(axis => [1, -1].map(sign => [run(geo, axis, sign, ([u, w]) => u * w < 1 / 3), axis, sign])).sort((a, b) => b[0] - a[0])[0];
+  if (long < 3) return geo.boundingBox!.max.z;
+  if (axis === 0) geo.rotateY(-sign * Math.PI / 2); else if (axis === 1) geo.rotateX(sign * Math.PI / 2); else if (sign < 0) geo.rotateX(Math.PI);
+  return geo.boundingBox!.max.z - long;
+}
+/** Which end of a part its socket is on: a plug, thread or lever stands out past the board's edge, so it is the end that stays under
+ *  0.8 of the width longest, seen from above. -3 when no end does for half a mm. */
+function nose(geo: THREE.BufferGeometry) {
+  const size = geo.boundingBox!.getSize(new THREE.Vector3()), long = size.x >= size.y ? 0 : 1;
+  const [far, port] = [[long, 1, -2], [long, -1, -3], [1 - long, 1, -7], [1 - long, -1, -8]].map(([axis, sign, port]) => [run(geo, axis, sign, ([across]) => across < 0.8), port]).sort((a, b) => b[0] - a[0])[0];
+  return far < 0.5 ? -3 : port;
+}

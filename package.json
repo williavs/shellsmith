@@ -1,0 +1,21 @@
+{
+  "name": "kbgen",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node test.ts"
+  },
+  "dependencies": {
+    "manifold-3d": "3.5.5",
+    "occt-import-js": "0.0.23",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/three": "0.187.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

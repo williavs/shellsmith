@@ -1,0 +1,101 @@
+// Where a part goes when it is added: the cheapest place that gives it what it wants (kind.ts says what that is).
+import * as THREE from 'three';
+import { SWITCHES, type Key } from './geom';
+import { S, parts, type Spot } from './state';
+
+export const OUT = [-2, -3, -7, -8];                              // openings out through a wall: past the long side's two ends, past the short side's two
+const RAISE = 1000;                                               // one mm of extra case height costs as much as this many mm2 of extra outline: a flat board stays flat
+const STEP = 3, WIRE = 5;                                         // WIRE: a mm further from the first part (the controller, in a setup) costs this many mm2: everything wires back to it
+
+type P = [number, number];
+const cross = (o: P, a: P, b: P) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+/** The area of the convex hull of some points. */
+function hullArea(pts: P[]) {
+  const s = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]), h: P[] = [];
+  for (const half of [s, [...s].reverse()]) { const from = h.length; for (const q of half) { while (h.length - from >= 2 && cross(h[h.length - 2], h[h.length - 1], q) <= 0) h.pop(); h.push(q); } h.pop(); }
+  return h.reduce((a, q, i) => a + cross([0, 0], q, h[(i + 1) % h.length]), 0) / 2;
+}
+const boxOf = (mesh: THREE.Mesh) => (mesh.updateMatrix(), new THREE.Box3().copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrix));
+const corners = (x: number, y: number, w: number, h: number): P[] => [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2]];
+/** Does the rectangle w x h at (x, y) reach within (hx, hy) of the key's centre, measured in the key's own turned frame? */
+function over(k: Key, x: number, y: number, w: number, h: number, hx: number, hy: number) {
+  const n = Math.hypot(k.m[0], k.m[1]), c = k.m[0] / n, s = k.m[1] / n, dx = x - k.x, dy = y - k.y;
+  return Math.abs(c * dx + s * dy) < (Math.abs(c) * w + Math.abs(s) * h) / 2 + hx && Math.abs(c * dy - s * dx) < (Math.abs(s) * w + Math.abs(c) * h) / 2 + hy;
+}
+
+/** Is this part under a keycap (its plan within a cap's half width + 1 of a key's centre, in the key's own turned frame)? */
+export function underKeys(mesh: THREE.Mesh) {
+  const b = boxOf(mesh), pitch = S.p.pitch, x = (b.min.x + b.max.x) / 2, y = (b.min.y + b.max.y) / 2, w = b.max.x - b.min.x, h = b.max.y - b.min.y;
+  return S.last!.keys.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1));
+}
+
+/** Put the part where it belongs. With a seat (`to`, a board's own place for its controller or jack) it takes that. Otherwise every
+ *  place round and under the keys is priced: what it adds to the outline (the growth of the hull round keys and parts, so a bay between
+ *  them is free), what it adds to the height and how far it is from the controller, and the cheapest wins, the furthest back among equals. So on a tented case a board
+ *  goes under the keys, where there is height already, and on a flat one beside them. What opens through the top (a display, a light,
+ *  a knob) is never under a key or in front of one; what opens through a wall is turned to face the back with nothing behind it. */
+export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem }: Spot) {
+  const box = mesh.geometry.boundingBox!, size = box.getSize(new THREE.Vector3()), keys = S.last!.keys, pitch = S.p.pitch;
+  const M = new THREE.Matrix4().fromArray(S.last!.plate), v = new THREE.Vector3();
+  const body = (SWITCHES[S.p.sw].hole + 2) / 2 + 1, deep = S.p.plate + SWITCHES[S.p.sw].below, edge = pitch / 2 + S.p.gap + 0.6 + S.p.wall;   // edge: from a key's centre to the outside of the wall behind it
+  // how high it can hang under some keys: 1 mm under the switches, each as deep as it reaches when it leans in a bowl
+  const hang = (under: Key[]) => Math.min(...under.map(k => k.m[14] - deep * k.m[10] - 9 * Math.sqrt(1 - k.m[10] ** 2))) - 1 - box.max.z;
+  const room = (at: P[], z: number) => Math.min(...at.map(([a, b]) => v.set(a, b, z + box.min.z).applyMatrix4(M).z));   // how far off the floor it would hang there, as the case stands
+  const wall = OUT.includes(port), shows = stem !== undefined || top !== undefined || !!port && !wall;
+  const beside = stem !== undefined ? -S.p.plate - 0.5 - stem : (top ?? (shows ? -1 : -S.p.plate - 1)) - box.max.z;   // a knob's body under the plate, its stem up through it
+  const onX = (port > -4) === (size.x > size.y), sign = port === -2 || port === -7 ? 1 : -1, long = onX ? size.x : size.y, wide = onX ? size.y : size.x;
+  const face = wall ? onX ? sign * Math.PI / 2 : sign > 0 ? 0 : Math.PI : 0;                                         // a wall opening looks at the back wall
+
+  if (S.p.mode === 'box' && !to) {                                  // an enclosure has no keys: parts go in a row, left to right, backs on one line, on a 2 mm seat
+    // after the ones before it, so laying them all out again goes in order
+    const i = parts.findIndex(q => q.mesh === mesh), others = (i < 0 ? parts : parts.slice(0, i)).map(q => boxOf(q.mesh)), turned = Math.abs(Math.sin(face)) > 0.5, w = turned ? size.y : size.x, h = turned ? size.x : size.y;
+    mesh.rotation.set(0, 0, face);
+    mesh.position.set(others.length ? Math.max(...others.map(o => o.max.x)) + 4 + w / 2 : 0, -h / 2, 2 - box.min.z);
+    return;
+  }
+
+  if (to) {                                                         // a seat it was given: beside the keys it sits just under the plate, under them it hangs below the switches
+    // its footprint is the catalog part's, not the board's own: where a corner would foul a switch it moves toward the other half, up to 14 mm
+    const [x0, y, turn] = to, w = turn ? long : wide, h = turn ? wide : long, ends = (x: number) => [...corners(x, y, w, h), [x, y] as P];
+    const fouls = (at: P[]) => at.some(([a, b]) => keys.some(k => Math.abs(k.x - a) < body && Math.abs(k.y - b) < body));
+    // on its own PCB (a 4th number: how high over the board) it is soldered where the footprint is and does not shift: on the board beside
+    // the keys; under them it hangs below the switches' pins like any part there
+    let x = x0;
+    if (to[3] === undefined && !fouls([[x, y]])) while (fouls(ends(x)) && x > x0 - 14) x--;
+    mesh.rotation.set(0, 0, face + turn * Math.PI / 2);
+    const under = fouls(ends(x)), onBoard = to[3] !== undefined && !under;
+    mesh.position.set(x, y, under ? hang(keys.filter(k => ends(x).some(([a, b]) => Math.hypot(k.x - a, k.y - b) < pitch * 1.2))) : onBoard ? -SWITCHES[S.p.sw].pcb! + to[3] - box.min.z : beside);
+    return;
+  }
+
+  const rest = parts.filter(q => q.mesh !== mesh), others = rest.map(q => boxOf(q.mesh));
+  // the way out of every socket already placed stays clear: its box, run 30 mm on the way it faces
+  const ways = rest.filter(q => OUT.includes(q.port)).map(q => {
+    const g = q.mesh.geometry.boundingBox!.getSize(new THREE.Vector3()), x = (q.port > -4) === (g.x > g.y), s = q.port === -2 || q.port === -7 ? 30 : -30, b = boxOf(q.mesh);
+    return b.union(b.clone().translate(new THREE.Vector3(x ? s : 0, x ? 0 : s, 0).applyQuaternion(q.mesh.quaternion)));
+  });
+  const taken = (x: number, y: number, w: number, h: number) => [...others, ...ways].some(o => o.min.x < x + w / 2 + 1 && o.max.x > x - w / 2 - 1 && o.min.y < y + h / 2 + 1 && o.max.y > y - h / 2 - 1);
+  const have: P[] = [...keys.flatMap(k => corners(k.x, k.y, (k.w ?? 1) * pitch, (k.h ?? 1) * pitch)), ...others.flatMap(o => corners((o.min.x + o.max.x) / 2, (o.min.y + o.max.y) / 2, o.max.x - o.min.x, o.max.y - o.min.y))], area = hullArea(have);
+  const xs = keys.map(k => k.x), ys = keys.map(k => k.y);
+  const hub = others[0]?.getCenter(new THREE.Vector3());
+  let best: number[] | undefined;
+  for (const turn of wall ? [0] : [0, 1]) {
+    const w = wall ? wide : turn ? size.y : size.x, h = wall ? long : turn ? size.x : size.y;
+    for (let x = Math.min(...xs) - pitch - w; x <= Math.max(...xs) + pitch + w; x += STEP) {
+      const lane = keys.filter(k => over(k, x, 0, w, 1e4, body, 0)), back = Math.max(...lane.map(k => k.y));       // the keys it is level with, across
+      // through a wall: under the keys with its end level with the wall's outside, or wholly behind them; beside them, anywhere
+      const rows = wall && lane.length ? [back + edge - h / 2, back + body + h / 2 + 0.5] : Array.from({ length: Math.ceil((Math.max(...ys) - Math.min(...ys) + 2 * (pitch + h)) / STEP) }, (_, i) => Math.min(...ys) - pitch - h + i * STEP);
+      for (const y of rows) {
+        if (taken(x, y, w, h) || wall && taken(x, y + 500, w, 1000 - h)) continue;                                  // on another part, or one stands between it and the back wall
+        const under = keys.filter(k => over(k, x, y, w, h, body, body));
+        if (shows && (under.length || lane.some(k => k.y > y) || keys.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1)))) continue;   // clear of the caps too, and never in front of a key: that is where the hand rests
+        const z = under.length ? hang(keys.filter(k => over(k, x, y, w, h, pitch * 0.7, pitch * 0.7))) : beside, off = room(corners(x, y, w, h), z);
+        const cost = RAISE * Math.max(0, 1 - off) + hullArea([...have, ...corners(x, y, w, h)]) - area - 0.01 * y + (hub ? WIRE * Math.hypot(x - hub.x, y - hub.y) : 0);
+        if (cost < (best?.[4] ?? Infinity)) best = [x, y, z, turn, cost];
+      }
+    }
+  }
+  if (!best) return;                                                // ponytail: nowhere at all cannot happen while the search runs past the keys on every side
+  mesh.rotation.set(0, 0, face + best[3] * Math.PI / 2);
+  mesh.position.set(best[0], best[1], best[2]);
+}

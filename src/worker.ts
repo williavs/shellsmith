@@ -1,0 +1,31 @@
+// Geometry off the main thread: the page stays at full frame rate while a slider is dragged.
+import Module from 'manifold-3d';
+import wasm from 'manifold-3d/manifold.wasm?url';
+import { build, keycaps, type Params, type Part } from './geom';
+import { box } from './box';
+import { coupon } from './coupon';
+import { mark, release, track } from './gc';
+
+const ready = Module({ locateFile: () => wasm }).then(m => (m.setup(), track(m), m));
+const hulls = new Map<number, Part['hull']>();
+
+type Ask = { coupon?: number; n: number; p: Params; parts: Part[]; caps?: Parameters<typeof keycaps>[2]; blanks?: Parameters<typeof keycaps>[1] };
+onmessage = async (e: MessageEvent<Ask>) => {
+  await ready;
+  const from = mark();
+  try { await answer(e.data); } finally { release(from, hulls.values()); }        // the meshes are posted; the solids behind them go
+};
+async function answer(d: Ask) {
+  if (d.coupon !== undefined) { postMessage({ coupon: coupon(await ready, d.coupon) }); return; }
+  if (d.caps) { const { body, ink } = keycaps(await ready, d.blanks!, d.caps); postMessage({ printed: { body, ink } }); return; }
+  const { n, p, parts } = d, t = performance.now();
+  try {
+    for (const q of parts) q.hull = hulls.get(q.id);
+    const m = await ready, half = (not: number) => { const { solid, base, hinged, board, ...r } = build(m, p, parts.filter(q => q.side !== not)); return r; };
+    const r = p.mode === 'box' ? (({ solid, base, parts: placed, ...r }) => r)(box(m, p, parts)) : half(2), left = p.mode !== 'box' && parts.some(q => q.side) ? half(1) : undefined;   // an enclosure is one piece, no halves       // the left half is the right one mirrored, unless a part sits in one half only
+    for (const q of parts) hulls.set(q.id, q.hull);
+    postMessage({ n, ...r, left, ms: performance.now() - t }, { transfer: [r, left].flatMap(h => h ? [h.body.pos.buffer, h.body.idx.buffer, h.bottom.pos.buffer, h.bottom.idx.buffer] : []) });
+  } catch (err) {
+    postMessage({ n, error: String(err) });
+  }
+}

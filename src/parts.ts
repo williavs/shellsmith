@@ -1,0 +1,174 @@
+// Parts: any STEP file (yours, or one off the shelf) and lights, placed in the plate frame so they ride with the plate when it tents.
+// The STEP reader (7 MB) loads on the first part.
+import * as THREE from 'three';
+import { SWITCHES } from './geom';
+import { onBuilt, rebuild } from './build';
+import { $, S, first, parts, saved, type Placed, type Spot } from './state';
+import { wants } from './kind';
+import { OUT, spot, underKeys } from './spot';
+import { faceUp } from './openings';
+import { camera, canvas, draw, gizmo, glass, paint, plate } from './view';
+
+const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
+const partPaint = paint(0xffffff, { vertexColors: true });
+gizmo.addEventListener('dragging-changed', e => { if (!e.value) rebuild(); });
+// an enclosure hangs a display (any part opening upward) against its ceiling: the part on screen goes where the case put it
+onBuilt.push(r => { for (const [id, z] of r.lifts ?? []) { const q = parts.find(q => q.id === id); if (q) q.mesh.position.z = z; } draw(); });
+// a part that shows through the top (a light, a display, a grill) is never under a keycap: when the layout puts keys over one (a new board, a
+// moved thumb cluster) it finds a new place. Once per build: one that finds nowhere better stays, and the case warns about it
+onBuilt.push(() => {
+  if (S.p.mode === 'box' || S.picked) return;                    // not while it is in hand: dragging it is the person's call
+  const moved = parts.filter(q => (faceUp(q.port) || q.stem !== undefined) && underKeys(q.mesh) && (spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }), !underKeys(q.mesh)));
+  if (moved.length) rebuild();
+});
+let reader: ReturnType<typeof import('occt-import-js')['default']> | undefined, ids = 0;
+
+async function addStep(file: File, opt: Spot = {}) {
+  stat.textContent = `Reading ${file.name}…`;
+  const [{ default: occt }, { default: wasm }] = await Promise.all([import('occt-import-js'), import('occt-import-js/dist/occt-import-js.wasm?url')]);
+  const res = (await (reader ??= occt({ locateFile: () => wasm }))).ReadStepFile(new Uint8Array(await file.arrayBuffer()), null);
+  if (!res.success || !res.meshes.length) { warn.textContent = `${file.name} did not read as a STEP file.`; return; }
+  let at = 0;
+  const idx = res.meshes.flatMap(g => { const o = at; at += g.attributes.position.array.length / 3; return g.index.array.map(i => i + o); });
+  const tint = res.meshes.flatMap(g => { const c = g.color ?? [0.25, 0.55, 0.42]; return Array.from({ length: g.attributes.position.array.length }, (_, i) => c[i % 3]); });
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(res.meshes.flatMap(g => g.attributes.position.array), 3))
+    .setAttribute('color', new THREE.Float32BufferAttribute(tint, 3)).setIndex(idx);
+  geo.center().computeBoundingBox();
+  const size = geo.boundingBox!.getSize(new THREE.Vector3());
+  if (size.x < size.y && size.x < size.z) geo.rotateY(Math.PI / 2); else if (size.y < size.z) geo.rotateX(Math.PI / 2);    // lie flat: thinnest way up
+  await first;
+  const name = file.name.replace(/\.(step|stp)$/i, '');
+  place(name, new THREE.Mesh(geo, partPaint), { ...wants(name, geo), ...opt });   // what its kind wants, unless it came with an opening or a place of its own
+}
+
+// parts that fix through a panel with a nut: [thread diameter, thread length from tip to shoulder], measured off the catalog STEP
+// (3692: 6.3 thread, 4 long, on an 8 mm body; Adafruit_CAD_Parts, sliced 2026-12-01)
+const MOUNTS: Record<string, number[]> = { '3692 TRS Jack': [6.3, 4] };
+
+function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem }: Spot = {}) {
+  const geo = mesh.geometry;
+  geo.computeBoundingBox();
+  if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem });
+  plate.add(mesh);
+  const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
+  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
+    drop: () => { select(); plate.remove(mesh); geo.dispose(); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
+  parts.push(q);
+  // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
+  const choices = loose ? [['Light: open', port], ['Grill: slots', -4], ['Grill: holes', -5], ['Grill: honeycomb', -6], ['No opening (shines up through clear switches)', 0]] as const : [['No opening', 0], ['Hole, 2 mm', 2], ['Window over the screen', -1], ['Window + clear pane', -9], ['Window, bevelled', -10], ['Grill: slots', -4], ['Grill: holes', -5], ['Grill: honeycomb', -6], ['Wall, end A', -2], ['Wall, end B', -3], ['Wall, side A', -7], ['Wall, side B', -8]] as const;
+  for (const [text, v] of choices) hole.add(new Option(text, String(v)));
+  hole.value = String(port);
+  hole.title = 'An opening out through the case. Hole / window / grill: straight out of the top face of the part, for a mic, display, speaker or fan (flip the part and it opens through the bottom plate). Open end / side: out through the wall past that end or side of the part, with room for a plug: its USB, a jack, a switch lever';
+  for (const [text, v] of [['Both halves', 0], ['Right only', 1], ['Left only', 2]] as const) where.add(new Option(text, String(v)));
+  where.value = String(side);
+  where.className = 'side';
+  where.title = 'Which half gets it: both, or only one (a left-only part is placed here, on the right hand, and shows up mirrored)';
+  where.onclick = e => e.stopPropagation();
+  where.onchange = () => { q.side = +where.value; rebuild(); draw(); };
+  hole.onclick = e => e.stopPropagation();
+  // a new kind of opening is a new place: out through a wall it turns to face one, up through the top it comes out from under the keys
+  // (a light with no opening hides under the keys, under its clear switch)
+  hole.onchange = () => { const was = q.port; q.port = +hole.value; if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem }); rebuild(); draw(); };
+  // the name gets a line to itself (minus the shelf's product number), the controls the line under it
+  const size = geo.boundingBox!.getSize(new THREE.Vector3()).toArray().map(v => v.toFixed(0)).join(' × ');
+  li.append(Object.assign(document.createElement('span'), { textContent: name.replace(/^\d+[-\s]+/, ''), title: `${name}, ${size} mm` }), x, hole, where);
+  li.onclick = () => select(q);
+  x.onclick = e => { e.stopPropagation(); q.drop(); };
+  list.append(li);
+  if (!at) select(q);
+  rebuild();
+}
+
+// lights are openings, not modelled parts: a seat behind a 1 mm face and an opening through it. Only the nominal size is assumed.
+// A round LED is [seat, hole]. A COB filament is [length]: it lies in a 3.6 mm channel under the face and shines through a 1.6 mm slot,
+// narrower than the filament, so it cannot come out the front. ponytail: a filament is taken as 2 mm thick and straight; the bendy ones
+// (nOOds) follow no curve here, and the lengths are the common 3 V ones, not read off a datasheet
+const LIGHTS: Record<string, number[]> = { 'LED 3 mm': [4.2, 3.2], 'LED 5 mm': [6.2, 5.2], 'COB filament 38 mm': [38], 'COB filament 80 mm': [80], 'COB filament 130 mm': [130] };
+const glow = paint(0xffd9a0, { emissive: 0xffb040, emissiveIntensity: 0.6 }), lights = $<HTMLSelectElement>('#lights');
+for (const k of Object.keys(LIGHTS)) lights.add(new Option(k));
+const light = async (name: string, at?: number[], side = 0) => {
+  const [size, hole] = LIGHTS[name];
+  await first;
+  const geo = hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3);
+  place(name, new THREE.Mesh(geo, glow), { port: hole ?? -1, loose: true, top: -1, src: name, at, side });
+};
+lights.onchange = () => { light(lights.value); lights.selectedIndex = 0; };
+function select(q?: Placed) {
+  S.picked = q;
+  list.querySelectorAll('.on').forEach(e => e.classList.remove('on'));
+  q?.li.classList.add('on');
+  q ? gizmo.attach(q.mesh) : gizmo.detach();
+  glass(); draw();
+}
+const mode = $('#mode'), file = $<HTMLInputElement>('#file'), main = $('main');
+mode.onclick = () => { gizmo.setMode(gizmo.mode === 'translate' ? 'rotate' : 'translate'); mode.textContent = gizmo.mode === 'translate' ? 'Move' : 'Turn'; draw(); };
+$('#add').onclick = () => file.click();
+file.onchange = () => { [...file.files!].forEach(f => addStep(f)); file.value = ''; };
+main.ondragover = e => { e.preventDefault(); main.classList.add('drop'); };
+main.ondragleave = () => main.classList.remove('drop');
+main.ondrop = e => { e.preventDefault(); main.classList.remove('drop'); [...e.dataTransfer!.files].filter(f => /\.(step|stp)$/i.test(f.name)).forEach(f => addStep(f)); };
+
+// the held part by hand: arrows nudge it 1 mm the way they point ON SCREEN (shift: 5), page up / down lift it, R turns it a quarter, F flips it over
+const QUARTER = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+/** Slide along the plate, by the plate axis nearest to that screen direction (x: right, y: up). */
+function slide(m: THREE.Mesh, x: number, y: number, by: number) {
+  const want = new THREE.Vector3(x, y, 0).transformDirection(camera.matrixWorld).transformDirection(plate.matrixWorld.clone().invert());
+  const axis = Math.abs(want.x) > Math.abs(want.y) ? 'x' : 'y';
+  m.position[axis] += Math.sign(want[axis]) * by;
+}
+const moves: Record<string, (m: THREE.Mesh, by: number) => void> = {
+  ArrowLeft: (m, by) => slide(m, -1, 0, by), ArrowRight: (m, by) => slide(m, 1, 0, by), ArrowUp: (m, by) => slide(m, 0, 1, by), ArrowDown: (m, by) => slide(m, 0, -1, by),
+  PageUp: (m, by) => { m.position.z += by; }, PageDown: (m, by) => { m.position.z -= by; },
+  r: m => { m.quaternion.premultiply(QUARTER); }, f: m => { m.rotateX(Math.PI); },
+};
+const nudge = (key: string, by = 1) => { if (!S.picked || !moves[key]) return false; moves[key](S.picked.mesh, by); rebuild(); draw(); return true; };
+$('#quarter').onclick = () => nudge('r');
+$('#flip').onclick = () => nudge('f');
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') return select();
+  if (!S.picked || e.target instanceof Element && e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') S.picked.drop(); else if (!nudge(e.key.length === 1 ? e.key.toLowerCase() : e.key, e.shiftKey ? 5 : 1)) return;
+  e.preventDefault();
+});
+
+// the parts shelf, read straight from where each library lives when a part is picked: Adafruit's whole CAD repo (MIT, GitHub), KiCad's 3D
+// library for sockets, power, controls, displays and modules (CC BY-SA 4.0, designs exempt; GitLab's API, which allows a page to fetch it),
+// plus anything in public/local (yours, not shipped). Each index is written by tools/shelf.py
+const title = (path: string) => path.split('/').pop()!.replace(/\.(step|stp)$/i, '');
+/** [index, where a path is fetched from, its name on the shelf]. KiCad names many parts by part number alone, so its family leads ("Display: AG12864E"): that is also what kind.ts reads */
+const SOURCES: [string, (path: string) => string, (path: string) => string][] = [
+  ['local/index.json', p => 'local/' + encodeURI(p), title],
+  ['adafruit.json', p => 'https://raw.githubusercontent.com/adafruit/Adafruit_CAD_Parts/main/' + encodeURI(p), title],
+  ['kicad.json', p => `https://gitlab.com/api/v4/projects/kicad%2Flibraries%2Fkicad-packages3D/repository/files/${encodeURIComponent(p)}/raw?ref=master`, p => `${p.split('/')[0].replace('.3dshapes', '').replace(/_/g, ' ')}: ${title(p)}`],
+];
+const shelf = new Map<string, string>(), catalog = $<HTMLInputElement>('#catalog');
+let stocked: Promise<void> | undefined;
+const stock = () => stocked ??= (async () => {
+  const lists = await Promise.all(SOURCES.map(async ([file, url, named]) =>
+    ((await fetch(import.meta.env.BASE_URL + file).then(r => r.ok ? r.json() : [], () => [])) as (string | [string, ...number[]])[]).map(row => [row].flat() as [string, ...number[]]).map(([path, ...size]) => [named(path), url(path), size.join(' × ')] as const)));
+  for (const [name, url] of lists.flat()) shelf.set(name, url);
+  $('#shelf').append(...lists.flat().map(([name, , size]) => new Option(size && `${size} mm`, name)));   // the index carries each part's size (tools/shelf.py)
+  catalog.placeholder = `Search ${shelf.size} parts…`;
+})();
+export async function fromShelf(name: string, opt: Spot = {}) {
+  await stock();
+  const url = shelf.get(name);
+  if (!url) return;
+  stat.textContent = `Fetching ${name}…`;
+  await addStep(new File([await (await fetch(url)).blob()], `${name}.step`), { ...opt, src: name });
+}
+catalog.onfocus = stock;
+catalog.onchange = () => { const name = catalog.value; if (shelf.has(name)) { catalog.value = ''; fromShelf(name); } };
+for (const [src, port, ...at] of saved) Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] });   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
+
+// click a part in the view to pick it up (a drag is an orbit, not a click)
+const ray = new THREE.Raycaster();
+let down = [0, 0];
+canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', e => {
+  if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || gizmo.axis) return;
+  const box = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - box.left) / box.width * 2 - 1, 1 - (e.clientY - box.top) / box.height * 2), camera);
+  const hit = ray.intersectObjects(parts.map(q => q.mesh))[0];
+  select(parts.find(q => q.mesh === hit?.object));
+});

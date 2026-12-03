@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kbgen</title>
+<style>
+  :root { color-scheme: light dark; --bg: light-dark(#f4f3f0, #17181a); --panel: light-dark(#fff, #1f2023); --line: light-dark(#dcdad4, #33353a); --dim: light-dark(#6b6a66, #9a9ba0); --hot: light-dark(#b4531a, #f0a060); font: 13px/1.4 system-ui, sans-serif; }
+  body { margin: 0; height: 100dvh; overflow: hidden; display: grid; grid-template: 100dvh / 300px 1fr; background: var(--bg); }
+  aside { overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 14px 16px 24px; }
+  h1 { font-size: 15px; margin: 0 0 2px; } h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 18px 0 6px; }
+  p { margin: 0; color: var(--dim); }
+  aside label { display: grid; grid-template-columns: 96px 1fr 44px; align-items: center; gap: 8px; height: 24px; }
+  label output { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--hot); } select, button { font: inherit; }
+  input[type=color] { width: 28px; height: 22px; padding: 0; border: 0; background: none; } select, input:not([type]) { width: 100%; box-sizing: border-box; font: inherit; } input:disabled { opacity: .35; } aside label.check { display: flex; gap: 6px; margin: 6px 0; } textarea { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, monospace; margin-top: 6px; resize: vertical; } button { padding: 4px 10px; cursor: pointer; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  #parts { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+  #parts li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px 6px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  #parts li span { grid-column: 1 / 3; font-weight: 600; overflow-wrap: anywhere; } #parts li button { padding: 0 8px; } #parts li select { min-width: 0; } #parts li select:last-child { grid-column: 2 / 4; } #parts li button + select:last-child { grid-column: 1 / 4; }
+  #parts li.on { border-color: var(--hot); box-shadow: inset 3px 0 var(--hot); }
+  .one [data-left], .one #legendsLeft, .one #wiringZmk, body:not(.hinged) #hingeOut { display: none; } [hidden] { display: none !important; } h2 .x { float: right; padding: 0 6px; font-size: 11px; line-height: 1.3; } button.add { display: block; width: 100%; margin-top: 14px; text-align: left; }
+  .one #parts select.side, .box [data-only=kb], body:not(.box) [data-only=box] { display: none !important; }
+  #warn { color: var(--hot); margin-top: 8px; } #warn:empty { display: none; }
+  main { position: relative; min-width: 0; min-height: 0; } canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  main.drop::after { content: 'Drop the STEP file'; position: absolute; inset: 12px; display: grid; place-items: center; font-size: 20px; border: 2px dashed var(--hot); border-radius: 12px; pointer-events: none; }
+  #opts { position: absolute; left: 12px; top: 10px; display: flex; gap: 14px; } #opts label { display: flex; gap: 5px; height: auto; } #opts { align-items: center; flex-wrap: wrap; } .looks { display: flex; gap: 4px; } .looks button { padding: 1px 8px; }
+  #stat { position: absolute; left: 12px; bottom: 10px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  @media (max-width: 700px) { body { grid-template: 55dvh 45dvh / 1fr; } main { order: -1; } aside { border-right: 0; border-top: 1px solid var(--line); } }
+</style>
+<aside>
+  <h1>kbgen</h1>
+  <p data-only="kb">A hand-wired keyboard case, cut to your hand. Both hands shown; the left is the mirror.</p>
+  <p data-only="box">A printed case for any parts you put in: search the shelf or drop STEP files on the model, and the case grows round them.</p>
+  <h2>Making</h2>
+  <select id="kind" aria-label="What you are making"><option value="kb">A keyboard</option><option value="box">An enclosure for parts</option></select>
+  <div data-only="box"><h2>Enclosure</h2>
+  <select id="shape" aria-label="Enclosure shape"></select>
+  <select id="lid" aria-label="How it closes" style="margin-top:6px"></select></div>
+  <div data-only="kb"><h2>Layout</h2>
+  <select id="preset" aria-label="Layout"></select>
+  <select id="wired" aria-label="How it is wired" style="margin-top:6px"></select>
+  <h2>Switches</h2>
+  <select id="sw" aria-label="Switch type"></select></div>
+  <h2>Screws</h2>
+  <select id="screw" aria-label="Screw size"></select>
+  <p id="screwNote" style="margin-top:4px"></p>
+  <div id="sliders"></div>
+  <div data-only="kb"><h2>Keycaps</h2>
+  <p>ScottoCaps by Joe Scotto, CC BY-NC-SA 4.0: personal use, never for sale.</p>
+  <label class="check"><input id="scotto" type="checkbox"> Show the caps and legends</label>
+  <select id="profile" aria-label="Keycap shape"></select>
+  <div class="row"><label class="check"><input id="capColor" type="color"> Cap</label><label class="check"><input id="inkColor" type="color"> Legend</label></div>
+  <select id="fontPick" aria-label="Legend font" style="margin-top:6px"><option>Legend font…</option></select>
+  <input id="font" list="fonts" placeholder="…or search every Google font" aria-label="Search all Google fonts" style="margin-top:6px"><datalist id="fonts"></datalist>
+  <div class="row"><button id="fontOwn" title="A .ttf or .otf from your computer. It is read in the browser and not uploaded">Your own font file…</button></div>
+  <input id="fontFile" type="file" accept=".ttf,.otf" hidden>
+  <p style="margin-top:6px">One line per key, up to 3 legends: Q 1 !</p>
+  <textarea id="legends" rows="5" aria-label="Right hand legends" placeholder="Right hand"></textarea>
+  <textarea id="legendsLeft" rows="5" aria-label="Left hand legends" placeholder="Left hand"></textarea>
+  <div class="row"><button data-caps="body">Caps, right</button><button data-caps="ink">Legends, right</button><button data-caps="body" data-left>Caps, left</button><button data-caps="ink" data-left>Legends, left</button></div></div>
+  <h2>Parts</h2>
+  <p>Start with a power setup: it puts in everything the board needs to run. Picking another replaces it.</p>
+  <select id="power" aria-label="Add a power setup" style="margin-top:6px"><option>Add a power setup…</option></select>
+  <p id="powerNote" style="margin-top:4px"></p>
+  <p style="margin-top:10px">Anything else: search the shelf, or drop a STEP file on the model.</p>
+  <input id="catalog" list="shelf" placeholder="Search parts…" aria-label="Add a part from the shelf" style="margin-top:6px"><datalist id="shelf"></datalist>
+  <select id="lights" aria-label="Add a light" style="margin-top:6px"><option>Add a light…</option></select>
+  <div class="row"><button id="add">Your own STEP…</button><button id="mode" title="Switch the handle between move and turn">Move</button><button id="quarter" title="Turn the held part a quarter (R)">Turn 90°</button><button id="flip" title="Flip the held part over (F)">Flip</button></div>
+  <input id="file" type="file" accept=".step,.stp" multiple hidden>
+  <ul id="parts"></ul>
+  <details style="margin-top:8px"><summary>Moving a part</summary><p>Click it in the list or on the model to hold it: the case turns to glass. Drag the handle or use the arrow keys (1 mm). R turns it, F flips it, Delete removes it.</p></details>
+  <div id="warn" role="status"></div>
+  <h2>Print</h2>
+  <div class="row"><button id="all" title="Both cases, both bottoms, the QMK wiring map, a ZMK shield for the wireless kits (not compiled: see its README) and the link to this design, in one zip">Everything (.zip)</button></div>
+  <div class="row"><button data-stl="body">Case, right</button><button data-stl="body" data-left>Case, left</button><button data-stl="bottom">Bottom, right</button><button data-stl="bottom" data-left>Bottom, left</button></div>
+  <div class="row" id="hingeOut"><button data-stl="tentBase">Tent base, right</button><button data-stl="tentBase" data-left>Tent base, left</button><button data-stl="stand" title="The stand and its two pins, laid out to print. Print one per half">Stand + pins</button></div>
+  <div class="row" data-only="kb"><button id="wiring" title="Which row and column wire each key is on, both halves, as a QMK info.json. With a KB2040 placed its pins are filled in; otherwise fill in your own">Wiring map (QMK)</button><button id="wiringZmk" title="The same matrix for ZMK, the firmware for the wireless kits: the matrix-transform block of a split shield. The pins go in each half's own overlay and are yours to write">Wiring map (ZMK)</button></div>
+  <div class="row"><button id="coupon" title="Print this first: a peg and four holes, press / snug / slide / free (1 to 4 notches). Push the peg into each and set Printer (fit) under Enclosure: all too tight, raise it; all too loose, lower it">Fit coupon</button><button id="reset">Reset</button></div>
+</aside>
+<main><canvas id="view"></canvas><div id="opts"><label data-only="kb">Tent <select id="pose" aria-label="Show the case standing at a tent step" disabled><option>Flat</option></select></label><label><input id="xray" type="checkbox"> See inside</label><label data-only="kb"><input id="caps" type="checkbox" checked> Keycaps</label><label><input id="shell" type="checkbox" checked> Case</label><label><input id="base" type="checkbox" checked> Bottom</label><button id="undo" title="Undo the last change (Ctrl/Cmd Z)">Undo</button><span class="looks"><button data-look="top">Top</button><button data-look="front">Front</button><button data-look="back">Back</button><button data-look="side">Side</button><button data-look="under">Under</button></span></div><div id="stat"></div></main>
+<script type="module" src="/src/main.ts"></script>
+</html>

@@ -1,0 +1,45 @@
+// What the page knows: the shape (it lives in the URL, so a link is a design), the last build, and the parts placed in it.
+import type * as THREE from 'three';
+import { DEFAULTS, OPTIONAL, SLIDERS, SWITCHES, type Key, type Mesh, type Params } from './geom';
+import { PRESETS } from './boards';
+import { LIDS, SHAPES } from './box';
+import { SCREWS } from './screws';
+
+/** tentBase / stand / flap: the hinged tenting base, its stand as printed (with the pins) and in place folded; hinge: its axis and pivot (x, z) and each step's [tent, stand swing] in degrees. */
+type Half = { body: Mesh; bottom: Mesh; plate: number[]; warn: string[]; pcb?: Mesh; tentBase?: Mesh; stand?: Mesh; flap?: Mesh; hinge?: { axis: number[]; pivot: number[]; poses: number[][] } };
+/** left: the left half when it is not simply the mirror (a part in one half only), still in the right hand's frame. */
+/** lifts: in an enclosure, where each hanging part went ([id, z]): up against the ceiling (mount.ts). */
+/** screws: where they went; reach: how long a screw fits there (screws.ts buy). */
+export type Built = Half & { n: number; error?: string; keys: Key[]; size: number[]; ms: number; left?: Half; lifts?: number[][]; screws: number[][]; reach?: number };
+export type Placed = { id: number; name: string; mesh: THREE.Mesh; points: Float32Array; li: HTMLElement; port: number; loose: boolean; side: number; mount?: number[]; stem?: number; top?: number; src?: string; drop: () => void };
+/** port / loose / side: see Part. top: where its upper face sits. src: its name on the shelf, so the link can bring it back. at: a saved position + quaternion. to: a seat to take, [x, y, quarter turns]. stem: it stands up through the top (a knob, a stick): the height its stem starts at, in its own frame. */
+export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number };
+
+export const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
+
+// the link is someone else's text: only known keys, in range, get in
+const link: Record<string, unknown> = (() => { try { const o = JSON.parse(decodeURIComponent(location.hash.slice(1))); return o && typeof o === 'object' ? o : {}; } catch { return {}; } })();
+/** The shape a link describes: only known keys, in range. */
+export function fromLink(o: Record<string, unknown> = link): Params {
+  const p = { ...DEFAULTS };
+  const off = new Set(Object.values(OPTIONAL).map(([k]) => k));         // a feature that is off is 0, whatever its slider's range
+  for (const s of SLIDERS) if (typeof s !== 'string' && Number.isFinite(Number(o[s[0]]))) p[s[0]] = off.has(s[0]) && Number(o[s[0]]) === 0 ? 0 : Math.min(s[3], Math.max(s[2], Number(o[s[0]])));
+  if (typeof o.sw === 'string' && o.sw in SWITCHES) p.sw = o.sw as Params['sw'];
+  if (typeof o.screw === 'string' && o.screw in SCREWS) p.screw = o.screw as Params['screw'];
+  if (o.wired === 'pcb') p.wired = 'pcb';
+  if (o.mode === 'box') p.mode = 'box';
+  if (typeof o.shape === 'string' && o.shape in SHAPES) p.shape = o.shape as Params['shape'];
+  if (typeof o.lid === 'string' && o.lid in LIDS) p.lid = o.lid as Params['lid'];
+  if (typeof o.preset === 'string' && o.preset in PRESETS) p.preset = o.preset;
+  return p;
+}
+/** p: the shape. last: the newest build. picked: the part in hand. reframe: aim the camera at the next build (first load, new layout). */
+export const S = { p: fromLink(), last: undefined as Built | undefined, picked: undefined as Placed | undefined, reframe: true };
+export const parts: Placed[] = [];
+/** The board on the page is one piece (a Planck), not two halves: one case, one controller, nothing mirrored. */
+export const whole = () => S.p.mode === 'box' || !!PRESETS[S.p.preset]?.one;
+/** Parts saved in the link: [shelf name, opening, x, y, z, quaternion, which half]. */
+export const saved = ((Array.isArray(link.parts) ? link.parts : []) as unknown[])
+  .filter((a): a is [string, ...number[]] => Array.isArray(a) && (a.length === 9 || a.length === 10) && typeof a[0] === 'string' && a.slice(1).every(Number.isFinite)).slice(0, 20);
+export let ready = () => {};
+export const first = new Promise<void>(r => { ready = r; });      // the first case is built: a new part needs it to find its spot

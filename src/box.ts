@@ -1,0 +1,112 @@
+// The enclosure: a case round whatever parts are placed, no keys. The parts sit on seats on the floor; the outline hugs them (or is a
+// rounded box round them); the walls rise to just over the tallest part; every opening a part asks for (openings.ts) goes through the top
+// or a wall. How it closes is the lid: a bottom plate held by screws, snapped in or pressed in, or a lid that slides into grooves along
+// the top. Every clearance between two printed parts comes from fit.ts. Pure, like geom.ts.
+import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
+import { mesh, type Params, type Part } from './geom.ts';
+import { fit } from './fit.ts';
+import { faceUp, openings } from './openings.ts';
+import { ceiling, hang, hangs, holders } from './mount.ts';
+import { clip, clipSpots } from './clips.ts';
+import { SCREWS, screw, screwSpots, within } from './screws.ts';
+import { seat } from './seats.ts';
+
+export const SHAPES = { hug: 'Hugs the parts', box: 'Rounded box' };
+export const LIDS = { screws: 'Bottom plate, screwed on', snap: 'Bottom plate, snaps in', press: 'Bottom plate, pressed in', slide: 'Lid slides in on top' };
+const LIP = 1.5, BEAD = 0.4, GROOVE = 1.2, LID = 2, EMPTY = [80, 50, 20], PANE = 1.2, BEVEL = 1.6;   // ...; the clear pane's recess (a 1 mm pane); the bevel's depth   // locating lip wall; snap bead; slide groove depth into the wall and lid thickness; the box shown with no parts
+
+export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
+  const { Manifold: M, CrossSection: CS } = m, warn: string[] = [], slide = p.lid === 'slide';
+  // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
+  const H = given.length ? ceiling(m, given, p.headroom) : EMPTY[2], parts = hang(m, given, H);
+  const { hulls, grown, ports, shy, rod, threaded, none, tall } = openings(m, parts, p);
+  // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
+  const need = parts.length ? CS.union(shy.map(g => g.project())) : CS.square(EMPTY.slice(0, 2) as [number, number], true);
+  const b = need.bounds(), r = Math.max(0.5, p.radius - p.wall);
+  // hugging: closed wider until the parts make one outline (then their hull), so two parts apart still get one case
+  const hug = () => [6, 10, 16, 24, 40].map(c => need.offset(c, 'Round').offset(-c, 'Round')).find(c => c.decompose().length === 1) ?? need.hull();
+  // its corners rounded, but never into what a part needs: a rounded corner under a part's corner is wall the case catches on as it lifts off
+  const inner = (slide || p.shape === 'box' ? CS.square([b.max[0] - b.min[0], b.max[1] - b.min[1]]).translate([b.min[0], b.min[1]]) : hug()).offset(-r, 'Round').offset(r, 'Round').add(need);
+  const outer = inner.offset(p.wall, 'Round');
+  if (slide && p.shape !== 'box') warn.push('A sliding lid needs straight walls: the case is a rounded box.');
+
+  // under each socket's nose (the end standing in the wall) the wall is cut away: up from the floor when the case lifts off a bottom plate,
+  // and down from the top for the tray a sliding lid closes, so the part drops in
+  const noses = grown.flatMap((g, i) => {
+    if (shy[i] === g) return [];
+    const q = parts[i], n = threaded(q) ? g.subtract(shy[i]).add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : g.subtract(shy[i]);
+    if (n.isEmpty()) return [];
+    const { min, max } = n.boundingBox();
+    return [{ plan: n.project(), lo: min[2], hi: max[2] }];
+  });
+  const low = CS.union(grown.map(g => g.project()));
+  const fixed: Manifold[] = [];                                               // what a seat or a clip keeps off
+
+  let body: Manifold, lid: Manifold, fixings: (ReturnType<typeof screw> & { at: number[] })[] = [];
+  if (slide) {
+    // a tray: floor, walls, and a groove round the top the lid slides along, open at the +x end; lips over the lid hold it down
+    const f = fit('slide', p.tol), top = H + LID + 2 * f + 1.2, ib = inner.bounds(), ob = outer.bounds(), track = inner.offset(GROOVE, 'Round');
+    const tb = track.bounds(), mouthEnd = CS.square([ob.max[0] - ib.max[0] + 2 * GROOVE + 1, tb.max[1] - tb.min[1]]).translate([ib.max[0] - GROOVE, tb.min[1]]);
+    body = outer.extrude(p.floor + top).translate([0, 0, -p.floor]).subtract(M.union([
+      inner.extrude(top + 1),
+      track.add(mouthEnd).extrude(LID + 2 * f).translate([0, 0, H]),
+      mouthEnd.extrude(top).translate([0, 0, H]),
+      ...noses.map(n => n.plan.extrude(top + 1 - n.lo).translate([0, 0, n.lo])),
+    ]));
+    const plan = track.offset(-f, 'Round').add(CS.square([ob.max[0] - ib.max[0] + GROOVE - f, tb.max[1] - tb.min[1] - 2 * f]).translate([ib.max[0], tb.min[1] + f]));
+    lid = plan.extrude(LID).translate([0, 0, H + f]);
+  } else {
+    // a shell lifting off a bottom plate: walls and a top as thick as the wall; the plate's lip locates in it
+    const lipH = p.lid === 'press' ? Math.max(p.lip, 4) : p.lid === 'snap' ? Math.max(p.lip, 4.5) : p.lip;
+    const mouth = inner.offset(-fit(p.lid === 'press' ? 'press' : 'snug', p.tol), 'Round'), ring = mouth.subtract(mouth.offset(-LIP, 'Round'));
+    const inside = inner.toPolygons() as [number, number][][], spots = p.lid === 'screws' ? screwSpots(inner, low, p.screws, SCREWS[p.screw], p.wall).filter(([x, y]) => within(inside, x, y)) : [];   // no ears here: a boss stands inside the wall or not at all
+    if (spots.length && H < SCREWS[p.screw].tall + 1) warn.push('Too low inside for the screw bosses: raise the headroom or use a lid that snaps in.');
+    fixings = spots.map(at => ({ at, ...screw(m, at, p.floor, !!p.insert, SCREWS[p.screw]) }));
+    let shell = outer.extrude(H + p.wall).subtract(inner.extrude(H)).add(M.union([none, ...fixings.map(f => f.boss)]));
+    // a snap: a bead round the lip's outside near its top, a groove round the wall's inside where it lands
+    const band = (cs: CrossSection, z0: number, z1: number) => cs.extrude(z1 - z0).translate([0, 0, z0]);
+    if (p.lid === 'snap') shell = shell.subtract(band(inner.offset(BEAD + fit('snug', p.tol), 'Round').subtract(inner.offset(-1, 'Round')), lipH - 2.8, lipH - 0.6));
+    body = shell.subtract(M.union([...fixings.map(f => f.tap), ...noses.map(n => n.plan.extrude(n.hi))]));
+    const rooms = M.union([none, ...fixings.map(f => f.room)]);
+    // the lip, with a snap's bead round its outside; it stands clear of the screw bosses, the parts and their openings
+    const bead = p.lid === 'snap' ? M.union([band(mouth.offset(BEAD / 2, 'Round'), lipH - 2.6, lipH - 2.2), band(mouth.offset(BEAD, 'Round'), lipH - 2.2, lipH - 1.4), band(mouth.offset(BEAD / 2, 'Round'), lipH - 1.4, lipH - 1.0)]).subtract(band(mouth.offset(-LIP, 'Round'), lipH - 3, lipH)) : none;
+    let plate = outer.extrude(p.floor).translate([0, 0, -p.floor]).add(ring.extrude(lipH).add(bead).subtract(M.union([rooms, ...grown, ...ports])));
+    if (noses.length) plate = plate.add(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([...grown, ...ports])));   // the wall under a socket, less the socket and its opening
+    plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...ports.filter((_, i) => faceUp(parts.filter(q => q.port)[i].port))]));
+    fixed.push(...fixings.map(f => f.room), tall(ring.offset(0.6)));
+    lid = plate;
+  }
+  // the hanging parts' holders: rims round them on the ceiling, pillars up from the floor (mount.ts)
+  const hold = holders(m, parts, H, p.tol, !slide, tall(inner).translate([0, 0, -200]), M.union([none, ...hulls, ...fixed]));
+  body = body.add(M.union([none, ...hold.rims]));
+  // a display's window dressed in the top face: a recess round it for a clear pane, or a 45 degree bevel. ponytail: for a part facing up only
+  const top = slide ? H + 2 * fit('slide', p.tol) + LID : H + p.wall, withPorts = parts.filter(q => q.port);
+  const dress = M.union([none, ...ports.flatMap((port, i) => {
+    const kind = withPorts[i].port, win = port.project();
+    if (kind === -9) return [win.offset(2, 'Round').extrude(PANE + 1).translate([0, 0, top - PANE])];
+    if (kind === -10) return [M.hull([win.extrude(0.01).translate([0, 0, top - BEVEL]), win.offset(BEVEL + 1, 'Round').extrude(0.01).translate([0, 0, top + 1])])];
+    return [];
+  })]);
+  body = body.subtract(M.union([none, ...grown, ...ports, ...(slide ? [] : [dress])]));
+  if (slide) lid = lid.subtract(dress);
+  if (slide) lid = lid.subtract(M.union([none, ...ports]));                   // a display or a grill opens through the lid
+
+  // a seat under every held part, and wire clips on the open floor
+  const room = tall(inner.offset(-0.6, 'Round')).translate([0, 0, -200]);
+  const seats = p.cradle ? parts.flatMap((q, i) => q.loose || hangs(q) ? [] : seat(m, q.hull!.boundingBox(), q.matrix, room, M.union([none, ...fixed, ...grown.filter((_, j) => j !== i)]))) : [];
+  const clips = p.clips ? clipSpots(inner, CS.union([low, ...seats.map(s => s.project())]), p.clips).map(at => clip(m, at)) : [];
+  const stand = M.union([none, ...seats, ...clips, ...hold.pillars]);
+  if (slide) body = body.add(stand); else lid = lid.add(stand);             // they stand on the tray's floor, or on the bottom plate
+
+  // crumbs under 1 % of a piece (slivers a cut leaves beside a socket) are dropped; anything bigger is a real problem and is said
+  const one = (s: Manifold, what: string) => {
+    const lumps = s.decompose().sort((a, c) => c.volume() - a.volume());
+    if (lumps.slice(1).some(l => l.volume() > 0.01 * lumps[0].volume())) warn.push(`The ${what} came out as ${lumps.length} pieces.`);
+    return lumps[0];
+  };
+  body = one(body, 'case'); lid = one(lid, slide ? 'lid' : 'bottom plate');
+  parts.forEach((q, i) => { if (hulls[i].boundingBox().min[2] < -0.01) warn.push(`${q.name} is below the floor.`); });
+  const bb = body.boundingBox(), I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
+  return { body: mesh(body), bottom: mesh(lid), plate: I, keys: [], warn, screws: [], size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
+}

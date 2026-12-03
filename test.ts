@@ -1,0 +1,327 @@
+// node test.ts [part.step]  -- the one check: the case is one solid, every hole is open, nothing touches a part.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import Module from 'manifold-3d';
+import { build, DEFAULTS, keycaps, layout, settle, SWITCHES, type Part } from './src/geom.ts';
+import { box } from './src/box.ts';
+import { SCREWS, buy } from './src/screws.ts';
+import { PCBS } from './src/pcbs.ts';
+import { coupon } from './src/coupon.ts';
+import { PRESETS } from './src/boards.ts';
+import { seat, seated } from './src/hardware.ts';
+import { wants } from './src/kind.ts';
+import * as THREE from 'three';
+import { matrix, qmkInfo } from './src/wiring.ts';
+import { zmkShield, zmkTransform } from './src/zmk.ts';
+import { zip } from './src/zip.ts';
+import { mark, release, track } from './src/gc.ts';
+
+const m = await Module(); m.setup(); track(m);
+const BOARD = { ...DEFAULTS, thumbX: 0, thumbY: 0, thumbRot: 0 };      // a board preset as the page picks it: its thumb cluster where the board has it
+const STEP = process.argv[2] ?? `${process.env.HOME}/projects/cad-lab/circuit_sculpture/catalog/raspberry_pi_pico.step`;
+
+function check(name: string, p = DEFAULTS, parts: Part[] = []) {
+  const t = performance.now(), r = build(m, p, parts);
+  assert.deepEqual(r.warn, [], name);
+  assert.ok(r.solid.volume() > 1000 && r.base.volume() > 1000, `${name}: nothing was built`);
+  assert.equal(r.keys.length, p.cols * p.rows + p.thumbs, name);
+  assert.ok(r.base.intersect(r.solid).volume() < 1e-3, `${name}: the bottom plate is inside the case`);
+  for (const k of r.keys) {                                         // a 6 mm rod through every key hole meets no plastic
+    const deep = p.plate + SWITCHES[p.sw].below;                      // as deep as the switch goes, and 20 mm up through where the cap travels
+    const rod = m.Manifold.cube([6, 6, deep + 20], true).translate([0, 0, 10 - deep / 2]).transform(k.m as never).transform(r.plate as never);
+    assert.ok(rod.intersect(r.solid).volume() < 1e-3, `${name}: a key hole is blocked`);
+  }
+  console.log(`ok  ${name}: ${r.size.map(v => v.toFixed(1)).join(' x ')} mm, ${r.body.idx.length / 3} triangles, ${(performance.now() - t).toFixed(0)} ms`);
+  assert.equal(r.screws.length, p.screws, `${name}: screws`);
+  for (const [x, y] of r.screws) {                                  // every screw's way in is open, through the plate and up the boss, and the boss is there
+    const way = m.Manifold.cylinder(p.floor + 6, 0.9 * SCREWS[p.screw].tap, 0.9 * SCREWS[p.screw].tap, 12).translate([x, y, -p.floor - 0.5]);
+    assert.ok(way.intersect(r.solid).volume() < 1e-3 && way.intersect(r.base).volume() < 1e-3, `${name}: a screw hole is blocked`);
+    assert.ok(m.Manifold.cylinder(4, 3, 3, 12).translate([x, y, 1]).intersect(r.solid).volume() > 40, `${name}: a screw has no boss`);
+  }
+  return r;
+}
+
+const low = check('low profile');
+const mx = check('mx', { ...DEFAULTS, sw: 'mx' });
+check('choc, hand-wired at Choc spacing', { ...DEFAULTS, sw: 'choc', pitch: 18 });
+for (const screw of ['m25', 'm3'] as const) check(`${SCREWS[screw].name} screws`, { ...BOARD, preset: 'crkbd/rev1', screw });
+assert.equal(buy(SCREWS.m2, 2 + SCREWS.m2.tall, true), 'M2 × 6 mm flat head screws, and M2 heat-set inserts (3.2 mm hole)');
+console.log('ok  each screw size fits a flat Corne, and says what to buy');
+// on its own PCB: every board whose KiCad file matched (MX and Choc) builds with the PCB inside, clear of the case and the bottom plate, its keys
+// where the footprints are, and (where the PCB has mounting holes) the screws asked for through its holes, up a post into a boss over it
+for (const [id, b] of Object.entries(PCBS)) {
+  const from = mark(), p = { ...BOARD, preset: id, wired: 'pcb' as const }, r = build(m, p, []);
+  assert.deepEqual(r.warn, [], PRESETS[id].name);
+  assert.ok(r.board && r.board.intersect(r.solid).volume() < 1e-3 && r.board.intersect(r.base).volume() < 1e-3, `${PRESETS[id].name}: the PCB is in plastic`);
+  assert.equal(r.solid.decompose().length, 1, `${PRESETS[id].name}: case in pieces`);
+  assert.equal(r.screws.length, b.holes.length ? Math.min(p.screws, b.holes.length) : p.screws, `${PRESETS[id].name}: screws`);
+  for (const [x, y] of b.holes.length ? r.screws : []) assert.ok(m.Manifold.cylinder(r.board!.boundingBox().max[2] + SWITCHES[b.sw].pcb! - 0.9 + p.floor + 0.5, 0.9 * SCREWS[p.screw].tap, 0.9 * SCREWS[p.screw].tap, 12).translate([x, y, -p.floor - 0.5]).intersect(r.base.add(r.solid)).volume() < 1e-3, `${PRESETS[id].name}: a screw's way through the PCB is blocked`);
+  const k0 = r.keys[0], [x0, y0] = b.keys[0];
+  assert.ok(Math.hypot(k0.x - x0, k0.y - y0) < 1e-6, `${PRESETS[id].name}: keys not on the footprints`);
+  release(from);
+}
+console.log(`ok  on its own PCB: ${Object.keys(PCBS).length} boards, the PCB clear of the plastic, screws through its holes`);
+const bare = build(m, { ...DEFAULTS, clips: 0 }, []).base.volume(), clipped = low.base.volume() - bare;
+assert.ok(clipped > 150 && clipped < 3 * 150, `three wire clips add ${clipped.toFixed(0)} mm3 to the bottom plate`);      // a clip is 6 x 5 x 5 less its slot
+assert.ok(mx.size[2] > low.size[2] + 2, 'the MX case is not deeper');
+check('splay 15, tent 30, tilt 10', { ...DEFAULTS, splay: 15, tent: 30, tilt: 10 });
+const bowl = check('Dactyl-style bowl 15 / 5', { ...DEFAULTS, rows: 4, bowl: 15, dish: 5, splay: 0, tent: 15 });
+assert.ok(Math.max(...bowl.keys.map(k => k.m[14])) > 6, 'the bowl is flat');
+const tc = check('Dactyl bowl, thumb cluster dropped 6 and leaned 8 / 15', { ...DEFAULTS, rows: 4, thumbs: 4, bowl: 15, dish: 5, splay: 0, tent: 15, thumbDrop: 6, thumbTilt: 8, thumbRoll: 15 });
+assert.ok(bowl.keys.at(-1)!.m[14] - tc.keys.at(-1)!.m[14] > 6, 'the thumb cluster did not drop');
+check('thumb cluster raised and leaned the other way, MX', { ...DEFAULTS, sw: 'mx', thumbDrop: -6, thumbTilt: -15, thumbRoll: -15 });
+check('thumb cluster at the stops', { ...DEFAULTS, bowl: 10, thumbs: 5, thumbDrop: 25, thumbTilt: 25, thumbRoll: 25 });
+check('bowl with a rim and MX', { ...DEFAULTS, sw: 'mx', bowl: 12, dish: 4, rim: 4 });
+const well = check('well 6, thick plate, no lip', { ...DEFAULTS, rim: 6, plate: 4.4, lip: 0, gap: 3 });
+assert.ok(well.size[2] > low.size[2] + 5, 'the well did not raise the rim');
+check('3 x 2, no thumbs', { ...DEFAULTS, cols: 3, rows: 2, thumbs: 0 });
+const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
+assert.ok(Math.max(...xs(15)) > Math.max(...xs(0)) + 5, 'splay did not push the columns apart');
+
+// a real STEP, read the way the page reads it, parked behind the top row and half way down the wall
+const occt = await createRequire(import.meta.url)('occt-import-js')();
+const step = occt.ReadStepFile(readFileSync(STEP), null);
+assert.ok(step.success, 'the STEP did not load');
+const raw = new Float32Array(step.meshes.flatMap((g: any) => g.attributes.position.array));
+const span = [0, 1, 2].map(a => { const v = raw.filter((_, i) => i % 3 === a); return [Math.min(...v), Math.max(...v)]; });
+const centred = raw.map((v, i) => v - (span[i % 3][0] + span[i % 3][1]) / 2);
+const points = centred.map((_, i) => centred[i - i % 3 + [0, 2, 1][i % 3]]);                      // centred and laid flat (thin way up), as the page does
+const top = Math.max(...low.keys.map(k => k.y)), deep = span[1][1] - span[1][0], long = span[2][1] - span[2][0];
+const part: Part = { id: 1, name: 'part', points, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 40, top + 11 + long / 2, -DEFAULTS.plate - 1 - deep / 2, 1] };
+const hull = m.Manifold.hull([...Array(points.length / 3)].map((_, i) => [points[i * 3], points[i * 3 + 1], points[i * 3 + 2]] as [number, number, number]));
+const sz = hull.boundingBox();
+console.log(`    ${STEP.split('/').pop()}: ${points.length / 3} points, ${sz.max.map((v, i) => (v - sz.min[i]).toFixed(1)).join(' x ')} mm`);
+{ // a part standing over the plate's top with no opening asked for (a controller on its PCB's sockets) is covered, not cut a hole for
+  const risen = { ...part, id: 5, matrix: part.matrix.map((v, i) => i === 14 ? deep / 2 - 2 : v) }, r = build(m, DEFAULTS, [risen]);
+  const at = hull.transform(risen.matrix as never).transform(r.plate as never), b = at.boundingBox(), c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2];
+  assert.deepEqual(r.warn, [], 'risen part');
+  assert.ok(at.intersect(r.solid).volume() < 1e-3, 'the cover is in the part');
+  assert.ok(m.Manifold.cube([4, 4, 1.5], true).translate([c[0], c[1], b.max[2] + 1.2]).intersect(r.solid).volume() > 20, 'nothing over a part standing over the plate');
+  console.log('ok  a part over the plate gets a cover, a wall over its top');
+}
+// a part hanging under a board's PCB (a controller under the keys) makes the case deeper: the PCB's outline stays keep-off for the wall
+// screws at that depth too, as everything under it is room
+for (const [id, b] of Object.entries(PCBS)) {
+  const from = mark(), p = settle({ ...BOARD, preset: id, wired: 'pcb' }), k = b.keys[3];                     // hung as spot() hangs it under keys: 1 under the switches' pins
+  const under = { ...part, id: 6, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, k[0], k[1], -p.plate - SWITCHES[p.sw].below - 1 - deep / 2, 1] }, r = build(m, p, [under]);
+  assert.deepEqual(r.warn, [], `${PRESETS[id].name}, a part under its PCB`);
+  assert.ok(hull.transform(under.matrix as never).transform(r.plate as never).intersect(r.solid).volume() < 1e-3, `${PRESETS[id].name}: the part under the PCB is in plastic`);
+  release(from);
+}
+console.log(`ok  a part under the PCB: ${Object.keys(PCBS).length} boards, one piece each, every screw held`);
+const withPart = check('with the STEP part', DEFAULTS, [part]);
+assert.ok(withPart.size[1] > low.size[1] + 5, 'the case did not grow round the part');
+const placed = hull.transform(part.matrix as never).transform(withPart.plate as never);
+assert.ok(placed.intersect(withPart.solid).volume() < 1e-3, 'the case touches the part');
+assert.ok(placed.boundingBox().min[2] > 0.99, 'the part is through the floor');
+assert.ok(placed.intersect(withPart.base).volume() < 1e-3, 'the cradle touches the part');
+assert.ok(withPart.base.volume() > low.base.volume() + 500, 'no cradle under the part');
+for (let up = 1; up <= 60; up++) {                                // assembly: the case lifts straight off the bottom plate and the part
+  const lifted = withPart.solid.translate([0, 0, up]);
+  assert.ok(lifted.intersect(placed).volume() < 1e-3 && lifted.intersect(withPart.base).volume() < 1e-3, `the case jams ${up} mm up`);
+}
+console.log('ok  the case lifts 60 mm straight off the bottom and the part');
+// openings: a mic's 2 mm sound hole and a 10 mm light, each proven open by a rod along the part's +z
+const ring = new Float32Array([...Array(32)].flatMap((_, i) => [-2.5, 2.5].flatMap(z => [5 * Math.cos(i * Math.PI / 16), 5 * Math.sin(i * Math.PI / 16), z])));
+const light: Part = { id: 2, name: 'light', points: ring, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, top + 20, -3.5, 1], port: 8, loose: true };
+const holed = check('with a sound hole and a light', DEFAULTS, [{ ...part, hull: undefined, port: 2 }, light]);
+{ // a filament's slot (3.6 wide channel) takes every grill: the holes shrink to fit it, and each grill cuts less than the open slot
+  const fil = new Float32Array([-1, 1].flatMap(a => [-1, 1].flatMap(b => [-1, 1].flatMap(d => [a * 20, b * 1.8, d * 1.5])))), at = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, top + 20, -2.5, 1];
+  const vol = (port: number) => build(m, DEFAULTS, [{ id: 7, name: 'filament', points: fil, matrix: at, port, loose: true }]).solid.volume();
+  const open = vol(-1), shut = vol(0);
+  for (const g of [-4, -5, -6]) { const v = vol(g); assert.ok(v < shut - 0.5 && v > open + 0.5, `grill ${g} over a filament: ${v.toFixed(1)} (open ${open.toFixed(1)}, none ${shut.toFixed(1)})`); }
+  console.log('ok  a filament takes a slot, any of three grills, or no opening'); }
+{ // a light dropped under a key: the key plate is not cut, and the page says why
+  const k = low.keys[1], under = build(m, DEFAULTS, [{ ...light, id: 9, hull: undefined, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, k.x + 4, k.y, -DEFAULTS.plate - 6, 1] }]);
+  assert.ok(under.warn.some(w => w.includes('not cut')) && Math.abs(under.solid.volume() - low.solid.volume()) < 0.02 * low.solid.volume(), 'a light under a key cut the key plate');
+  console.log('ok  a light under a key leaves the key plate whole and says so'); }
+for (const q of [part, light]) {
+  const rod = m.Manifold.cylinder(50, 0.6, 0.6, 12).transform(q.matrix as never).transform(holed.plate as never);
+  assert.ok(rod.intersect(holed.solid).volume() < 1e-3, `the opening over the ${q.name} is blocked`);
+  if (q === part) assert.ok(rod.intersect(withPart.solid).volume() > 1, 'the rod test proves nothing');   // the same rod hits the roof when the hole is off
+}
+// an open end: a rod out of the part's long end (+y here) meets no case, lip or cradle; with the opening off it hits the wall
+const ended = check("with the part's end open", DEFAULTS, [{ ...part, hull: undefined, port: -2 }]);
+const out = m.Manifold.cylinder(40, 0.6, 0.6, 12).rotate([-90, 0, 0]).transform(part.matrix as never).transform(ended.plate as never);
+assert.ok(out.intersect(ended.solid).volume() < 1e-3 && out.intersect(ended.base).volume() < 1e-3, 'the open end is blocked');
+assert.ok(out.intersect(withPart.solid).volume() > 1, 'the end rod proves nothing');
+const socket = hull.transform(part.matrix as never).transform(ended.plate as never);
+assert.ok(ended.solid.boundingBox().max[1] - socket.boundingBox().max[1] < 1, 'the open end is not level with the outside of the wall');
+assert.ok(withPart.solid.boundingBox().max[1] - placed.boundingBox().max[1] > 2, 'the flush check proves nothing');     // closed, the wall stands behind it
+for (let up = 1; up <= 60; up += 1) { const lifted = ended.solid.translate([0, 0, up]); assert.ok(lifted.intersect(socket).volume() < 1e-3 && lifted.intersect(ended.base).volume() < 1e-3, `with a flush socket the case jams ${up} mm up`); }
+// a panel-mount part: a jack-shaped stand-in (8 mm body 16 long, 6 mm thread 4 long, along +y). The thread comes out past the wall, its
+// hole is open, the wall right beside the thread is plastic (a nut has something to clamp; with the plain open end that spot is air),
+// and the case still lifts straight off
+{ const ring = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const jack: Part = { ...part, hull: undefined, points: new Float32Array([...ring(4, -10), ...ring(4, 6), ...ring(3, 6), ...ring(3, 10)]), port: -2 };
+  const nut = check('with a panel-mount part', DEFAULTS, [{ ...jack, mount: [6, 4] }]), plain = build(m, DEFAULTS, [{ ...jack }]);
+  const at = (y: number) => { const v = [0, y, 0], M = part.matrix, P = nut.plate, w = [0, 1, 2].map(r => M[r] * v[0] + M[4 + r] * v[1] + M[8 + r] * v[2] + M[12 + r]); return [0, 1, 2].map(r => P[r] * w[0] + P[4 + r] * w[1] + P[8 + r] * w[2] + P[12 + r]); };
+  const tip = at(10), wall = nut.solid.boundingBox().max[1];
+  assert.ok(tip[1] - wall > 2 && tip[1] - wall < 3, `the thread stands ${(tip[1] - wall).toFixed(1)} mm past the wall, not about 2.4`);
+  const axis = m.Manifold.cylinder(30, 0.6, 0.6, 12).rotate([-90, 0, 0]).translate([0, -5, 0]).transform(part.matrix as never).transform(nut.plate as never), whole = nut.solid.add(nut.base);
+  assert.ok(axis.intersect(whole).volume() < 1e-3, 'the thread hole is blocked');
+  const beside = (wallY: number) => m.Manifold.cube([0.8, 0.6, 0.8], true).translate([tip[0] + 3.9, wallY - 0.5, tip[2]]);   // 3.9 off the axis: outside the 6.3 hole, inside where an 8 mm body's hole would be
+  assert.ok(beside(wall).intersect(whole).volume() > 0.3, 'no wall beside the thread for the nut');
+  assert.ok(beside(plain.solid.boundingBox().max[1]).intersect(plain.solid.add(plain.base)).volume() < 0.05, 'the nut probe proves nothing');
+  for (let up = 1; up <= 60; up += 3) assert.ok(nut.solid.translate([0, 0, up]).intersect(nut.base).volume() < 1e-3, `with a panel-mount part the case jams ${up} mm up`); }
+const sb = socket.boundingBox(), under = m.Manifold.cube([4, 1.5, 2]).translate([(sb.min[0] + sb.max[0]) / 2 - 2, sb.max[1] - 2.2, 3]);       // in the wall's thickness, under the socket, above the lip
+assert.ok(sb.min[2] > 6 && under.intersect(ended.base).volume() > 11 && under.intersect(ended.solid).volume() < 1e-3, 'the wall under the socket is not on the bottom plate');
+// grills: bars left in the window, so each removes plastic but less than the open window; flipped face down it opens the bottom plate instead
+const vol = (port: number, matrix = part.matrix) => { const r = check(`with opening ${port}`, DEFAULTS, [{ ...part, hull: undefined, port, matrix }]); return [r.solid.volume(), r.base.volume()]; };
+const shut = withPart.solid.volume(), wide = vol(-1)[0];
+for (const g of [-4, -5, -6]) { const v = vol(g)[0]; assert.ok(v < shut - 50 && v > wide + 50, `grill ${g} is not a grill: ${shut.toFixed(0)} / ${v.toFixed(0)} / ${wide.toFixed(0)}`); }
+const face = part.matrix.map((v, i) => i === 5 || i === 10 ? -v : v);
+assert.ok(vol(-6, face)[1] < withPart.base.volume() - 50, 'a grill aimed down did not open the bottom plate');
+const sided = check("with the part's side open", DEFAULTS, [{ ...part, hull: undefined, port: -7 }]);      // +x here: the short way
+const across = m.Manifold.cylinder(40, 0.6, 0.6, 12).rotate([0, 90, 0]).transform(part.matrix as never).transform(sided.plate as never);
+assert.ok(across.intersect(sided.solid).volume() < 1e-3 && across.intersect(withPart.solid).volume() > 1, 'the open side is blocked, or its rod proves nothing');
+const lit = m.Manifold.cube(1, true).transform(light.matrix as never).transform(holed.plate as never).boundingBox().min;
+assert.ok(m.Manifold.cube([4, 4, lit[2] - 3]).translate([lit[0] - 2, lit[1] - 2, 2.5]).intersect(holed.base).volume() < 1e-3, 'the light got a cradle');
+for (const id of Object.keys(PRESETS)) for (const bowl of [0, 12]) {
+  const from = mark(), r = build(m, { ...BOARD, preset: id, bowl, dish: bowl / 3 }, []);
+  assert.deepEqual(r.warn, [], PRESETS[id].name);
+  assert.equal(r.keys.length, PRESETS[id].keys.length);
+  assert.ok(r.solid.volume() > 1000, `${PRESETS[id].name}: nothing was built`);
+  release(from);
+}
+for (const id of Object.keys(PRESETS)) {                           // lying flat, a cut through the plate shows the outline and one hole per key: no slits, no pinholes
+  const from = mark(), r = build(m, { ...BOARD, preset: id, tent: 0, tilt: 0 }, []), cut = r.solid.slice(r.plate[14] - DEFAULTS.plate / 2).toPolygons().filter(ring => Math.abs(ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0)) > 0.02);   // under 0.01 mm2 is dust, not a hole
+  assert.deepEqual(r.warn, [], PRESETS[id].name + ' flat on the desk');
+  { const xs = r.screws.map(c => c[0]), ys = r.screws.map(c => c[1]), span = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); assert.ok(r.screws.length === 4 && span > 0.6 * Math.hypot(r.size[0], r.size[1]), `${PRESETS[id].name}: flat, its ${r.screws.length} screws span ${span.toFixed(0)} mm of a ${Math.hypot(r.size[0], r.size[1]).toFixed(0)} mm case`); }
+  assert.ok(cut.length <= r.keys.length + 1, `${PRESETS[id].name}: ${cut.length - 1 - r.keys.length} stray holes through the plate`);   // fewer is two keys whose pockets run together
+  if (cut.length < r.keys.length + 1) console.log(`    ${PRESETS[id].name}: ${r.keys.length + 1 - cut.length} switch pockets run into a neighbour`);
+  release(from);
+}
+console.log(`ok  ${Object.keys(PRESETS).length} presets build clean, flat and as a 12 / 4 bowl`);
+for (const id of ['kinesis/kint41', 'zmk/glove80']) assert.deepEqual(build(m, { ...BOARD, preset: id, tent: 0, tilt: 0, bowl: 15, dish: 5 }, []).warn, [], PRESETS[id].name + ' as the page opens it: wells, no tent');
+// wiring: every key gets its own [row, col], and the QMK file carries both halves on separate rows
+for (const p of [DEFAULTS, ...Object.keys(PRESETS).map(preset => ({ ...BOARD, preset }))]) {
+  const keys = layout(m, p), at = matrix(keys), info = qmkInfo(keys, p.pitch).layouts.LAYOUT.layout;
+  assert.equal(new Set(at.map(a => a.join())).size, keys.length, `${p.preset || 'fitted'}: two keys share a matrix place`);
+  assert.equal(new Set(info.map(k => k.matrix.join())).size, 2 * keys.length, `${p.preset || 'fitted'}: the halves share matrix places`);
+  assert.ok(info.every(k => k.x >= 0 && k.y >= 0), `${p.preset || 'fitted'}: a key is off the QMK sheet`);
+}
+assert.deepEqual(matrix(layout(m, DEFAULTS)).slice(0, 4), [[2, 0], [1, 0], [0, 0], [2, 1]]);       // the fitted layout: column by column, bottom key first, so rows count down from the top
+const wired = qmkInfo(layout(m, DEFAULTS), DEFAULTS.pitch, true) as any, pins = [...wired.matrix_pins.cols, ...wired.matrix_pins.rows];
+assert.ok(wired.development_board === 'kb2040' && pins.length === 10 && new Set(pins).size === 10 && pins.every((p: string) => /^GP\d+$/.test(p) && p !== 'GP0' && p !== wired.split.serial.pin), 'KB2040 pins');
+const rc = zmkTransform(layout(m, DEFAULTS)).match(/RC\(\d+,\d+\)/g)!;
+assert.ok(rc.length === 42 && new Set(rc).size === 42 && rc[0] === 'RC(0,0)' && rc[11] === 'RC(0,11)' && rc.at(-1) === 'RC(3,8)', `ZMK transform: ${rc.length} places, first ${rc[0]}`);
+const shield = Object.fromEntries(zmkShield(layout(m, DEFAULTS), [['N', 'H', 'Y'], ['B', 'G', 'T']]).map(f => [f.name.split('/').pop()!, f.text]));
+const header = (s: string) => [...s.matchAll(/&feather_header (\d+)/g)].map(x => +x[1]);
+assert.deepEqual(header(shield['kbgen_left.overlay']), header(shield['kbgen_right.overlay']).reverse(), 'the left half is not wired as the mirror of the right');
+assert.equal(new Set([...header(shield['kbgen_right.overlay']), ...header(shield['kbgen.dtsi'])]).size, 10, 'ZMK: a pin is used twice');
+const binds = shield['kbgen.keymap'].split('bindings = <')[1].split('>;')[0].match(/&\w+( [A-Z0-9]+)?/g)!;
+assert.ok(binds.length === 42 && binds.filter(b => b === '&none').length === 36 && shield['kbgen.keymap'].includes('&kp T ') && shield['README.txt'].includes('NOT COMPILED'), `ZMK keymap: ${binds.length} bindings`);
+{ const itsy = Object.fromEntries(zmkShield(layout(m, DEFAULTS), [[], []], 'itsybitsy').map(f => [f.name.split('/').pop()!, f.text])), gp = (s: string) => [...s.matchAll(/&gpio[01] \d+/g)].map(x => x[0]);
+  assert.ok(new Set([...gp(itsy['kbgen_right.overlay']), ...gp(itsy['kbgen.dtsi'])]).size === 10 && !/feather/i.test(Object.values(itsy).join('')) && itsy['build.yaml'].includes('adafruit_itsybitsy_nrf52840'), 'ZMK on the ItsyBitsy: pins or board name wrong'); }
+console.log('ok  wiring: a matrix place for every key, fitted and all presets, both halves');
+const turned = build(m, { ...BOARD, preset: 'crkbd/rev1', thumbX: -4, thumbY: -6, thumbRot: 15 }, []), asBuilt = layout(m, { ...BOARD, preset: 'crkbd/rev1' });
+assert.deepEqual(turned.warn, [], 'Corne with its thumb cluster turned 15');
+assert.ok(turned.keys.filter(k => k.thumb).length === 3 && turned.keys.every((k, i) => k.thumb ? Math.hypot(k.x - asBuilt[i].x, k.y - asBuilt[i].y) > 3 && k.r === asBuilt[i].r + 15 : k.x === asBuilt[i].x), 'the thumb cluster did not move and turn alone');
+console.log('ok  a board\'s thumb cluster moves and turns as one, the fingers stay');
+const cb = build(m, { ...BOARD, preset: 'bastardkb/charybdis/3x5/elitec', bowl: 15, dish: 5 }, []);
+assert.ok(Math.max(...cb.keys.map(k => k.m[14])) - Math.min(...cb.keys.map(k => k.m[14])) > 4, 'a preset does not take the bowl');
+// keycaps: body + legend = the blank, exactly (the legend is an inlay, not an add-on)
+const allBlanks = JSON.parse(readFileSync(new URL('./public/caps.json', import.meta.url), 'utf8')), blanks = allBlanks.flat;
+const bar = [[[-3, -1], [3, -1], [3, 1], [-3, 1]]];
+const set = keycaps(m, blanks, [{ w: 1, polys: bar }, { w: 1.5, polys: [] }, { w: 1.25, polys: bar }]);
+const [capBodies, capInk] = set.solids;
+assert.equal(capBodies.decompose().length, 3); assert.equal(capInk.decompose().length, 2);
+assert.ok(Math.abs(capInk.volume() - 2 * 6 * 2 * 0.6) < 0.01, `legend volume ${capInk.volume()}`);
+assert.ok(Math.abs(capBodies.volume() + capInk.volume() - set.blankVolume.reduce((s, v) => s + v, 0)) < 0.01, 'body + legend is not the blank');
+assert.ok(Math.abs(capBodies.boundingBox().min[2]) < 1e-3 && Math.abs(capInk.boundingBox().min[2]) < 1e-3, 'the tops are not on the bed');
+console.log(`ok  keycaps: 3 caps, 2 legends flush in the top, face down`);
+for (const shape of ['scooped', 'sculpted']) {                      // a dished top: the legend is still 0.6 deep everywhere, and body + legend is still the blank
+  const s = keycaps(m, allBlanks[shape], [{ w: 1, polys: bar }]), [b, ink] = s.solids, flat = 6 * 2 * 0.6;
+  assert.ok(Math.abs(ink.volume() - flat) < 0.15 * flat, `${shape}: legend volume ${ink.volume().toFixed(2)}, a flat one is ${flat}`);
+  assert.ok(Math.abs(b.volume() + ink.volume() - s.blankVolume[0]) < 0.01, `${shape}: body + legend is not the blank`);
+}
+console.log('ok  keycaps: scooped and sculpted take a legend 0.6 deep in a dished top');
+// the zip: the system's own unzip reads it back, byte for byte
+const dir = mkdtempSync(join(tmpdir(), 'kbgen-')), words = new TextEncoder().encode('row 0, column 0\n');
+writeFileSync(join(dir, 'k.zip'), zip([{ name: 'a.txt', data: words }, { name: 'case.stl', data: new Uint8Array(1000).fill(7) }]));
+execFileSync('unzip', ['-q', join(dir, 'k.zip'), '-d', dir]);
+assert.deepEqual([...readFileSync(join(dir, 'a.txt'))], [...words]); assert.equal(readFileSync(join(dir, 'case.stl')).length, 1000);
+console.log('ok  zip: unzip reads both files back');
+// a board's controller and jack: every flat board has a seat for both; one that is NOT under the keys on purpose stands clear of every switch
+for (const id of Object.keys(PRESETS)) {
+  const at = layout(m, { ...BOARD, preset: id }), mcu = seat(id, PRESETS[id].keys, at, DEFAULTS.pitch, 'mcu'), jack = seat(id, PRESETS[id].keys, at, DEFAULTS.pitch, 'jack');
+  if (seated(id) === 'under' || seated(id) === 'one') { assert.equal(mcu, undefined); continue; }
+  assert.ok(mcu!.every(Number.isFinite) && jack!.every(Number.isFinite), `${PRESETS[id].name}: no seat`);
+  if (seated(id) === 'usual') for (const k of at) assert.ok(Math.abs(k.x - mcu![0]) > 8.9 + 7.9 || Math.abs(k.y - mcu![1]) > 16.5 + 7.9, `${PRESETS[id].name}: the controller's usual seat is on a switch`);
+}
+{ const at = layout(m, { ...BOARD, preset: 'crkbd/rev1' }), s = seat('crkbd/rev1', PRESETS['crkbd/rev1'].keys, at, DEFAULTS.pitch, 'mcu')!; assert.ok(s[0] < Math.min(...at.map(k => k.x)) + 1 && s[2] === 0, 'Corne: controller beside the inner column, USB to the back'); }
+console.log(`ok  hardware: a controller and jack seat on every flat board (${Object.keys(PRESETS).filter(id => seated(id) === 'pcb').length} read off the board's PCB)`);
+{ const keys = layout(m, { ...BOARD, preset: 'planck/rev6' }), info = qmkInfo(keys, DEFAULTS.pitch, true, true) as any;   // a one-piece board: every key once, no split, all its pins from one KB2040
+  assert.ok(keys.length === 48 && info.layouts.LAYOUT.layout.length === 48 && !info.split && info.matrix_pins.cols.length === 12 && info.matrix_pins.rows.length === 4 && new Set([...info.matrix_pins.cols, ...info.matrix_pins.rows]).size === 16, 'Planck as one piece');
+  console.log('ok  one-piece board: Planck, 48 keys on 12 + 4 pins of one KB2040, no split'); }
+{ // what a part is: boxes stand in for a knob drawn lying on its side and a board with a plug past one end
+  const boxes = (...b: number[][]) => { const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(b.flatMap(([x0, y0, z0, x1, y1, z1]) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])))), 3)); g.computeBoundingBox(); return g; };
+  const knob = boxes([-6, -6, -3, 6, 6, 3], [-20, -1.5, -1.5, -6, 1.5, 1.5]), w = wants('Rotary Encoder', knob), size = knob.boundingBox!.getSize(new THREE.Vector3());
+  assert.ok(Math.abs(size.z - 26) < 1e-6 && Math.abs(knob.boundingBox!.max.z - w.stem! - 14) < 1e-6, `a knob on its side was not stood stem up: ${size.toArray()}, stem ${w.stem}`);
+  assert.equal(wants('some USB board', boxes([-15, -9, 0, 15, 9, 1.6], [15, -4.5, 1.6, 16.2, 4.5, 4.8])).port, -2);
+  assert.equal(wants('some USB board', boxes([-15, -9, 0, 15, 9, 1.6], [-16.2, -4.5, 1.6, -15, 4.5, 4.8])).port, -3);
+  assert.deepEqual([wants('1578 500mAh battery', knob), wants('931 OLED 128x32 I2C', knob).port, wants('3923 Mini Oval Speaker', knob).port, wants('2900 Feather OLED Wing', knob).port], [{}, -1, -4, -1]);
+  const shelf = JSON.parse(readFileSync('public/adafruit.json', 'utf8')) as [string, number, number, number][];
+  assert.ok(shelf.length > 300 && shelf.every(([path, long, wide, thick]) => /\.ste?p$/i.test(path) && long <= 110 && wide <= 75 && thick <= 30), 'the shelf has a part too big for a keyboard');
+  console.log(`ok  parts: a knob stands stem up, a plug end is found, ${shelf.length} parts on the shelf all fit a case`); }
+{ // the wrist rest and the hinged tenting base, on typedeck: everything prints as it lies; nothing touches folded, on the way up or at a step; the stand bears on the case
+  const p = { ...BOARD, preset: 'willyv3/typedeck', tent: 0, tilt: 0, rest: 60, hinge: 1, floor: 3 }, r = build(m, p, []), h = r.hinged!;
+  assert.deepEqual(r.warn, [], 'typedeck, rest and hinge');
+  assert.ok(r.base.decompose().length === 1 && h.base.decompose().length === 1 && h.base.volume() > 10000, 'the bottom plate or the base is in pieces');
+  assert.ok(r.base.boundingBox().min[2] > -p.floor - 1e-3 && h.base.boundingBox().min[2] > -p.floor - 7.6 - 1e-3, 'something hangs below the bottom plate or the base: it would not print flat');
+  { const low = build(m, { ...DEFAULTS, tent: 14, rest: 100, restDrop: 12 }, []);           // the deepest drop under a tented case's low edge: the rest stays a closed block (it put the case in 7 pieces)
+    assert.ok(low.warn.length === 0 && low.solid.decompose().length === 1, 'a low, deep wrist rest broke the case: ' + low.warn); }
+  const plain = build(m, { ...p, rest: 0, hinge: 0 }, []);
+  assert.ok(r.solid.volume() > plain.solid.volume() + 5000 && r.size[1] > plain.size[1] + 50, 'no wrist rest');
+  for (const k of r.keys) assert.ok(m.Manifold.cube([6, 6, 30], true).translate([0, 0, 5]).transform(k.m as never).transform(r.plate as never).intersect(r.solid).volume() < 1e-3, 'the rest blocks a key');
+  const about = (s: typeof h.base, [x, z]: number[], deg: number) => s.translate([-x, 0, -z]).rotate([0, deg, 0]).translate([x, 0, z]);
+  const lifted = r.solid.add(r.base), touch = (a: typeof h.base, b: typeof h.base) => a.intersect(b).volume();
+  assert.ok(touch(lifted, h.base) < 0.5 && touch(h.flap, h.base) < 0.5 && touch(h.flap, lifted) < 0.5, 'folded: the case, base and stand overlap');
+  for (let deg = 0; deg <= p.tentHi + 4; deg += 2) assert.ok(touch(about(lifted, h.axis, deg), h.base) < 0.5, `the case runs into the base tenting to ${deg} deg`);
+  for (const [deg, f] of h.poses) {
+    const c = about(lifted, h.axis, deg), stand = about(h.flap, h.pivot, f), a = deg * Math.PI / 180;
+    assert.ok(touch(stand, h.base) < 0.5 && touch(stand, c) < 0.5, `${deg} deg: the stand runs into the case or the base`);
+    assert.ok(touch(stand.translate([0.4 * Math.sin(a), 0, 0.4 * Math.cos(a)]), c) > 1, `${deg} deg: the stand does not bear on the case`);
+  }
+  console.log(`ok  typedeck with a 60 mm wrist rest and a hinged base: prints flat, clear folded and on the way up, standing at ${h.poses.map(q => q[0]).join(' / ')} deg`);
+  for (const id of ['crkbd/rev1', 'lily58/rev1', 'splitkb/kyria/rev3']) assert.deepEqual(build(m, { ...BOARD, preset: id, tent: 0, rest: 60, hinge: 1, floor: 3 }, []).warn, [], PRESETS[id].name + ' with a rest and a hinge');
+  assert.equal(build(m, { ...BOARD, preset: 'crkbd/rev1', tent: 30, hinge: 1, floor: 3 }, []).size[2].toFixed(1), build(m, { ...BOARD, preset: 'crkbd/rev1', tent: 0, hinge: 1, floor: 3 }, []).size[2].toFixed(1), 'the tent slider still tents a hinged case');
+  const planck = build(m, { ...BOARD, preset: 'planck/rev6', rest: 60, hinge: 1 }, []);
+  assert.ok(!planck.hinged && planck.warn.length === 1, 'a one-piece board was hinged');
+  console.log('ok  Corne, Lily58, Kyria take a rest and a hinged base too; a Planck is told no'); }
+{ // the enclosure: a Pico (USB out one end) and a display-sized block, every outline and every lid. One case and one lid, apart; the case lifts
+  // straight off its bottom plate past the parts, or the sliding lid slides out of its grooves; the socket's way out is clear
+  const M = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const block = new Float32Array([-1, 1].flatMap(a => [-1, 1].flatMap(b => [-1, 1].flatMap(d => [a * 17.5, b * 11, d * 2]))));
+  const deepP = span[1][1] - span[1][0], pico = (): Part => ({ id: 1, name: 'pico', points, matrix: M(0, 0, 2 + deepP / 2), port: -3 }), oled = (): Part => ({ id: 2, name: 'oled', points: block, matrix: M(45, 0, 4), port: -1 });
+  for (const shape of ['hug', 'box'] as const) for (const lid of ['screws', 'snap', 'press', 'slide'] as const) {
+    const ps = [pico(), oled()], r = box(m, { ...DEFAULTS, mode: 'box', shape, lid }, ps), name = `enclosure ${shape} / ${lid}`;
+    assert.deepEqual(r.warn, lid === 'slide' && shape === 'hug' ? ['A sliding lid needs straight walls: the case is a rounded box.'] : [], name);
+    assert.ok(r.solid.decompose().length === 1 && r.base.decompose().length === 1 && r.solid.intersect(r.base).volume() < 1e-3, `${name}: not one case and one lid, apart`);
+    const hulls = m.Manifold.union(r.parts.map(q => q.hull!.transform(q.matrix as never)));   // where they sit: the display hangs from the ceiling
+    if (lid === 'slide') for (let dx = 0; dx <= 120; dx += 2) assert.ok(r.base.translate([dx, 0, 0]).intersect(r.solid).volume() < 1e-3, `${name}: the lid sticks ${dx} mm out`);
+    else for (let dz = 0; dz <= r.height + 6; dz += 1) assert.ok(r.solid.translate([0, 0, dz]).intersect(hulls).volume() < 1e-3, `${name}: the case catches on a part lifting ${dz} mm`);
+    assert.ok(r.solid.intersect(hulls).volume() < 1e-3 && r.base.intersect(hulls).volume() < 1e-3, `${name}: a part is inside the plastic: case ${r.solid.intersect(hulls).volume().toFixed(3)}, lid ${r.base.intersect(hulls).volume().toFixed(3)} at ${JSON.stringify(r.base.intersect(hulls).boundingBox())}`);
+  }
+  // the display hangs: its top in its pocket under the ceiling, 0.1 short of the roof, pillars under it on the bottom plate
+  { const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [pico(), oled()]), o = r.parts[1].hull!.transform(r.parts[1].matrix as never).boundingBox();
+    assert.ok(Math.abs(o.max[2] - (r.height + 0.3)) < 1e-3, `the display's top is at ${o.max[2].toFixed(2)}, not against the ceiling ${r.height.toFixed(2)}`);
+    const under = m.Manifold.cube([o.max[0] - o.min[0], o.max[1] - o.min[1], o.min[2]]).translate([o.min[0], o.min[1], 0]);
+    assert.ok(r.base.intersect(under).volume() > 2 * Math.PI * 1.6 ** 2 * (o.min[2] - 0.5), 'no pillars under the display');   // a corner may give way to a screw boss
+    // over a part that stands under it, the ceiling goes up instead: the display above it, not in it
+    const low = box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [{ ...pico(), matrix: M(45, 0, 2 + deepP / 2) }, oled()]), lp = low.parts.map(q => q.hull!.transform(q.matrix as never));
+    assert.ok(lp[0].intersect(lp[1]).volume() < 1e-3 && low.warn.length === 0, 'a display hangs into the board under it'); }
+  // a display's window dresses the top: a pane's recess and a bevel each take plastic off round the plain window, and stay out of the part
+  const vol = (port: number) => box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [pico(), { ...oled(), port }]);
+  const [plain, pane, bevel] = [-1, -9, -10].map(vol);
+  assert.ok(pane.solid.volume() < plain.solid.volume() - 20 && bevel.solid.volume() < plain.solid.volume() - 20 && pane.warn.length + bevel.warn.length === 0, 'the pane recess or the bevel cut nothing');
+  console.log('ok  enclosures: hugging and boxed, screwed / snapped / pressed / sliding lid; each comes apart and goes together clear of the parts'); }
+{ const c = coupon(m, 0), solid = new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: c.pos, triVerts: c.idx }));   // the fit coupon: a plate with four holes, one bigger per fit, and a peg
+  assert.ok(solid.decompose().length === 2 && solid.volume() < 4 * 20 * 16 * 4 + 1500, 'the fit coupon is not a holed plate and a peg');
+  console.log('ok  fit coupon: a plate with a hole per fit and a peg'); }
+console.log('all checks passed');

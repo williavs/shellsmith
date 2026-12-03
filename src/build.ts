@@ -1,0 +1,47 @@
+// The geometry worker's client: one build at a time, the newest request wins. Every request also writes the design into the link.
+import type { Mesh } from './geom';
+import { $, S, parts, ready, type Built } from './state';
+
+export const onBuilt: ((r: Built) => void)[] = [], onPrinted: ((r: { body: Mesh; ink: Mesh }) => void)[] = [], onCoupon: ((m: Mesh) => void)[] = [];
+const stat = $('#stat'), warn = $('#warn'), sent = new Set<number>();
+const spawn = () => { const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }); w.onmessage = e => e.data.coupon ? onCoupon.forEach(f => f(e.data.coupon)) : e.data.printed ? onPrinted.forEach(f => f(e.data.printed)) : built(e.data); return w; };
+let worker = spawn(), n = 0, busy = false, stale = false, retried = false;
+
+const waiting: (() => void)[] = [];
+/** Resolves when the build of what is on the page NOW has come back. */
+export const settled = () => new Promise<void>(r => waiting.push(r));
+
+/** Anything else for the worker (the keycap set). */
+export const ask = (msg: object) => worker.postMessage(msg);
+
+// undo: every design the page has shown, as its link. A burst of changes (a slider dragged) is one step: it keeps replacing the newest
+const past: string[] = [];
+let last = 0;
+/** The design before the current one, as link JSON, dropping the current one; nothing when there is none. */
+export const undo = () => past.length > 1 ? (past.pop(), past.at(-1)) : undefined;
+
+export function rebuild() {
+  const spots = parts.filter(q => q.src).map(q => [q.src, q.port, ...q.mesh.position.toArray().map(v => +v.toFixed(1)), ...q.mesh.quaternion.toArray().map(v => +v.toFixed(4)), q.side]);
+  const link = JSON.stringify({ ...S.p, parts: spots }), now = performance.now();
+  if (link !== past.at(-1)) { if (now - last < 600 && past.length > 1) past[past.length - 1] = link; else past.push(link); }
+  last = now;
+  history.replaceState(null, '', '#' + encodeURIComponent(link));
+  if (busy) { stale = true; return; }
+  busy = true; stale = false;
+  if (++n % 300 === 0) { worker.terminate(); worker = spawn(); sent.clear(); }   // ponytail: the worker never frees its solids; a fresh one every 300 builds does. Free them properly if builds get big
+  worker.postMessage({ n, p: S.p, parts: parts.map(q => (q.mesh.updateMatrix(), { id: q.id, name: q.name, port: q.port, loose: q.loose, side: q.side, mount: q.mount, stem: q.stem, matrix: q.mesh.matrix.toArray(), points: sent.has(q.id) ? new Float32Array() : q.points })) });
+  parts.forEach(q => sent.add(q.id));
+}
+
+function built(r: Built) {
+  busy = false;
+  // the worker never frees its solids, so a long session can run its memory out mid-build: start a fresh one and build again, once
+  if (r.error && !retried) { retried = true; worker.terminate(); worker = spawn(); sent.clear(); n = 0; rebuild(); return; }
+  if (!r.error) retried = false;
+  if (stale) rebuild(); else waiting.splice(0).forEach(f => f());
+  if (r.error) { warn.textContent = r.error; return; }
+  S.last = r; ready();
+  onBuilt.forEach(f => f(r));
+  warn.textContent = [...r.warn, ...(r.left?.warn ?? []).filter(w => !r.warn.includes(w)).map(w => `Left half: ${w}`)].join(' ');
+  stat.textContent = `${r.size.map(v => v.toFixed(0)).join(' × ')} mm · ${r.keys.length} keys · ${r.ms.toFixed(0)} ms`;
+}

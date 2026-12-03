@@ -1,0 +1,116 @@
+// ZMK, the firmware for the wireless kits: a split shield for a pair of Feather or ItsyBitsy nRF52840s, written the way ZMK's own Corne shield is
+// (app/boards/shields/corne, MIT). Pure, like geom.ts. NOT compiled anywhere yet: read the README it writes.
+import type { Key } from './geom.ts';
+import { matrix } from './wiring.ts';
+
+// The controllers a shield can be written for: Zephyr's board name, and the pins free for the matrix as [silk label, devicetree reference], in
+// the order they are handed out. SDA / SCL stay free for a display on both.
+// Feather: by number on Zephyr's `feather_header` (boards/adafruit/feather_nrf52840/feather_connector.dtsi, read 2026-12-01); D2 is an NFC pin.
+// ItsyBitsy: Zephyr's board has no header connector, so raw GPIO, from Adafruit's own Arduino variant (Adafruit_nRF52_Arduino
+// variants/itsybitsy_nrf52840_express/variant.cpp, read 2026-12-02). Left out: D3 (LED), D4 (button), D6 / D8 (DotStar).
+const header = (labels: string, nums: number[]) => labels.split(' ').map((l, i) => [l, `&feather_header ${nums[i]}`]);
+const gpio = (pins: string) => pins.split(' ').map(p => { const [l, port, n] = p.split(/[:.]/); return [l, `&gpio${port} ${+n}`]; });
+export const ZMK_BOARDS = {
+  feather: { board: 'adafruit_feather_nrf52840', name: 'Adafruit Feather nRF52840', pins: header('A0 A1 A2 A3 A4 A5 D5 D6 D9 D10 D11 D12 D13 SCK MOSI MISO RX TX', [0, 1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19, 20, 6, 7, 8, 9, 10]) },
+  itsybitsy: { board: 'adafruit_itsybitsy_nrf52840', name: 'Adafruit ItsyBitsy nRF52840', pins: gpio('A0:0.04 A1:0.30 A2:0.28 A3:0.31 A4:0.02 A5:0.03 D5:0.27 D7:1.08 D9:0.07 D10:0.05 D11:0.26 D12:0.11 D13:0.12 SCK:0.13 MOSI:0.15 MISO:0.20 RX:0.25 TX:0.24 D2:1.02') },
+};
+const CODES: Record<string, string> = { ',': 'COMMA', '.': 'DOT', '/': 'FSLH', ';': 'SEMI', "'": 'SQT', '-': 'MINUS', '=': 'EQUAL', '[': 'LBKT', ']': 'RBKT', '\\': 'BSLH', '`': 'GRAVE' };
+
+/** Every key of both halves, a row at a time, left to right across the board: the order ZMK's transform and keymap are both written in.
+ *  The left half is the mirror, so its matrix columns count from its far side. */
+function order(keys: Key[]) {
+  const at = matrix(keys), rows = Math.max(...at.map(a => a[0])) + 1, cols = Math.max(...at.map(a => a[1])) + 1;
+  const both = [...keys.map((k, i) => ({ i, left: true, row: at[i][0], col: cols - 1 - at[i][1], x: -k.x - 1e4 })), ...keys.map((k, i) => ({ i, left: false, row: at[i][0], col: cols + at[i][1], x: k.x }))];
+  return { rows, cols, lines: Array.from({ length: rows }, (_, r) => both.filter(k => k.row === r).sort((a, b) => a.x - b.x)) };
+}
+
+/** The matrix-transform block on its own. */
+export function zmkTransform(keys: Key[]) {
+  const { rows, cols, lines } = order(keys);
+  return `// kbgen: ${keys.length} keys a half, ${rows} rows x ${cols} columns a half. Right half: col-offset = <${cols}>.
+#include <dt-bindings/zmk/matrix_transform.h>
+
+/ {
+    default_transform: keymap_transform_0 {
+        compatible = "zmk,matrix-transform";
+        columns = <${2 * cols}>;
+        rows = <${rows}>;
+        map = <
+${lines.map(l => '            ' + l.map(k => `RC(${k.row},${k.col})`).join(' ')).join('\n')}
+        >;
+    };
+};
+`;
+}
+
+/** The whole shield as files. legends: each hand's legend lines ([right, left], one line per key as on the page); a key whose first legend is
+ *  a letter, a digit or common punctuation types it, the rest are &none for you to fill in. */
+export function zmkShield(keys: Key[], legends: [string[], string[]] = [[], []], on: keyof typeof ZMK_BOARDS = 'feather'): { name: string; text: string }[] {
+  const { board, name, pins: PINS } = ZMK_BOARDS[on], { rows, cols, lines } = order(keys), fits = rows + cols <= PINS.length, pin = (n: number, flags: string) => `<${PINS[n][1]} ${flags}>`;
+  const list = (pins: string[]) => fits ? `\n        = ${pins.join('\n        , ')}\n        ;` : ' = < >; /* more wires than the controller has free pins: fill these in */';
+  const colPins = Array.from({ length: cols }, (_, c) => pin(c, 'GPIO_ACTIVE_HIGH')), rowPins = Array.from({ length: rows }, (_, r) => pin(cols + r, '(GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)'));
+  const bind = (k: { i: number; left: boolean }) => {
+    const t = (legends[k.left ? 1 : 0][k.i] ?? '').trim().split(/\s+/)[0] ?? '';
+    return /^[a-z]$/i.test(t) ? `&kp ${t.toUpperCase()}` : /^\d$/.test(t) ? `&kp N${t}` : CODES[t] ? `&kp ${CODES[t]}` : '&none';
+  };
+  const dir = 'boards/shields/kbgen/';
+  return [
+    { name: 'README.txt', text: `kbgen ZMK shield: ${keys.length} keys a half on a pair of ${name}s.
+
+NOT COMPILED. These files follow ZMK's own Corne shield and the pin map of the ${name}, but no build has been run on them.
+Copy the boards folder and build.yaml into your zmk-config repository and let its GitHub build tell you what it thinks.
+
+Wiring, the same on both halves, by the labels printed on the board:
+${fits ? `  columns, from the index finger out: ${PINS.slice(0, cols).map(p => p[0]).join(', ')}\n  rows, from the top:                   ${PINS.slice(cols, cols + rows).map(p => p[0]).join(', ')}` : '  more wires than the controller has free pins: the overlays leave them for you'}
+Diodes run column to row. Keys with no letter on them are &none in the keymap.
+` },
+    { name: `${dir}Kconfig.shield`, text: `config SHIELD_KBGEN_LEFT\n    def_bool $(shields_list_contains,kbgen_left)\n\nconfig SHIELD_KBGEN_RIGHT\n    def_bool $(shields_list_contains,kbgen_right)\n` },
+    { name: `${dir}Kconfig.defconfig`, text: `if SHIELD_KBGEN_LEFT\n\nconfig ZMK_KEYBOARD_NAME\n    default "kbgen"\n\nconfig ZMK_SPLIT_ROLE_CENTRAL\n    default y\n\nendif\n\nif SHIELD_KBGEN_LEFT || SHIELD_KBGEN_RIGHT\n\nconfig ZMK_SPLIT\n    default y\n\nendif\n` },
+    { name: `${dir}kbgen.dtsi`, text: `#include <dt-bindings/zmk/matrix_transform.h>
+
+/ {
+    chosen {
+        zmk,kscan = &kscan0;
+        zmk,matrix-transform = &default_transform;
+    };
+
+    default_transform: keymap_transform_0 {
+        compatible = "zmk,matrix-transform";
+        columns = <${2 * cols}>;
+        rows = <${rows}>;
+        map = <
+${lines.map(l => '            ' + l.map(k => `RC(${k.row},${k.col})`).join(' ')).join('\n')}
+        >;
+    };
+
+    kscan0: kscan {
+        compatible = "zmk,kscan-gpio-matrix";
+        wakeup-source;
+
+        diode-direction = "col2row";
+        row-gpios${list(rowPins)}
+    };
+};
+` },
+    { name: `${dir}kbgen_left.overlay`, text: `#include "kbgen.dtsi"\n\n&kscan0 {\n    col-gpios${list([...colPins].reverse())}\n};\n` },
+    { name: `${dir}kbgen_right.overlay`, text: `#include "kbgen.dtsi"\n\n&default_transform {\n    col-offset = <${cols}>;\n};\n\n&kscan0 {\n    col-gpios${list(colPins)}\n};\n` },
+    { name: `${dir}kbgen.keymap`, text: `#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/bt.h>
+
+/ {
+    keymap {
+        compatible = "zmk,keymap";
+
+        default_layer {
+            bindings = <
+${lines.map(l => '                ' + l.map(bind).join(' ')).join('\n')}
+            >;
+        };
+    };
+};
+` },
+    { name: `${dir}kbgen.zmk.yml`, text: `file_format: "1"\nid: kbgen\nname: kbgen\ntype: shield\nfeatures:\n  - keys\nsiblings:\n  - kbgen_left\n  - kbgen_right\n` },
+    { name: 'build.yaml', text: `include:\n  - board: ${board}\n    shield: kbgen_left\n  - board: ${board}\n    shield: kbgen_right\n` },
+  ];
+}

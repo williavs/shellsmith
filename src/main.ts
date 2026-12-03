@@ -1,0 +1,148 @@
+// The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
+// build (the worker), view (the scene), parts, kits (power setups) and caps.
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, onPcb, settle, type Params } from './geom';
+import { PCBS } from './pcbs';
+import { LIDS, SHAPES as OUTLINES } from './box';
+import { SCREWS, buy } from './screws';
+import { PRESETS } from './boards';
+import { ask, onBuilt, onCoupon, rebuild, settled, undo } from './build';
+import { spot } from './spot';
+import { dress } from './caps';
+import { fillKits, hasSetup, setup } from './kits';
+import './parts';
+import { $, S, fromLink, parts, whole } from './state';
+import { save, stl } from './stl';
+import { draw, showBuilt } from './view';
+import { qmkInfo } from './wiring';
+import { zip } from './zip';
+import { zmkShield, zmkTransform } from './zmk';
+
+onBuilt.push(showBuilt, dress, draw, r => document.body.classList.toggle('hinged', !!r.hinge));
+
+const sync: (() => void)[] = [() => Object.assign(S.p, settle(S.p))];   // first: what a PCB fixes (flat, its pitch, MX) is set before anything shows it
+const sw = $<HTMLSelectElement>('#sw');
+for (const [k, v] of Object.entries(SWITCHES)) sw.add(new Option(v.label, k));
+sw.onchange = () => { S.p.sw = sw.value as Params['sw']; rebuild(); };
+sync.push(() => { sw.value = S.p.sw; sw.disabled = onPcb(S.p); });
+
+// what is being made: a keyboard, or an enclosure round parts (box.ts). Each hides the other's controls (data-only in index.html)
+const pickers: [string, Record<string, string>, 'mode' | 'shape' | 'lid' | 'screw' | 'wired'][] = [['#kind', {}, 'mode'], ['#shape', OUTLINES, 'shape'], ['#lid', LIDS, 'lid'],
+  ['#wired', { hand: 'Hand-wired', pcb: 'On its own PCB' }, 'wired'],
+  ['#screw', Object.fromEntries(Object.entries(SCREWS).map(([k, s]) => [k, `${s.name} screws`])), 'screw']];
+for (const [id, options, key] of pickers) {
+  const el = $<HTMLSelectElement>(id);
+  for (const [k, v] of Object.entries(options)) el.add(new Option(v, k));
+  el.onchange = () => {
+    (S.p[key] as string) = el.value;
+    if (key === 'mode') { S.reframe = true; if (S.p.mode === 'box') respot(); }   // a keyboard's parts sat round its keys (some under the plate, below an enclosure's floor): laid out again in a row
+    sync.forEach(f => f()); rebuild();
+    if (key === 'wired' && (S.p.preset || hasSetup())) reseat();                                  // the controller and jack move onto (or off) the PCB
+    if (key === 'mode' && S.p.mode !== 'box') settled().then(() => { respot(); rebuild(); if (S.p.preset || hasSetup()) reseat(); });   // and back round the keys, once there are keys
+  };
+  sync.push(() => { el.value = S.p[key]; });
+}
+sync.push(() => document.body.classList.toggle('box', S.p.mode === 'box'), fillKits);
+// a board whose PCB file matched can be built on it (pcbs.ts)
+sync.push(() => { $('#wired').hidden = !PCBS[S.p.preset]; });
+// what to buy for the bottom plate: said where the size is picked, and written into the zip
+const hardware = () => S.last?.screws.length && S.last.reach ? `${S.last.screws.length * (whole() ? 1 : 2)} × ${buy(SCREWS[S.p.screw], S.last.reach, !!S.p.insert)}` : 'No screws.';
+onBuilt.push(() => { $('#screwNote').textContent = hardware(); });                         // what the build found room for
+
+const preset = $<HTMLSelectElement>('#preset');
+preset.add(new Option('Fitted to my hand', ''));
+for (const [k, v] of Object.entries(PRESETS).sort((a, b) => a[1].name.localeCompare(b[1].name))) preset.add(new Option(v.name.replace(' (flattened)', ''), k));
+// shapes are starting points for the generated layout: they set sliders, then every slider is yours
+const SHAPES: Record<string, Partial<Params>> = {
+  'Dactyl-style bowl': { cols: 6, rows: 4, thumbs: 4, bowl: 15, dish: 5, splay: 0, tent: 15, tilt: 0, thumbDrop: 6, thumbTilt: 8, thumbRoll: 15 },
+  'Shallow bowl, splayed': { cols: 6, rows: 3, thumbs: 3, bowl: 9, dish: 3, splay: 4, tent: 14, tilt: 0, thumbDrop: 3, thumbTilt: 5, thumbRoll: 8 },
+};
+for (const k of Object.keys(SHAPES)) preset.add(new Option(k, 'shape:' + k), 1);
+// what the real board's body does that its flat key map does not say: the sculpted ones get their wells back. ponytail: eyeballed from the Dactyl numbers, not measured off the boards
+const WELL = { bowl: 15, dish: 5 };
+const BODY: Record<string, Partial<Params>> = { 'bastardkb/charybdis/3x5/elitec': { ...WELL, tent: 15 }, 'kinesis/kint41': WELL, 'zmk/glove80': WELL, 'willyv3/typedeck': { rest: 60, hinge: 1, floor: 3 } };   // typedeck as printed: a wrist rest, tented on its hinge
+preset.onchange = () => {
+  const shape = SHAPES[preset.value.slice(6)];
+  // a board comes up as built: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. The fitted layout gets its own tent and thumb placing back
+  const mine = (({ tent, tilt, thumbX, thumbY, thumbRot }) => ({ tent, tilt, thumbX, thumbY, thumbRot }))(DEFAULTS);
+  Object.assign(S.p, preset.value && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[preset.value] } : mine, shape, { preset: shape ? '' : preset.value });
+  S.reframe = true;
+  sync.forEach(f => f()); rebuild();
+  if (S.p.preset || hasSetup()) reseat();   // a board comes with what it needs to run, seated where the board has it
+};
+const respot = () => parts.forEach(q => spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }));
+function reseat() { setup(whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)'); }
+sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
+
+// the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
+const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
+/** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
+const set = (k: keyof Params, v: number) => { (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
+const button = (text: string, cls: string, title = '') => Object.assign(document.createElement('button'), { textContent: text, className: cls, title });
+let group = '', feature: keyof Params | undefined;
+for (const s of SLIDERS) {
+  if (typeof s === 'string') {
+    group = ONLY[s] ?? ''; feature = OPTIONAL[s]?.[0];
+    const h = Object.assign(document.createElement('h2'), { textContent: s });
+    $('#sliders').append(h);
+    if (feature) {                                                   // a feature added as a whole: '+ name' while it is off; on, its sliders and a x to take it off again
+      const [k, on] = OPTIONAL[s], add = button(`+ ${s}`, 'add', `Add a ${s.toLowerCase()}`), x = button('×', 'x', `Remove the ${s.toLowerCase()}`);
+      add.onclick = () => set(k, on); x.onclick = () => set(k, 0);
+      h.append(x); $('#sliders').append(add);
+      if (group) add.dataset.only = group;
+      sync.push(() => { h.hidden = !S.p[k]; add.hidden = !!S.p[k]; });
+    }
+    if (group) h.dataset.only = group;
+    continue;
+  }
+  const [k, text, min, max, step] = s, own = feature;
+  if (own === k && max === 1) continue;                              // a pure on / off: the heading's + and x are its switch
+  const label = document.createElement('label'), input = document.createElement('input'), out = document.createElement('output');
+  Object.assign(input, { type: 'range', min, max, step });
+  input.oninput = () => { out.value = input.value; set(k, +input.value); };
+  sync.push(() => { input.value = out.value = String(S.p[k]); input.disabled = !!S.p.preset && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); label.hidden = !!own && !S.p[own]; });   // the hinged base sets the tent
+  label.append(text, input, out);
+  if (group) label.dataset.only = group;
+  $('#sliders').append(label);
+}
+sync.forEach(f => f());
+// the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
+$('#coupon').onclick = () => ask({ coupon: S.p.tol });
+onCoupon.push(m => save(stl(m, false), 'kbgen_fit_coupon.stl'));
+$('#reset').onclick = () => { S.p = { ...DEFAULTS }; sync.forEach(f => f()); rebuild(); };
+// undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
+function back() {
+  const was = undo();
+  if (!was) return;
+  const o = JSON.parse(was), now = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+  if (JSON.stringify(o.parts) !== JSON.stringify(now.parts)) { location.hash = encodeURIComponent(was); location.reload(); return; }
+  S.p = fromLink(o); S.reframe = S.p.preset !== now.preset; sync.forEach(f => f()); rebuild();
+}
+$('#undo').onclick = back;
+addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'z' && !(e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement && e.target.type !== 'range')) { e.preventDefault(); back(); } });
+
+for (const b of document.querySelectorAll<HTMLButtonElement>('[data-stl]')) b.onclick = () => {
+  if (!S.last) return;
+  const which = b.dataset.stl as 'body' | 'bottom' | 'tentBase' | 'stand', left = 'left' in b.dataset, m = (left && S.last.left || S.last)[which];
+  if (m) save(stl(m, left), `kbgen_${which}${whole() || which === 'stand' ? '' : left ? '_left' : '_right'}.stl`);
+};
+
+// the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 placed the pins are filled in; otherwise they are left for you
+$('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, parts.some(q => q.name.includes('KB2040')), whole()), null, 2)).buffer as ArrayBuffer, 'kbgen_info.json'); };
+$('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys)).buffer as ArrayBuffer, 'kbgen_transform.dtsi'); };
+// everything for this design as one zip: both halves' cases and bottoms, the QMK wiring map, a ZMK shield for the wireless kits, and the link that reopens it
+$('#all').onclick = () => {
+  if (!S.last) return;
+  const text = (s: string) => new TextEncoder().encode(s), lines = (id: string) => $<HTMLTextAreaElement>(id).value.split('\n'), L = S.last.left ?? S.last, kb = parts.some(q => q.name.includes('KB2040'));
+  const file = (name: string, m: Parameters<typeof stl>[0], left = false) => ({ name, data: new Uint8Array(stl(m, left)) }), one = whole();
+  const extras = [{ name: 'hardware.txt', data: text(hardware() + '\n') }, { name: 'design_link.txt', data: text(location.href + '\n') }];
+  if (S.p.mode === 'box') return save(zip([file('case.stl', S.last.body), file(S.p.lid === 'slide' ? 'lid.stl' : 'bottom.stl', S.last.bottom), ...extras]).buffer as ArrayBuffer, 'enclosure.zip');
+  save(zip([
+    ...(one ? [file('case.stl', S.last.body), file('bottom.stl', S.last.bottom)] : [file('case_right.stl', S.last.body), file('case_left.stl', L.body, true), file('bottom_right.stl', S.last.bottom), file('bottom_left.stl', L.bottom, true)]),
+    ...(S.last.tentBase ? [file(one ? 'tent_base.stl' : 'tent_base_right.stl', S.last.tentBase), ...(one ? [] : [file('tent_base_left.stl', L.tentBase ?? S.last.tentBase, true)]), file(one ? 'stand_and_pins.stl' : 'stand_and_pins_print_two.stl', S.last.stand!)] : []),
+    { name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, kb, one), null, 2)) },
+    ...(one ? [] : zmkShield(S.last.keys, [lines('#legends'), lines('#legendsLeft')], parts.some(q => q.name.includes('ItsyBitsy')) ? 'itsybitsy' : 'feather').map(f => ({ name: 'zmk/' + f.name, data: text(f.text) }))),   // ponytail: the ZMK shield is written for two halves; a one-piece one when someone asks
+    ...extras,
+  ]).buffer as ArrayBuffer, 'kbgen.zip');
+};
+
+rebuild();

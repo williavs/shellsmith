@@ -1,0 +1,83 @@
+// What every part needs of the case it sits in, in the frame its matrix carries it to: its hull (carved out of the case, grown by CLEAR),
+// its opening (a hole, window or grill out of its top face, or out through a wall past one end), and, for a part opening through a wall,
+// how much of it counts for the outline ("shy") so its socket ends level with the wall's outside. Shared by the keyboard (geom.ts) and
+// the enclosure (box.ts). Pure, like geom.ts.
+import type { CrossSection, ManifoldToplevel } from 'manifold-3d';
+import type { Part } from './geom.ts';
+
+type V3 = [number, number, number];
+export const CLEAR = 0.4, BIG = 400, SKIN = 1.2;      // air round a part; a far distance; the wall left between a panel-mount part's shoulder and its nut
+/** Openings over a display: a window; a window with a recess round it for a 1 mm clear pane; a window with a 45 degree bevel (the enclosure dresses the last two). */
+export const WINDOWS = [-1, -9, -10];
+/** Does this opening go out of the part's top face (so a part flipped face down opens through the bottom plate)? A hole, a window, a grill. */
+export const faceUp = (port = 0) => port > 0 || port <= -4 && port >= -6 || WINDOWS.includes(port);
+
+/** A part's hull in its own frame, made once. A knob is two: its body, and the stem stood on it, so a top closes round the stem. */
+export const hullOf = (m: ManifoldToplevel, q: Part) => q.hull ??= (() => {
+  const pts = Array.from({ length: q.points.length / 3 }, (_, i) => [q.points[i * 3], q.points[i * 3 + 1], q.points[i * 3 + 2]] as V3), z = q.stem;
+  if (z === undefined) return m.Manifold.hull(pts);
+  const stem = pts.filter(v => v[2] > z + 0.1);
+  return m.Manifold.hull(pts.filter(v => v[2] <= z)).add(m.Manifold.hull([...stem, ...stem.map(v => [v[0], v[1], z - 0.1] as V3)]));
+})();
+
+/** size: the grill hole size (smaller where the window cannot hold it). wall: the case wall's thickness (a socket's nose stands in it). */
+export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall }: { grill: number; wall: number }) {
+  const { Manifold, CrossSection } = m;
+  const hulls = parts.map(q => hullOf(m, q).transform(q.matrix as never));
+  const none = Manifold.cube(1).subtract(Manifold.cube(1)), tall = (cs: CrossSection) => cs.isEmpty() ? none : cs.extrude(BIG);   // extruding (or trimming) nothing gives an INVALID solid that empties every boolean it touches
+  // a grill is the window with bars left in: slots across its short side, or whole round holes / hexagons on a staggered grid. g is the
+  // hole size (slots 0.8 of it wide, hexagons twice it across); the bars between stay 1.6 / 1.5 / 1.2 mm whatever the size
+  const grill = (win: CrossSection, kind: number) => {
+    const { min, max } = win.bounds(), mid = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2], wide = max[0] - min[0] > max[1] - min[1];
+    // a hole is never bigger than the window can hold whole: a light's 1.6 mm slot still gets its row of holes
+    const short = Math.min(max[0] - min[0], max[1] - min[1]) - 0.4, g = kind === -5 ? Math.min(size, short) : kind === -6 ? Math.min(size, short * Math.sqrt(3) / 4) : size;
+    if (kind === -4) {
+      const slot = 0.8 * g, step = slot + 1.6, n = Math.floor(((wide ? max[0] - min[0] : max[1] - min[1]) - slot) / 2 / step);
+      return win.intersect(CrossSection.union(Array.from({ length: 2 * n + 1 }, (_, i) => CrossSection.square(wide ? [slot, BIG] : [BIG, slot], true).translate(wide ? [mid[0] + (i - n) * step, mid[1]] : [mid[0], mid[1] + (i - n) * step]))));
+    }
+    const cell = kind === -5 ? CrossSection.circle(g / 2, 24) : CrossSection.circle(2 * g / Math.sqrt(3), 6).rotate(30), pitch = kind === -5 ? g + 1.5 : 2 * g + 1.2, rise = pitch * Math.sqrt(3) / 2;
+    const cells: CrossSection[] = [];
+    for (let j = -Math.ceil((max[1] - min[1]) / 2 / rise); j * rise <= (max[1] - min[1]) / 2; j++)
+      for (let i = -Math.ceil((max[0] - min[0]) / 2 / pitch) - 1; i * pitch <= (max[0] - min[0]) / 2; i++) cells.push(cell.translate([mid[0] + (i + (j & 1) / 2) * pitch, mid[1] + j * rise]));
+    return CrossSection.union(CrossSection.compose(cells).intersect(win).decompose().filter(c => c.area() > 0.98 * cell.area()));   // whole cells only: no slivers on the outline
+  };
+  /** For a part that opens through a wall: is that along its own x, and toward + or -. */
+  const facing = (q: Part) => { const b = q.hull!.boundingBox(); return { b, onX: (q.port! > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), s: q.port === -2 || q.port === -7 ? 1 : -1 }; };
+  const out = (q: Part) => [-2, -3, -7, -8].includes(q.port ?? 0);
+  /** The part less the last `by` mm of its open end, in the plate's frame, with its clearance: nothing if that is all of it. */
+  const back = (q: Part, by: number) => {
+    const { b, onX, s } = facing(q), end = s > 0 ? b.max[onX ? 0 : 1] : -b.min[onX ? 0 : 1], rest = q.hull!.trimByPlane(onX ? [-s, 0, 0] : [0, -s, 0], by - end);
+    return rest.isEmpty() ? undefined : rest.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true));
+  };
+  /** A panel-mount part's threaded nose as a rod along its axis, from just behind its shoulder: the hole it needs, `long` mm of it. */
+  const rod = (q: Part, long: number) => {
+    const { b, onX, s } = facing(q), a = onX ? 0 : 1, at: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2], r = q.mount![0] / 2 + 0.15;
+    at[a] = (s > 0 ? b.max[a] : b.min[a]) - s * (q.mount![1] + 0.5);
+    return Manifold.cylinder(long, r, r, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]).translate(at);
+  };
+  const threaded = (q: Part) => !!q.mount && out(q);
+  // what the case is carved out for. A panel-mount part (a jack with a nut) is carved only as far as its shoulder: past that the wall gets
+  // a hole the size of its thread, not of the whole part, so there is wall for the nut to clamp
+  const grown = hulls.map((h, i) => threaded(parts[i]) && back(parts[i], parts[i].mount![1]) || h.minkowskiSum(Manifold.cube(2 * CLEAR, true)));
+  const port = (q: Part) => {
+    if (q.port! > 0) return Manifold.cylinder(60, q.port! / 2, q.port! / 2, 48);
+    if (WINDOWS.includes(q.port!)) {
+      // the window is over the screen, not the whole board: the outline of the part's top 1.2 mm (the glass on a display module), 0.5 in
+      // from its edge so the case holds it. A part whose top is a small thing on a big board (a connector) gets its outline less 1 instead
+      const pts = q.points, zs = Array.from({ length: pts.length / 3 }, (_, i) => pts[i * 3 + 2]), top = Math.max(...zs);
+      const glass = CrossSection.hull([zs.flatMap((z, i) => z > top - 1.2 ? [[pts[i * 3], pts[i * 3 + 1]] as [number, number]] : [])] as never), board = q.hull!.project();
+      return (!q.loose && glass.area() > 0.25 * board.area() ? glass.offset(-0.5) : board.offset(-1)).extrude(60);   // a light's slot stays narrower than its filament
+    }
+    if (q.port! <= -4 && q.port! >= -6) { const g = grill(q.hull!.project().offset(-1), q.port!); return g.isEmpty() ? none : g.extrude(60); }
+    if (threaded(q)) return rod(q, 60);
+    // out through a wall: stand that end (or side) up, take the part's outline seen from there plus 1.5 for a plug's body, lay it back down
+    const { onX, s } = facing(q), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0];
+    return q.hull!.rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
+  };
+  const ports = parts.filter(q => q.port).map(q => port(q).transform(q.matrix as never));
+  // a socket, jack or lever wants to be level with the OUTSIDE of the wall. The wall is drawn round what the parts need, so for the outline
+  // such a part counts as ending a wall's thickness short ("shy"); the end that then stands in the wall is its "nose"
+  // (a panel-mount part stands SKIN of wall in front of its shoulder instead, its thread out past that for the nut)
+  const shy = parts.map((q, i) => out(q) && back(q, wall + 2 * CLEAR + (q.mount ? q.mount[1] - SKIN - CLEAR : 0)) || grown[i]);
+  return { hulls, grown, ports, shy, rod, threaded, none, tall };
+}

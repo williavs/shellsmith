@@ -1,0 +1,73 @@
+// Power setups: the parts a keyboard needs to run, picked off the shelf and put in place together, with what plugs into what.
+// Every part is Adafruit's own CAD file. The openings are which end of THAT file the socket is on (looked at, not guessed).
+import { rebuild, settled } from './build';
+import { seat, seated } from './hardware';
+import { fromShelf } from './parts';
+import { PRESETS } from './boards';
+import { onPcb } from './geom';
+import { $, S, parts } from './state';
+
+type Kit = { parts: [shelf: string, port?: number, role?: 'mcu' | 'jack'][]; note: string };   // no port: the part's kind decides (kind.ts)
+const SPLIT = 'Both halves get the same set (the left is the mirror).';
+const KB_KITS: Record<string, Kit> = {
+  'Wired, USB-C (KB2040)': {
+    parts: [['5302 KB2040', -3, 'mcu']],
+    note: 'A USB-C cable from the KB2040 to the computer powers it. One half, or the main half of a split.',
+  },
+  'Wired split (KB2040 + TRS jack)': {
+    parts: [['5302 KB2040', -3, 'mcu'], ['3692 TRS Jack', -2, 'jack']],
+    note: `USB-C to the computer on one half; a 3.5 mm cable between the two jacks carries power, ground and one data wire to the other. ${SPLIT}`,
+  },
+  'Wireless (Feather nRF52840, 500 mAh)': {
+    parts: [['4062-nRF52830-Feather', -3, 'mcu'], ['1578 500mAh battery', 0], ['805 slide switch', -8]],
+    note: `The battery plugs into the Feather's JST socket and charges whenever its USB is plugged in. The slide switch goes between the EN pin and ground: closed is off. ${SPLIT}`,
+  },
+  'Wireless, bigger battery (Feather nRF52840, 1200 mAh)': {
+    parts: [['4062-nRF52830-Feather', -3, 'mcu'], ['258 1200mAh lipo', 0], ['805 slide switch', -8]],
+    note: `The battery plugs into the Feather's JST socket and charges whenever its USB is plugged in. The slide switch goes between the EN pin and ground: closed is off. ${SPLIT}`,
+  },
+  // a controller with no charger of its own gets one: the Feather above charges its battery itself, an ItsyBitsy (or a Pico) does not
+  'Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)': {
+    parts: [['4481 ItsyBitsy nRF52840', undefined, 'mcu'], ['4410 Micro Lipo USBC'], ['1578 500mAh battery', 0], ['805 slide switch', -8]],
+    note: `The ItsyBitsy cannot charge a battery, so a charger board rides along inside: battery into the charger's JST socket, the charger's BAT pad through the slide switch to the ItsyBitsy's BAT pin. Two USB sockets come out through the wall: the charger's to charge, the ItsyBitsy's to flash and to type over a cable. ${SPLIT}`,
+  },
+  'Battery power for your own controller (USB-C charger, 500 mAh)': {
+    parts: [['4410 Micro Lipo USBC'], ['1578 500mAh battery', 0], ['805 slide switch', -8]],
+    note: `For a controller with no charging of its own (a Pico, a Pro Micro): drop its STEP file on the model. The battery plugs into the charger; the charger's BAT pad goes through the slide switch to the controller's battery or VSYS pin. The charger's own USB-C comes out through the wall, for charging. A controller that charges its battery itself (a Feather, a nice!nano, a XIAO BLE) needs none of this. Other chargers: search the shelf for "charger". ${SPLIT}`,
+  },
+};
+
+// an enclosure's power: what it plugs into or runs from, and what makes the voltage the parts want. The parts' own sockets face a wall
+const OUT_NOTE = 'Its socket comes out through the wall.';
+const BOX_KITS: Record<string, Kit> = {
+  'USB-C, 5 V (USB-C breakout)': { parts: [['4090 USB C Breakout']], note: `5 V from any USB-C charger or computer: its VBUS and GND pads to your board's 5V and GND. ${OUT_NOTE}` },
+  'USB-C Power Delivery, 5 to 20 V (HUSB238)': { parts: [['5991 HUSB238 USBC']], note: `Asks a USB-C PD charger for the voltage you set on the board (5, 9, 12, 15 or 20 V): for LED strips, motors, a 12 V fan. Its OUT pads to your load. ${OUT_NOTE}` },
+  'DC barrel jack, 7 to 21 V in, 5 V out (MPM3610 buck)': { parts: [['610 DC Jack'], ['4739 MPM3610 5V Buck']], note: `A 2.1 mm barrel plug from a wall adapter (7 to 21 V) into the jack; the jack to the buck's VIN and GND; the buck's 5V and GND (up to 1.2 A) to your parts. ${OUT_NOTE}` },
+  'LiPo, 3.7 V (USB-C charger, 500 mAh, slide switch)': { parts: [['4410 Micro Lipo USBC'], ['1578 500mAh battery', 0], ['805 slide switch', -8]], note: `The battery plugs into the charger; the charger's BAT pad through the slide switch to your board's battery pin (3.7 V, 4.2 full). The charger's USB-C comes out through the wall to charge.` },
+  'LiPo, 5 V out (PowerBoost 1000C, 2200 mAh, slide switch)': { parts: [['2465 Adafruit PowerBoost 1000C Rev B'], ['1781 2200mAh Battery', 0], ['805 slide switch', -8]], note: `Charges the battery from its USB and boosts it to 5 V (up to 1 A) at the same time. The slide switch goes between its EN pin and GND: closed is off. Its USB comes out through the wall to charge.` },
+  'Four AA, 6 V (holder, slide switch)': { parts: [['830 Battery Holder 4xAA', 0], ['805 slide switch', -8]], note: `Four AA cells, 6 V fresh (4.8 V with rechargeables): the holder's red lead through the slide switch to your board's VIN. If your holder has a switch of its own, take the slide switch out. The cells change from inside: a screwed bottom plate is the easy lid.` },
+  'Solar and USB, LiPo (USB / solar charger, 2000 mAh)': { parts: [['4755 USB Solar Charger'], ['2000mAh Battery', 0]], note: `A 5 to 6 V solar panel's leads come in through a hole you add (Hole, 2 mm, on any part, or drill it); the charger tops the battery up from the sun or its USB. Its LOAD pads to your board (3.7 V).` },
+  '18650 cell, 3.7 V (holder, USB-C charger, slide switch)': { parts: [['Battery: BatteryHolder_Keystone_1042_1x18650', 0], ['4410 Micro Lipo USBC'], ['805 slide switch', -8]], note: `One protected 18650 cell (KiCad's Keystone 1042 holder): the holder to the charger's BAT pads, the charger's BAT through the slide switch to your board. The charger's USB-C comes out through the wall to charge.` },
+};
+const kits = () => S.p.mode === 'box' ? BOX_KITS : KB_KITS;
+const KIT_PARTS = new Set([...Object.values(KB_KITS), ...Object.values(BOX_KITS)].flatMap(k => k.parts.map(p => p[0])));
+const pick = $<HTMLSelectElement>('#power'), note = $('#powerNote');
+/** The setups on offer: a keyboard's or an enclosure's. */
+export function fillKits() { pick.replaceChildren(new Option(S.p.mode === 'box' ? 'Add power…' : 'Add a power setup…'), ...Object.keys(kits()).map(k => new Option(k))); note.textContent = ''; }
+/** Put a setup in, in place of the last one. On a board, the controller and jack take the board's own seats; everything else finds room.
+ *  Setups queue: one asked for while another is still fetching its parts runs after it (and replaces it), so they never interleave. */
+let queue = Promise.resolve();
+// a setup that fails says so and the queue goes on: chained onto a rejection, every later pick would silently do nothing
+export const setup = (name: string) => (queue = queue.then(() => put(name)).catch(e => { note.textContent = `Could not put in ${name}: ${e}`; console.error(e); }));
+async function put(name: string) {
+  const kit = kits()[name], id = S.p.mode === 'box' ? '' : S.p.preset;
+  if (!kit) return;                                                                  // asked for in the other mode (a keyboard's reseat, queued, then switched to an enclosure): stale
+  for (const q of [...parts]) if (q.src && KIT_PARTS.has(q.src)) q.drop();           // a setup replaces the last one: two controllers in one case is never what was meant
+  rebuild(); await settled();                                                        // the seats are measured from the keys as they are now
+  note.textContent = kit.note + (id ? { pcb: ' The controller and jack sit where this board\u2019s own PCB has them.', usual: ' This board has no open PCB file to measure, so the controller and jack sit in the commonest arrangement: beside the top of the inner column, both out the back.', under: ' This board\u2019s keys sit in wells, so the parts go under them.', one: ' A one-piece board has no inner edge to put it beside: the controller goes behind the top row (under it, where the case is tall enough), USB out the back.' }[seated(id)] : '');
+  for (const [shelf, port, role] of kit.parts) await fromShelf(shelf, { ...(port === undefined ? {} : { port }), to: id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.keys, S.p.pitch, role), role) : undefined });   // one at a time: each finds its spot beside the last
+}
+/** On its own PCB a controller stands 2.5 over the board on low sockets and a jack sits on it: the seat's 4th number (spot.ts). */
+const onBoard = (to: number[] | undefined, role: string) => to && onPcb(S.p) ? [...to, role === 'mcu' ? 2.5 : 0] : to;
+export const hasSetup = () => parts.some(q => q.src && KIT_PARTS.has(q.src));
+pick.onchange = () => { const name = pick.value; pick.selectedIndex = 0; setup(name); };
