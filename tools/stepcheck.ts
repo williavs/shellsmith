@@ -1,5 +1,5 @@
 // Write STEP files of real pieces for tools/stepcheck.py to open in OCC: node tools/stepcheck.ts <out dir>
-// A keyboard case (right, and left mirrored), its bottom, and an enclosure with a box part, each with its mesh volume in volumes.json.
+// A keyboard case (right, and left mirrored), its bottom, an enclosure, and a spread of boards and options, each with its mesh volume in volumes.json.
 import Module from 'manifold-3d';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,11 +14,24 @@ const kb = build(m, { ...DEFAULTS }, []);
 const block = new Float32Array([-1, 1].flatMap(a => [-1, 1].flatMap(b => [-1, 1].flatMap(d => [a * 25, b * 10, d * 3]))));
 const encl = box(m, { ...DEFAULTS, mode: 'box' }, [{ id: 1, name: 'block', points: block, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1], port: -3 } as Part]);
 const pieces: [string, Mesh, boolean][] = [['kb_case_right', kb.body, false], ['kb_case_left', kb.body, true], ['kb_bottom', kb.bottom, false], ['box_case', encl.body, false], ['box_bottom', encl.bottom, false]];
-const volumes: Record<string, number> = {};
+// and a spread of the rest: boards flat and bowled, one-piece, with a wrist rest and a hinged base, and each kind of enclosure lid
+const more: [string, Partial<typeof DEFAULTS>][] = [['corne', { preset: 'crkbd/rev1' }], ['lily58', { preset: 'lily58/rev1' }], ['kyria', { preset: 'splitkb/kyria/rev3' }], ['draculad', { preset: 'draculad' }],
+  ['ergodox', { preset: 'ergodox_ez/base' }], ['planck', { preset: 'planck/rev6' }], ['bowled', { bowl: 15, dish: 5 }], ['rest', { rest: 60 }], ['hinged', { hinge: 1 }], ['mx_flat', { sw: 'mx', tent: 0 }]];
+for (const [name, p] of more) {
+  const r = build(m, { ...DEFAULTS, ...p }, []), left = more.findIndex(x => x[0] === name) % 2 === 1;
+  pieces.push([`${name}_case`, r.body, left], [`${name}_bottom`, r.bottom, !left]);
+  if (r.tentBase) pieces.push([`${name}_tent_base`, r.tentBase, left], [`${name}_stand`, r.stand!, false]);
+}
+for (const [lid, shape] of [['snap', 'hug'], ['press', 'box'], ['slide', 'box']] as const) {
+  const r = box(m, { ...DEFAULTS, mode: 'box', lid, shape }, [{ id: 1, name: 'block', points: block, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1], port: -3 } as Part]);
+  pieces.push([`box_${lid}_case`, r.body, false], [`box_${lid}_lid`, r.bottom, false]);
+}
+const volumes: Record<string, { volume: number; solids: number }> = {};
 for (const [name, g, left] of pieces) {
   const t = performance.now(), data = step(g, left, name);
   writeFileSync(join(out, `${name}.step`), new Uint8Array(data));
-  volumes[name] = volume(g);
-  console.log(name, `${g.idx.length / 3} triangles -> ${(data.byteLength / 1e6).toFixed(2)} MB, ${new TextDecoder().decode(data).match(/ADVANCED_FACE/g)!.length} faces, ${(performance.now() - t).toFixed(0)} ms`);
+  volumes[name] = { volume: volume(g), solids: new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: g.pos, triVerts: g.idx })).decompose().length };
+  const made = new TextDecoder().decode(data).match(/ADVANCED_FACE/g)!.length;
+  console.log(name, `${g.idx.length / 3} triangles -> ${made} faces${made === g.idx.length / 3 ? ' (PLAIN TRIANGLES)' : ''}, ${(data.byteLength / 1e6).toFixed(2)} MB, ${(performance.now() - t).toFixed(0)} ms`);
 }
 writeFileSync(join(out, 'volumes.json'), JSON.stringify(volumes));
