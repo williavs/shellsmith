@@ -212,12 +212,12 @@ const rc = zmkTransform(layout(m, DEFAULTS)).match(/RC\(\d+,\d+\)/g)!;
 assert.ok(rc.length === 42 && new Set(rc).size === 42 && rc[0] === 'RC(0,0)' && rc[11] === 'RC(0,11)' && rc.at(-1) === 'RC(3,8)', `ZMK transform: ${rc.length} places, first ${rc[0]}`);
 const shield = Object.fromEntries(zmkShield(layout(m, DEFAULTS), [['N', 'H', 'Y'], ['B', 'G', 'T']]).map(f => [f.name.split('/').pop()!, f.text]));
 const header = (s: string) => [...s.matchAll(/&feather_header (\d+)/g)].map(x => +x[1]);
-assert.deepEqual(header(shield['kbgen_left.overlay']), header(shield['kbgen_right.overlay']).reverse(), 'the left half is not wired as the mirror of the right');
-assert.equal(new Set([...header(shield['kbgen_right.overlay']), ...header(shield['kbgen.dtsi'])]).size, 10, 'ZMK: a pin is used twice');
-const binds = shield['kbgen.keymap'].split('bindings = <')[1].split('>;')[0].match(/&\w+( [A-Z0-9]+)?/g)!;
-assert.ok(binds.length === 42 && binds.filter(b => b === '&none').length === 36 && shield['kbgen.keymap'].includes('&kp T ') && shield['README.txt'].includes('NOT COMPILED'), `ZMK keymap: ${binds.length} bindings`);
+assert.deepEqual(header(shield['shellsmith_left.overlay']), header(shield['shellsmith_right.overlay']).reverse(), 'the left half is not wired as the mirror of the right');
+assert.equal(new Set([...header(shield['shellsmith_right.overlay']), ...header(shield['shellsmith.dtsi'])]).size, 10, 'ZMK: a pin is used twice');
+const binds = shield['shellsmith.keymap'].split('bindings = <')[1].split('>;')[0].match(/&\w+( [A-Z0-9]+)?/g)!;
+assert.ok(binds.length === 42 && binds.filter(b => b === '&none').length === 36 && shield['shellsmith.keymap'].includes('&kp T ') && shield['README.txt'].includes('NOT COMPILED'), `ZMK keymap: ${binds.length} bindings`);
 { const itsy = Object.fromEntries(zmkShield(layout(m, DEFAULTS), [[], []], 'itsybitsy').map(f => [f.name.split('/').pop()!, f.text])), gp = (s: string) => [...s.matchAll(/&gpio[01] \d+/g)].map(x => x[0]);
-  assert.ok(new Set([...gp(itsy['kbgen_right.overlay']), ...gp(itsy['kbgen.dtsi'])]).size === 10 && !/feather/i.test(Object.values(itsy).join('')) && itsy['build.yaml'].includes('adafruit_itsybitsy_nrf52840'), 'ZMK on the ItsyBitsy: pins or board name wrong'); }
+  assert.ok(new Set([...gp(itsy['shellsmith_right.overlay']), ...gp(itsy['shellsmith.dtsi'])]).size === 10 && !/feather/i.test(Object.values(itsy).join('')) && itsy['build.yaml'].includes('adafruit_itsybitsy_nrf52840'), 'ZMK on the ItsyBitsy: pins or board name wrong'); }
 console.log('ok  wiring: a matrix place for every key, fitted and all presets, both halves');
 const turned = build(m, { ...BOARD, preset: 'crkbd/rev1', thumbX: -4, thumbY: -6, thumbRot: 15 }, []), asBuilt = layout(m, { ...BOARD, preset: 'crkbd/rev1' });
 assert.deepEqual(turned.warn, [], 'Corne with its thumb cluster turned 15');

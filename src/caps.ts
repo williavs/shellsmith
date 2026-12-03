@@ -24,6 +24,16 @@ const words = [$<HTMLTextAreaElement>('#legends'), $<HTMLTextAreaElement>('#lege
 const standIn = new THREE.BoxGeometry(1, 1, 1), ghost = paint(0x2f3136, { transparent: true, opacity: 0.55 }), solid = paint(0x34373d);
 const tops = new Map<string, Top>(), drawn = new Map<string, Legend[]>(), fonts = new Map<string, { id: string; weights: number[]; defSubset: string }>();
 let blanks: Record<string, Record<string, Blank>> | undefined, font: Font | undefined;
+// the blanks are Joe Scotto's, non-commercial share-alike: they are not on the hosted site, only in a copy you run yourself. Without them the
+// caps stay grey stand-ins and the switch for the real ones is off, saying why
+const CAPS = import.meta.env.BASE_URL + 'caps.json', HERE = (r?: Response) => !!r?.ok && !!r.headers.get('content-type')?.includes('json');
+let missing = false;
+async function getBlanks() {
+  if (blanks || missing) return;
+  const r = await fetch(CAPS).catch(() => undefined);
+  if (HERE(r)) blanks = await r!.json(); else { missing = true; dress(); }
+}
+fetch(CAPS, { method: 'HEAD' }).then(r => { if (!HERE(r)) { missing = true; dress(); } }, () => { missing = true; dress(); });
 
 /** The widest blank this shape comes in that the key can take. A key taller than it is wide (a 1 x 1.5 or 1 x 2 thumb key) takes the wide blank, turned a quarter. */
 const fit = (k: Key) => Object.keys(blanks![profile.value]).map(Number).sort((a, b) => b - a).find(w => Math.max(k.w ?? 1, k.h ?? 1) >= w) ?? 1;
@@ -70,7 +80,9 @@ function legend(line: string, w: number, left = false): Legend[] {
 export function dress() {
   caps.clear();
   const seat = SEAT[S.p.sw];
-  for (const el of [on, ...document.querySelectorAll<HTMLButtonElement>('[data-caps]')]) Object.assign(el, { disabled: seat === undefined, title: seat === undefined ? 'These caps are MX-stem: they do not fit this switch' : '' });
+  for (const el of [on, ...document.querySelectorAll<HTMLButtonElement>('[data-caps]')]) Object.assign(el, { disabled: seat === undefined || missing, title: missing ? 'The keycap models are not on this site: run your own copy to use them' : seat === undefined ? 'These caps are MX-stem: they do not fit this switch' : '' });
+  $('#capsMissing').hidden = !missing;
+  if (missing) on.checked = false;
   const real = on.checked && !!blanks && seat !== undefined, lines = words.map(t => t.value.split('\n')), { cap: tall, keycap: [cw, ch] } = SWITCHES[S.p.sw];
   (S.last?.keys ?? []).forEach((k, i) => {
     if (k.knob) return;                                                                                // an encoder: its knob is bought, not drawn
@@ -107,7 +119,7 @@ function use(next: Font) {
   dress();
 }
 async function load() {
-  blanks ??= await (await fetch(import.meta.env.BASE_URL + 'caps.json')).json();
+  await getBlanks();
   if (!font) await loadFont(fontBox.value || 'Roboto');
   dress();
 }
@@ -150,7 +162,7 @@ for (const [group, names] of Object.entries(SHELF)) { const g = document.createE
 async function pickFont(family: string) {
   fontBox.value = family;
   shelf.value = family; if (shelf.value !== family) shelf.selectedIndex = 0;
-  if (!on.checked) { on.checked = true; blanks ??= await (await fetch(import.meta.env.BASE_URL + 'caps.json')).json(); }
+  if (!on.checked) { await getBlanks(); on.checked = !!blanks; }
   await loadFont(family);
 }
 shelf.onchange = () => { if (shelf.selectedIndex) pickFont(shelf.value); };
@@ -161,7 +173,7 @@ own.onchange = async () => {                                                    
   if (!file) return;
   try {
     const next = new Font(new TTFLoader().parse(await file.arrayBuffer()) as never);
-    if (!on.checked) { on.checked = true; blanks ??= await (await fetch(import.meta.env.BASE_URL + 'caps.json')).json(); }
+    if (!on.checked) { await getBlanks(); on.checked = !!blanks; }
     fontBox.value = ''; fontBox.placeholder = file.name; shelf.selectedIndex = 0;
     use(next);
   } catch { $('#warn').textContent = `${file.name} did not read as a font.`; }
@@ -170,7 +182,7 @@ own.onchange = async () => {                                                    
 
 // ---- print: a hand's caps and its legends, as two STLs for two colours. Printed caps are never mirrored, only their places are
 let wanted = { ink: false, hand: 'right' };
-onPrinted.push(r => save(stl(wanted.ink ? r.ink : r.body, false), `kbgen_caps_${wanted.hand}_${wanted.ink ? 'legends' : 'bodies'}.stl`));
+onPrinted.push(r => save(stl(wanted.ink ? r.ink : r.body, false), `shellsmith_caps_${wanted.hand}_${wanted.ink ? 'legends' : 'bodies'}.stl`));
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-caps]')) b.onclick = async () => {
   if (!S.last) return;
   if (!on.checked) { on.checked = true; await load(); }

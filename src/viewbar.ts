@@ -75,7 +75,7 @@ function fill() { fills.forEach(f => f()); pressed('#ortho', V.ortho); }
 $('#dReset').onclick = () => { reset(); fill(); };
 
 // a picture of the view, drawn now so the buffer still holds it when read
-$('#snap').onclick = () => { render(); canvas.toBlob(b => b?.arrayBuffer().then(d => save(d, 'kbgen_view.png')), 'image/png'); };
+$('#snap').onclick = () => { render(); canvas.toBlob(b => b?.arrayBuffer().then(d => save(d, 'shellsmith_view.png')), 'image/png'); };
 
 // first visit: a short welcome, skippable, never again once dismissed; the ? brings it back
 const welcome = $('#welcome'), SEEN = 'kbgen.welcomed';

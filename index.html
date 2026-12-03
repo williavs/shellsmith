@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>kbgen</title>
+<title>shellsmith</title>
 <meta name="description" content="Printable keyboard cases shaped to your hand or a known split board, and enclosures for any parts. Runs in the browser.">
 <style>
   :root { color-scheme: light dark; --bg: light-dark(#f4f3f0, #17181a); --panel: light-dark(#fff, #1f2023); --raise: light-dark(#f1efea, #2a2c30); --line: light-dark(#dcdad4, #33353a); --ink: light-dark(#1d1d1b, #e8e7e3); --dim: light-dark(#5f5e5a, #a2a3a8); --hot: light-dark(#a8481a, #f0a060); --on-hot: light-dark(#fff, #1a1209); font: 13px/1.45 system-ui, sans-serif; color: var(--ink); }
@@ -73,7 +73,7 @@
     #welcome { bottom: 8px; padding: 10px 12px; } #welcome .keys { display: none; } }
 </style>
 <aside>
-  <h1>kbgen</h1>
+  <h1>shellsmith</h1>
   <p data-only="kb">Printable cases for split keyboards, shaped to your hand or to a board you know. Everything updates as you go.</p>
   <p data-only="box">A printed case for any parts you put in: search the shelf or drop STEP files on the model, and the case grows round them.</p>
 
@@ -116,6 +116,7 @@
   <details class="more" data-only="kb"><summary>Keycaps and legends</summary>
     <p style="margin-top:6px">ScottoCaps by Joe Scotto, CC BY-NC-SA 4.0: personal use, never for sale.</p>
     <label class="check"><input id="scotto" type="checkbox"> Show the caps and legends</label>
+    <p id="capsMissing" hidden>The real keycap models are licensed for personal use only, so this site does not serve them: the caps show as grey stand-ins. Legends and fonts work in a copy you run yourself (see the project's README).</p>
     <select id="profile" aria-label="Keycap shape"></select>
     <div class="row"><label class="check"><input id="capColor" type="color"> Cap</label><label class="check"><input id="inkColor" type="color"> Legend</label></div>
     <select id="fontPick" aria-label="Legend font" style="margin-top:6px"><option>Legend font…</option></select>

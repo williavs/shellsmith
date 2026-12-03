@@ -31,13 +31,13 @@ export function qmkInfo(keys: Key[], pitch: number, kb2040 = false, one = false)
   }));
   // a one-piece board: every key once, no link between halves, so the KB2040's two serial pins are matrix pins too
   if (one) return {
-    keyboard_name: 'kbgen', manufacturer: 'you', maintainer: 'you', diode_direction: 'COL2ROW',
+    keyboard_name: 'shellsmith', manufacturer: 'you', maintainer: 'you', diode_direction: 'COL2ROW',
     ...(kb2040 && rows + cols <= KB2040.length + 2 ? { development_board: 'kb2040' } : {}),
     matrix_pins: kb2040 && rows + cols <= KB2040.length + 2 ? { cols: [...KB2040, 'GP1', 'GP0'].slice(0, cols), rows: [...KB2040, 'GP1', 'GP0'].slice(cols, cols + rows) } : { cols: Array(cols).fill('NO_PIN'), rows: Array(rows).fill('NO_PIN') },
     layouts: { LAYOUT: { layout: keys.map((k, i) => ({ matrix: at[i], x: r2(xs[i] - x0), y: r2(ys[i] - y0), ...(k.w && k.w !== 1 ? { w: k.w } : {}), ...(k.h && k.h !== 1 ? { h: k.h } : {}) })) } },
   };
   return {
-    keyboard_name: 'kbgen', manufacturer: 'you', maintainer: 'you', diode_direction: 'COL2ROW',
+    keyboard_name: 'shellsmith', manufacturer: 'you', maintainer: 'you', diode_direction: 'COL2ROW',
     ...(kb2040 && rows + cols <= KB2040.length
       ? { development_board: 'kb2040', matrix_pins: { cols: KB2040.slice(0, cols), rows: KB2040.slice(cols, cols + rows) }, split: { enabled: true, serial: { driver: 'vendor', pin: 'GP1' } } }
       : { matrix_pins: { cols: Array(cols).fill('NO_PIN'), rows: Array(rows).fill('NO_PIN') }, split: { enabled: true, matrix_pins: { right: { cols: Array(cols).fill('NO_PIN'), rows: Array(rows).fill('NO_PIN') } } } }),

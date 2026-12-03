@@ -117,7 +117,7 @@ sync.forEach(f => f());
 (S.p.mode === 'box' ? folds.Enclosure : Object.values(folds).find(f => !f.hidden && getComputedStyle(f).display !== 'none' && f.querySelector('input:not(:disabled)')))?.setAttribute('open', '');
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
-onCoupon.push(m => save(stl(m, false), 'kbgen_fit_coupon.stl'));
+onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
 $('#reset').onclick = () => { S.p = { ...DEFAULTS }; sync.forEach(f => f()); rebuild(); };
 // undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
 function back() {
@@ -133,12 +133,12 @@ addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey &
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-stl]')) b.onclick = () => {
   if (!S.last) return;
   const which = b.dataset.stl as 'body' | 'bottom' | 'tentBase' | 'stand', left = 'left' in b.dataset, m = (left && S.last.left || S.last)[which];
-  if (m) save(stl(m, left), `kbgen_${which}${whole() || which === 'stand' ? '' : left ? '_left' : '_right'}.stl`);
+  if (m) save(stl(m, left), `shellsmith_${which}${whole() || which === 'stand' ? '' : left ? '_left' : '_right'}.stl`);
 };
 
 // the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 placed the pins are filled in; otherwise they are left for you
-$('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, parts.some(q => q.name.includes('KB2040')), whole()), null, 2)).buffer as ArrayBuffer, 'kbgen_info.json'); };
-$('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys)).buffer as ArrayBuffer, 'kbgen_transform.dtsi'); };
+$('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, parts.some(q => q.name.includes('KB2040')), whole()), null, 2)).buffer as ArrayBuffer, 'shellsmith_info.json'); };
+$('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys)).buffer as ArrayBuffer, 'shellsmith_transform.dtsi'); };
 // everything for this design as one zip: both halves' cases and bottoms, the QMK wiring map, a ZMK shield for the wireless kits, and the link that reopens it
 $('#all').onclick = () => {
   if (!S.last) return;
@@ -152,7 +152,7 @@ $('#all').onclick = () => {
     { name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, kb, one), null, 2)) },
     ...(one ? [] : zmkShield(S.last.keys, [lines('#legends'), lines('#legendsLeft')], parts.some(q => q.name.includes('ItsyBitsy')) ? 'itsybitsy' : 'feather').map(f => ({ name: 'zmk/' + f.name, data: text(f.text) }))),   // ponytail: the ZMK shield is written for two halves; a one-piece one when someone asks
     ...extras,
-  ]).buffer as ArrayBuffer, 'kbgen.zip');
+  ]).buffer as ArrayBuffer, 'shellsmith.zip');
 };
 
 rebuild();

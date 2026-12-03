@@ -27,7 +27,7 @@ function order(keys: Key[]) {
 /** The matrix-transform block on its own. */
 export function zmkTransform(keys: Key[]) {
   const { rows, cols, lines } = order(keys);
-  return `// kbgen: ${keys.length} keys a half, ${rows} rows x ${cols} columns a half. Right half: col-offset = <${cols}>.
+  return `// shellsmith: ${keys.length} keys a half, ${rows} rows x ${cols} columns a half. Right half: col-offset = <${cols}>.
 #include <dt-bindings/zmk/matrix_transform.h>
 
 / {
@@ -53,9 +53,9 @@ export function zmkShield(keys: Key[], legends: [string[], string[]] = [[], []],
     const t = (legends[k.left ? 1 : 0][k.i] ?? '').trim().split(/\s+/)[0] ?? '';
     return /^[a-z]$/i.test(t) ? `&kp ${t.toUpperCase()}` : /^\d$/.test(t) ? `&kp N${t}` : CODES[t] ? `&kp ${CODES[t]}` : '&none';
   };
-  const dir = 'boards/shields/kbgen/';
+  const dir = 'boards/shields/shellsmith/';
   return [
-    { name: 'README.txt', text: `kbgen ZMK shield: ${keys.length} keys a half on a pair of ${name}s.
+    { name: 'README.txt', text: `shellsmith ZMK shield: ${keys.length} keys a half on a pair of ${name}s.
 
 NOT COMPILED. These files follow ZMK's own Corne shield and the pin map of the ${name}, but no build has been run on them.
 Copy the boards folder and build.yaml into your zmk-config repository and let its GitHub build tell you what it thinks.
@@ -64,9 +64,9 @@ Wiring, the same on both halves, by the labels printed on the board:
 ${fits ? `  columns, from the index finger out: ${PINS.slice(0, cols).map(p => p[0]).join(', ')}\n  rows, from the top:                   ${PINS.slice(cols, cols + rows).map(p => p[0]).join(', ')}` : '  more wires than the controller has free pins: the overlays leave them for you'}
 Diodes run column to row. Keys with no letter on them are &none in the keymap.
 ` },
-    { name: `${dir}Kconfig.shield`, text: `config SHIELD_KBGEN_LEFT\n    def_bool $(shields_list_contains,kbgen_left)\n\nconfig SHIELD_KBGEN_RIGHT\n    def_bool $(shields_list_contains,kbgen_right)\n` },
-    { name: `${dir}Kconfig.defconfig`, text: `if SHIELD_KBGEN_LEFT\n\nconfig ZMK_KEYBOARD_NAME\n    default "kbgen"\n\nconfig ZMK_SPLIT_ROLE_CENTRAL\n    default y\n\nendif\n\nif SHIELD_KBGEN_LEFT || SHIELD_KBGEN_RIGHT\n\nconfig ZMK_SPLIT\n    default y\n\nendif\n` },
-    { name: `${dir}kbgen.dtsi`, text: `#include <dt-bindings/zmk/matrix_transform.h>
+    { name: `${dir}Kconfig.shield`, text: `config SHIELD_SHELLSMITH_LEFT\n    def_bool $(shields_list_contains,shellsmith_left)\n\nconfig SHIELD_SHELLSMITH_RIGHT\n    def_bool $(shields_list_contains,shellsmith_right)\n` },
+    { name: `${dir}Kconfig.defconfig`, text: `if SHIELD_SHELLSMITH_LEFT\n\nconfig ZMK_KEYBOARD_NAME\n    default "shellsmith"\n\nconfig ZMK_SPLIT_ROLE_CENTRAL\n    default y\n\nendif\n\nif SHIELD_SHELLSMITH_LEFT || SHIELD_SHELLSMITH_RIGHT\n\nconfig ZMK_SPLIT\n    default y\n\nendif\n` },
+    { name: `${dir}shellsmith.dtsi`, text: `#include <dt-bindings/zmk/matrix_transform.h>
 
 / {
     chosen {
@@ -92,9 +92,9 @@ ${lines.map(l => '            ' + l.map(k => `RC(${k.row},${k.col})`).join(' '))
     };
 };
 ` },
-    { name: `${dir}kbgen_left.overlay`, text: `#include "kbgen.dtsi"\n\n&kscan0 {\n    col-gpios${list([...colPins].reverse())}\n};\n` },
-    { name: `${dir}kbgen_right.overlay`, text: `#include "kbgen.dtsi"\n\n&default_transform {\n    col-offset = <${cols}>;\n};\n\n&kscan0 {\n    col-gpios${list(colPins)}\n};\n` },
-    { name: `${dir}kbgen.keymap`, text: `#include <behaviors.dtsi>
+    { name: `${dir}shellsmith_left.overlay`, text: `#include "shellsmith.dtsi"\n\n&kscan0 {\n    col-gpios${list([...colPins].reverse())}\n};\n` },
+    { name: `${dir}shellsmith_right.overlay`, text: `#include "shellsmith.dtsi"\n\n&default_transform {\n    col-offset = <${cols}>;\n};\n\n&kscan0 {\n    col-gpios${list(colPins)}\n};\n` },
+    { name: `${dir}shellsmith.keymap`, text: `#include <behaviors.dtsi>
 #include <dt-bindings/zmk/keys.h>
 #include <dt-bindings/zmk/bt.h>
 
@@ -110,7 +110,7 @@ ${lines.map(l => '                ' + l.map(bind).join(' ')).join('\n')}
     };
 };
 ` },
-    { name: `${dir}kbgen.zmk.yml`, text: `file_format: "1"\nid: kbgen\nname: kbgen\ntype: shield\nfeatures:\n  - keys\nsiblings:\n  - kbgen_left\n  - kbgen_right\n` },
-    { name: 'build.yaml', text: `include:\n  - board: ${board}\n    shield: kbgen_left\n  - board: ${board}\n    shield: kbgen_right\n` },
+    { name: `${dir}shellsmith.zmk.yml`, text: `file_format: "1"\nid: shellsmith\nname: shellsmith\ntype: shield\nfeatures:\n  - keys\nsiblings:\n  - shellsmith_left\n  - shellsmith_right\n` },
+    { name: 'build.yaml', text: `include:\n  - board: ${board}\n    shield: shellsmith_left\n  - board: ${board}\n    shield: shellsmith_right\n` },
   ];
 }
