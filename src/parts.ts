@@ -8,6 +8,7 @@ import { wants } from './kind';
 import { OUT, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate } from './view';
+import { measuring, pick } from './measure';
 
 const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
 const partPaint = paint(0xffffff, { vertexColors: true });
@@ -167,6 +168,7 @@ let down = [0, 0];
 canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
 canvas.addEventListener('pointerup', e => {
   if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || gizmo.axis) return;
+  if (measuring.on) return pick(e);
   const box = canvas.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2((e.clientX - box.left) / box.width * 2 - 1, 1 - (e.clientY - box.top) / box.height * 2), camera);
   const hit = ray.intersectObjects(parts.map(q => q.mesh))[0];

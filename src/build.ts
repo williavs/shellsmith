@@ -28,6 +28,7 @@ export function rebuild() {
   history.replaceState(null, '', '#' + encodeURIComponent(link));
   if (busy) { stale = true; return; }
   busy = true; stale = false;
+  document.body.classList.add('building');
   if (++n % 300 === 0) { worker.terminate(); worker = spawn(); sent.clear(); }   // ponytail: the worker never frees its solids; a fresh one every 300 builds does. Free them properly if builds get big
   worker.postMessage({ n, p: S.p, parts: parts.map(q => (q.mesh.updateMatrix(), { id: q.id, name: q.name, port: q.port, loose: q.loose, side: q.side, mount: q.mount, stem: q.stem, matrix: q.mesh.matrix.toArray(), points: sent.has(q.id) ? new Float32Array() : q.points })) });
   parts.forEach(q => sent.add(q.id));
@@ -38,10 +39,10 @@ function built(r: Built) {
   // the worker never frees its solids, so a long session can run its memory out mid-build: start a fresh one and build again, once
   if (r.error && !retried) { retried = true; worker.terminate(); worker = spawn(); sent.clear(); n = 0; rebuild(); return; }
   if (!r.error) retried = false;
-  if (stale) rebuild(); else waiting.splice(0).forEach(f => f());
+  if (stale) rebuild(); else { waiting.splice(0).forEach(f => f()); document.body.classList.remove('building'); }
   if (r.error) { warn.textContent = r.error; return; }
-  S.last = r; ready();
+  S.last = r; ready(); document.body.classList.add('ready');
   onBuilt.forEach(f => f(r));
   warn.textContent = [...r.warn, ...(r.left?.warn ?? []).filter(w => !r.warn.includes(w)).map(w => `Left half: ${w}`)].join(' ');
-  stat.textContent = `${r.size.map(v => v.toFixed(0)).join(' × ')} mm · ${r.keys.length} keys · ${r.ms.toFixed(0)} ms`;
+  stat.textContent = [`${r.size.map(v => v.toFixed(0)).join(' × ')} mm`, ...r.keys.length ? [`${r.keys.length} keys`] : [], `built in ${r.ms.toFixed(0)} ms`].join(' · ');
 }

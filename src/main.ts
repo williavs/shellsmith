@@ -13,11 +13,12 @@ import './parts';
 import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
 import { draw, showBuilt } from './view';
+import './viewbar';
 import { qmkInfo } from './wiring';
 import { zip } from './zip';
 import { zmkShield, zmkTransform } from './zmk';
 
-onBuilt.push(showBuilt, dress, draw, r => document.body.classList.toggle('hinged', !!r.hinge));
+onBuilt.push(showBuilt, dress, draw, r => document.body.classList.toggle('hinged', !!r.hinge), () => { $('#empty').hidden = S.p.mode !== 'box' || parts.length > 0; });
 
 const sync: (() => void)[] = [() => Object.assign(S.p, settle(S.p))];   // first: what a PCB fixes (flat, its pitch, MX) is set before anything shows it
 const sw = $<HTMLSelectElement>('#sw');
@@ -43,7 +44,7 @@ for (const [id, options, key] of pickers) {
 }
 sync.push(() => document.body.classList.toggle('box', S.p.mode === 'box'), fillKits);
 // a board whose PCB file matched can be built on it (pcbs.ts)
-sync.push(() => { $('#wired').hidden = !PCBS[S.p.preset]; });
+sync.push(() => { $('#wiredBox').hidden = !PCBS[S.p.preset]; });
 // what to buy for the bottom plate: said where the size is picked, and written into the zip
 const hardware = () => S.last?.screws.length && S.last.reach ? `${S.last.screws.length * (whole() ? 1 : 2)} × ${buy(SCREWS[S.p.screw], S.last.reach, !!S.p.insert)}` : 'No screws.';
 onBuilt.push(() => { $('#screwNote').textContent = hardware(); });                         // what the build found room for
@@ -78,33 +79,42 @@ const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shap
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
 const set = (k: keyof Params, v: number) => { (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
 const button = (text: string, cls: string, title = '') => Object.assign(document.createElement('button'), { textContent: text, className: cls, title });
-let group = '', feature: keyof Params | undefined;
+let group = '', feature: keyof Params | undefined, fold = $('#sliders');
+const folds: Record<string, HTMLDetailsElement> = {}, notes: (() => void)[] = [];
 for (const s of SLIDERS) {
-  if (typeof s === 'string') {
+  if (typeof s === 'string') {                                       // a group: a fold, closed until wanted
     group = ONLY[s] ?? ''; feature = OPTIONAL[s]?.[0];
-    const h = Object.assign(document.createElement('h2'), { textContent: s });
-    $('#sliders').append(h);
-    if (feature) {                                                   // a feature added as a whole: '+ name' while it is off; on, its sliders and a x to take it off again
-      const [k, on] = OPTIONAL[s], add = button(`+ ${s}`, 'add', `Add a ${s.toLowerCase()}`), x = button('×', 'x', `Remove the ${s.toLowerCase()}`);
-      add.onclick = () => set(k, on); x.onclick = () => set(k, 0);
-      h.append(x); $('#sliders').append(add);
+    fold = folds[s] = Object.assign(document.createElement('details'), { className: 'group' });
+    const head = Object.assign(document.createElement('summary'), { textContent: s }), note = document.createElement('small');
+    head.append(note); fold.append(head); $('#sliders').append(fold);
+    const mine = folds[s];
+    notes.push(() => { const all = [...mine.querySelectorAll('input')]; note.textContent = all.length && all.every(i => i.disabled) ? 'set by the layout' : ''; });
+    if (feature) {                                                   // a feature added as a whole: '+ name' while it is off; on, its fold and a x to take it off again
+      const [k, on] = OPTIONAL[s], add = button(`+ ${s}`, 'add', `Add a ${s.toLowerCase()}`), x = button('Remove', 'x', `Remove the ${s.toLowerCase()}`);
+      add.onclick = () => { set(k, on); mine.open = true; }; x.onclick = e => { e.preventDefault(); set(k, 0); };
+      head.append(x); $('#sliders').append(add);
       if (group) add.dataset.only = group;
-      sync.push(() => { h.hidden = !S.p[k]; add.hidden = !!S.p[k]; });
+      sync.push(() => { mine.hidden = !S.p[k]; add.hidden = !!S.p[k]; });
     }
-    if (group) h.dataset.only = group;
+    if (group) fold.dataset.only = group;
     continue;
   }
   const [k, text, min, max, step] = s, own = feature;
-  if (own === k && max === 1) continue;                              // a pure on / off: the heading's + and x are its switch
+  if (own === k && max === 1) continue;                              // a pure on / off: the fold's + and x are its switch
   const label = document.createElement('label'), input = document.createElement('input'), out = document.createElement('output');
   Object.assign(input, { type: 'range', min, max, step });
   input.oninput = () => { out.value = input.value; set(k, +input.value); };
   sync.push(() => { input.value = out.value = String(S.p[k]); input.disabled = !!S.p.preset && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); label.hidden = !!own && !S.p[own]; });   // the hinged base sets the tent
   label.append(text, input, out);
-  if (group) label.dataset.only = group;
-  $('#sliders').append(label);
+  fold.append(label);
 }
+folds['Case and bottom'].querySelector('summary')!.after($('#screwBox'));
+sync.push(...notes);                                                 // after the sliders: a fold whose every slider is off says so
+// why some sliders are off: a board's keys sit where the board has them
+sync.push(() => { const name = PRESETS[S.p.preset]?.name; $('#locked').hidden = !name; $('#locked').textContent = name ? `${name.replace(' (flattened)', '')} sets where its keys are, so the hand and key sliders are off. Pick "Fitted to my hand" under Layout to shape your own.` : ''; });
 sync.forEach(f => f());
+// open one fold to start: an enclosure's own, else the first with something to move
+(S.p.mode === 'box' ? folds.Enclosure : Object.values(folds).find(f => !f.hidden && getComputedStyle(f).display !== 'none' && f.querySelector('input:not(:disabled)')))?.setAttribute('open', '');
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
 onCoupon.push(m => save(stl(m, false), 'kbgen_fit_coupon.stl'));

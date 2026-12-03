@@ -1,18 +1,24 @@
 // The view: one three scene, drawn only when something changed. The generator builds the right hand; the left is the same scene drawn
-// a second time, mirrored about x = seam.
+// a second time, mirrored about x = seam. How it is drawn (modes, light, section, measure) is display.ts / measure.ts; the eye is camera.ts.
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { Mesh } from './geom';
 import { $, S, parts, type Built, whole } from './state';
+import { LOOKS, bind, camera, frame, orbit, resize, touched } from './camera';
 
-THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+export { camera };
 export const canvas = $<HTMLCanvasElement>('#view');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-const scene = new THREE.Scene();
-export const camera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
-camera.position.set(0, -330, 270);                         // square on from the front: the two halves sit even about the middle
-export const paint = (color: number, o = {}) => new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, ...o });
+export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.localClippingEnabled = true;
+export const scene = new THREE.Scene();
+/** Every surface paint, so a display mode or a section reaches all of them, the ones made later included (caps, parts). */
+export const painted = new Set<THREE.MeshStandardMaterial>();
+export const onPaint: ((m: THREE.MeshStandardMaterial) => void)[] = [];
+export const paint = (color: number, o = {}) => {
+  const m = new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, ...o });
+  m.userData.color = color; painted.add(m); onPaint.forEach(f => f(m));
+  return m;
+};
 const body = new THREE.Mesh(new THREE.BufferGeometry(), paint(0xd9d3c6)), bottom = new THREE.Mesh(new THREE.BufferGeometry(), paint(0x7d838c));
 // the left half's own case, for when a part sits in one half only: drawn in the mirror pass in place of the right one
 const bodyL = new THREE.Mesh(new THREE.BufferGeometry(), body.material), bottomL = new THREE.Mesh(new THREE.BufferGeometry(), bottom.material);
@@ -21,72 +27,128 @@ const tentBase = new THREE.Mesh(new THREE.BufferGeometry(), paint(0x55606b)), fl
 const tentBaseL = new THREE.Mesh(new THREE.BufferGeometry(), tentBase.material), flapL = new THREE.Mesh(new THREE.BufferGeometry(), flap.material);
 for (const f of [flap, flapL]) f.matrixAutoUpdate = false;
 const board = new THREE.Mesh(new THREE.BufferGeometry(), paint(0x2f6f3a));     // the board's own PCB, when it is built on one
-let baseOn = true, caseOn = true;
 /** plate: the plate frame, where keys and parts live. caps: the keycaps on it. */
 export const plate = new THREE.Group(), caps = new THREE.Group();
 plate.matrixAutoUpdate = false;
 plate.add(caps);
 /** Legend paints, one per hand: each is only visible in its own hand's pass, so the left hand reads the right way round. */
 export const inkRight = new THREE.MeshBasicMaterial({ color: 0xf2efe6 }), inkLeft = new THREE.MeshBasicMaterial({ color: 0xf2efe6, side: THREE.DoubleSide, visible: false });
-const ink = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4 });
-for (const m of [body, bottom, bodyL, bottomL, tentBase, tentBaseL, flap, flapL, board]) m.add(new THREE.LineSegments(new THREE.BufferGeometry(), ink));        // crease lines: reads as a part, not a blob
-const grid = new THREE.GridHelper(600, 60, 0x888888, 0x888888);
+/** The crease lines on every printed piece: reads as a part, not a blob. */
+export const ink = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4 });
+for (const m of [body, bottom, bodyL, bottomL, tentBase, tentBaseL, flap, flapL, board]) m.add(new THREE.LineSegments(new THREE.BufferGeometry(), ink));
+/** The bodies the display panel lists: which meshes, which paint. Caps and parts paint themselves (caps.ts, parts.ts). */
+export const BODIES = {
+  case: { label: 'Case', meshes: [body, bodyL], paints: [body.material] },
+  bottom: { label: 'Bottom plate', meshes: [bottom, bottomL], paints: [bottom.material] },
+  base: { label: 'Tent base + stand', meshes: [tentBase, tentBaseL, flap, flapL], paints: [tentBase.material, flap.material] },
+  pcb: { label: 'PCB', meshes: [board], paints: [board.material] },
+  caps: { label: 'Keycaps', meshes: [caps], paints: [] as THREE.Material[] },
+  parts: { label: 'Parts', meshes: [] as THREE.Object3D[], paints: [] as THREE.Material[] },
+};
+export type Body = keyof typeof BODIES;
+/** What the person has switched on. */
+export const shown: Record<Body, boolean> = { case: true, bottom: true, base: true, pcb: true, caps: true, parts: true };
+export const grid = new THREE.GridHelper(600, 60, 0x888888, 0x888888);
 grid.rotateX(Math.PI / 2); grid.position.z = -2;
 Object.assign(grid.material, { transparent: true, opacity: 0.25 });
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+export const sun = new THREE.DirectionalLight(0xffffff, 2.2), under = new THREE.DirectionalLight(0xffffff, 0.9), sky = new THREE.HemisphereLight(0xffffff, 0x50525a, 1.6);
 sun.position.set(-150, -250, 400);
+under.position.set(100, 150, -400);                // a weak light from below: the Under view shows the bottom plate, base and stand, not a silhouette
 const half = new THREE.Group(), lifted = new THREE.Group();      // one hand; what tents on the hinge
 lifted.matrixAutoUpdate = false;
 lifted.add(body, bottom, bodyL, bottomL, plate, board);
 half.add(lifted, tentBase, tentBaseL, flap, flapL);
+/** What is drawn but is not the model: the measure marks (measure.ts). Drawn once, un-mirrored. */
+export const overlay = new THREE.Group();
 let seam = 0;
-const under = new THREE.DirectionalLight(0xffffff, 0.9);           // a weak light from below: the Under view shows the bottom plate, base and stand, not a silhouette
-under.position.set(100, 150, -400);
-scene.add(half, grid, sun, under, new THREE.HemisphereLight(0xffffff, 0x50525a, 1.6));
+/** The model as built (the right hand), and the x the left hand is mirrored about (none for a one-piece board). */
+export const model = half, mirrorX = () => whole() ? undefined : seam;
+scene.add(half, grid, sun, under, sky, overlay);
 
-const pose = $<HTMLSelectElement>('#pose'), xray = $<HTMLInputElement>('#xray'), orbit = new OrbitControls(camera, canvas);
+const pose = $<HTMLSelectElement>('#pose');
+bind(canvas, () => draw());
 /** The handle on the part in hand: 1 mm and 15 degree steps. */
 export const gizmo = new TransformControls(camera, canvas);
 gizmo.setSpace('local'); gizmo.setSize(0.7); gizmo.setTranslationSnap(1); gizmo.setRotationSnap(Math.PI / 12);
 const handle = gizmo.getHelper();
 scene.add(handle);
+/** Run before each frame (the measure label follows the model). */
+export const onFrame: (() => void)[] = [];
 
+/** Lift the pieces apart, mm: the case and PCB up, the caps up twice as far, the tent base down. */
+export function explode(e: number) {
+  for (const m of [body, bodyL, board]) m.position.z = e;
+  caps.position.z = 2 * e;
+  for (const m of [tentBase, tentBaseL]) m.position.z = -e;
+  draw();
+}
+
+/** Which case, plate and parts this pass shows. */
+function hand(left: boolean) {
+  const L = S.last?.left, own = !!(left && L);                          // this pass draws the left half's own build
+  body.visible = !own && shown.case; bottom.visible = !own && shown.bottom; bodyL.visible = own && shown.case; bottomL.visible = own && shown.bottom;
+  board.visible = !!(own ? L : S.last)?.pcb && shown.pcb;
+  caps.visible = shown.caps;
+  const h = (own ? L : S.last)?.hinge, at = h && pose.selectedIndex > 0 ? h.poses[pose.selectedIndex - 1] : [0, 0];   // the tent step on show: the case turned on the hinge, the stand swung out
+  const base = shown.base && !!h;
+  tentBase.visible = flap.visible = !own && base; tentBaseL.visible = flapL.visible = own && base;
+  if (h) { lifted.matrix.copy(about(h.axis, at[0])); for (const f of [flap, flapL]) f.matrix.copy(about(h.pivot, at[1])); } else lifted.matrix.identity();
+  lifted.matrixWorldNeedsUpdate = true;
+  if (S.last) { plate.matrix.fromArray(left && L ? L.plate : S.last.plate); plate.matrixWorldNeedsUpdate = true; }
+  for (const q of parts) q.mesh.visible = shown.parts && (left ? q.side !== 1 : q.side !== 2 || q === S.picked);   // a left-only part still shows on the right while it is in hand
+}
+
+/** Everything shown, in the world: the right hand as built, and the left as its mirror about the seam. */
+export function bounds() {
+  hand(false);
+  half.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  half.traverseVisible(o => {
+    const g = (o as THREE.Mesh).geometry;
+    if (!(o as THREE.Mesh).isMesh || !g?.attributes.position?.count) return;
+    g.boundingBox ?? g.computeBoundingBox();
+    box.union(g.boundingBox!.clone().applyMatrix4(o.matrixWorld));
+  });
+  if (!whole() && !box.isEmpty()) box.union(new THREE.Box3(new THREE.Vector3(2 * seam - box.max.x, box.min.y, box.min.z), new THREE.Vector3(2 * seam - box.min.x, box.max.y, box.max.z)));
+  return box;
+}
+
+// framing: a new layout is framed once; until the person first touches the page every build is framed again (parts and caps arrive late)
+let fit: number[] | undefined | null = null, fresh = true;
+for (const e of ['pointerdown', 'keydown', 'wheel'] as const) addEventListener(e, () => { fresh = false; }, { once: true, capture: true });
+/** Frame everything at the next frame, from a look (or from where the camera is). */
+export const aim = (from?: number[]) => { fit = from; draw(); };
+
+/** Draw now (a screenshot needs the picture in the buffer when it reads it). */
+export function render() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * devicePixelRatio) || canvas.height !== Math.round(h * devicePixelRatio)) {
+    renderer.setPixelRatio(devicePixelRatio); renderer.setSize(w, h, false);
+    resize(w, h);
+    if (fresh && S.last) fit ??= undefined;
+  }
+  if (fit !== null && S.last) { frame(bounds(), fit); fit = null; }
+  gizmo.camera = camera;
+  onFrame.forEach(f => f());
+  if (!whole()) {                                                             // the left hand first, so the world is left un-mirrored for picking
+    const was = [handle.visible, overlay.visible, grid.visible];
+    hand(true);
+    half.scale.x = -1; half.position.x = 2 * seam; inkRight.visible = grid.visible = handle.visible = overlay.visible = false; inkLeft.visible = true;
+    renderer.render(scene, camera);
+    half.scale.x = 1; half.position.x = 0; inkRight.visible = true; inkLeft.visible = false; [handle.visible, overlay.visible, grid.visible] = was;
+    renderer.autoClear = false;
+  }
+  hand(false);
+  renderer.render(scene, camera);
+  renderer.autoClear = true;
+}
 let queued = false;
 export function draw() {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => {
-    queued = false;
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    if (canvas.width !== Math.round(w * devicePixelRatio) || canvas.height !== Math.round(h * devicePixelRatio)) {
-      renderer.setPixelRatio(devicePixelRatio); renderer.setSize(w, h, false);
-      camera.aspect = w / h; camera.updateProjectionMatrix();
-    }
-    const L = S.last?.left, hand = (left: boolean) => {             // which case, plate and parts this pass shows
-      const own = !!(left && L);                                     // this pass draws the left half's own build
-      body.visible = !own && caseOn; bottom.visible = !own && baseOn; bodyL.visible = own && caseOn; bottomL.visible = own && baseOn;
-      board.visible = !!(own ? L : S.last)?.pcb;
-      const h = (own ? L : S.last)?.hinge, at = h && pose.selectedIndex > 0 ? h.poses[pose.selectedIndex - 1] : [0, 0];   // the tent step on show: the case turned on the hinge, the stand swung out
-      tentBase.visible = !own && !!h && baseOn; tentBaseL.visible = own && !!h && baseOn; flap.visible = !own && !!h && baseOn; flapL.visible = own && !!h && baseOn;
-      if (h) { lifted.matrix.copy(about(h.axis, at[0])); for (const f of [flap, flapL]) f.matrix.copy(about(h.pivot, at[1])); } else lifted.matrix.identity();
-      lifted.matrixWorldNeedsUpdate = true;
-      if (S.last) { plate.matrix.fromArray(left && L ? L.plate : S.last.plate); plate.matrixWorldNeedsUpdate = true; }
-      for (const q of parts) q.mesh.visible = left ? q.side !== 1 : q.side !== 2 || q === S.picked;       // a left-only part still shows on the right while it is in hand
-    };
-    if (!whole()) {                                                             // the left hand first, so the world is left un-mirrored for picking
-      const shown = handle.visible;
-      hand(true);
-      half.scale.x = -1; half.position.x = 2 * seam; inkRight.visible = grid.visible = handle.visible = false; inkLeft.visible = true;
-      renderer.render(scene, camera);
-      half.scale.x = 1; half.position.x = 0; inkRight.visible = grid.visible = true; inkLeft.visible = false; handle.visible = shown;
-      renderer.autoClear = false;
-    }
-    hand(false);
-    renderer.render(scene, camera);
-    renderer.autoClear = true;
-  });
+  requestAnimationFrame(() => { queued = false; render(); });
 }
-orbit.addEventListener('change', draw);
 gizmo.addEventListener('change', draw);
 gizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; });
 new ResizeObserver(draw).observe(canvas);
@@ -127,19 +189,6 @@ function show(target: THREE.Mesh, m: Mesh) {
   lines.geometry = creases(m);
 }
 
-/** Look at the middle of what is shown, far enough to see it all: from the same side as now, or from a given one. */
-function aim(from?: number[]) {
-  const to = body.geometry.boundingBox!.getCenter(new THREE.Vector3());
-  if (!whole()) to.x = seam;
-  if (from) camera.position.copy(orbit.target).add(new THREE.Vector3(...from));
-  const reach = body.geometry.boundingBox!.getSize(new THREE.Vector3()).length();   // far enough to see it all: both hands of a keyboard, or one small enclosure up close
-  camera.position.sub(orbit.target).setLength(whole() ? Math.max(180, 2.6 * reach) : 640).add(to);
-  orbit.target.copy(to); orbit.update();
-  S.reframe = false;
-}
-const LOOKS: Record<string, number[]> = { top: [0, -0.02, 1], front: [0, -1, 0.45], back: [0, 1, 0.45], side: [1, 0, 0.3], under: [0, -0.3, -1] };
-for (const b of document.querySelectorAll<HTMLButtonElement>('[data-look]')) b.onclick = () => { if (S.last) aim(LOOKS[b.dataset.look!]); draw(); };
-
 /** A new build on screen. */
 export function showBuilt(r: Built) {
   show(body, r.body); show(bottom, r.bottom);
@@ -154,16 +203,12 @@ export function showBuilt(r: Built) {
   grid.position.z = -S.p.floor;
   body.geometry.computeBoundingBox();
   seam = body.geometry.boundingBox!.min.x - 12;
-  if (S.reframe) aim();
+  if (S.reframe) { aim(LOOKS.iso); S.reframe = false; } else if (fresh && !touched) aim();
 }
 
-/** The case is glass while a part is held, or when asked. */
-export function glass() { const v = xray.checked || !!S.picked; Object.assign(body.material, { transparent: v, opacity: v ? 0.22 : 1, depthWrite: !v, needsUpdate: true }); }
-const toggle = (id: string, on: (v: boolean) => void) => { const box = $<HTMLInputElement>(id); box.onchange = () => { on(box.checked); draw(); }; on(box.checked); };
-toggle('#xray', glass);
-toggle('#caps', v => { caps.visible = v; });
-toggle('#base', v => { baseOn = v; });
-toggle('#shell', v => { caseOn = v; });                          // case off: the bottom plate with the parts on it, as it is on the bench before the case goes over
+/** Restyle after the part in hand changed: display.ts sets it (the case turns to glass while a part is held). */
+export const restyle = { now: () => {} };
+export const glass = () => restyle.now();
 pose.onchange = draw;
 /** Turn about a line along y through (x, z). */
 function about([x, z]: number[], deg: number) { return new THREE.Matrix4().makeTranslation(x, 0, z).multiply(new THREE.Matrix4().makeRotationY(deg * Math.PI / 180)).multiply(new THREE.Matrix4().makeTranslation(-x, 0, -z)); }
