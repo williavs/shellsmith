@@ -23,3 +23,7 @@ pnpm build
 ## Not yet proven on a printer
 
 Every fit (switch holes, lip, snap bead, sliding lid, screw bosses, hinge pins) comes from datasheets and textbook numbers. Print the fit coupon first.
+
+## Licence
+
+GPL-3.0-or-later (see LICENSE). The QMK-derived presets are GPL-2.0-or-later, which this is compatible with.
