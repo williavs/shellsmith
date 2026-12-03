@@ -12,6 +12,7 @@ import { fillKits, hasSetup, setup } from './kits';
 import './parts';
 import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
+import { step } from './step';
 import { draw, showBuilt } from './view';
 import './viewbar';
 import { qmkInfo } from './wiring';
@@ -133,7 +134,8 @@ addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey &
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-stl]')) b.onclick = () => {
   if (!S.last) return;
   const which = b.dataset.stl as 'body' | 'bottom' | 'tentBase' | 'stand', left = 'left' in b.dataset, m = (left && S.last.left || S.last)[which];
-  if (m) save(stl(m, left), `shellsmith_${which}${whole() || which === 'stand' ? '' : left ? '_left' : '_right'}.stl`);
+  const name = `shellsmith_${which}${whole() || which === 'stand' ? '' : left ? '_left' : '_right'}`, asStep = $<HTMLSelectElement>('#format').value === 'step';
+  if (m) save(asStep ? step(m, left, name) : stl(m, left), `${name}.${asStep ? 'step' : 'stl'}`);
 };
 
 // the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 placed the pins are filled in; otherwise they are left for you
@@ -143,12 +145,13 @@ $('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkT
 $('#all').onclick = () => {
   if (!S.last) return;
   const text = (s: string) => new TextEncoder().encode(s), lines = (id: string) => $<HTMLTextAreaElement>(id).value.split('\n'), L = S.last.left ?? S.last, kb = parts.some(q => q.name.includes('KB2040'));
-  const file = (name: string, m: Parameters<typeof stl>[0], left = false) => ({ name, data: new Uint8Array(stl(m, left)) }), one = whole();
+  // each piece twice: the STL to print, and a STEP of it in step/ to keep working on in CAD
+  const file = (name: string, m: Parameters<typeof stl>[0], left = false) => [{ name, data: new Uint8Array(stl(m, left)) }, { name: `step/${name.replace(/\.stl$/, '.step')}`, data: new Uint8Array(step(m, left, name.replace(/\.stl$/, ''))) }], one = whole();
   const extras = [{ name: 'hardware.txt', data: text(hardware() + '\n') }, { name: 'design_link.txt', data: text(location.href + '\n') }];
-  if (S.p.mode === 'box') return save(zip([file('case.stl', S.last.body), file(S.p.lid === 'slide' ? 'lid.stl' : 'bottom.stl', S.last.bottom), ...extras]).buffer as ArrayBuffer, 'enclosure.zip');
+  if (S.p.mode === 'box') return save(zip([...file('case.stl', S.last.body), ...file(S.p.lid === 'slide' ? 'lid.stl' : 'bottom.stl', S.last.bottom), ...extras]).buffer as ArrayBuffer, 'enclosure.zip');
   save(zip([
-    ...(one ? [file('case.stl', S.last.body), file('bottom.stl', S.last.bottom)] : [file('case_right.stl', S.last.body), file('case_left.stl', L.body, true), file('bottom_right.stl', S.last.bottom), file('bottom_left.stl', L.bottom, true)]),
-    ...(S.last.tentBase ? [file(one ? 'tent_base.stl' : 'tent_base_right.stl', S.last.tentBase), ...(one ? [] : [file('tent_base_left.stl', L.tentBase ?? S.last.tentBase, true)]), file(one ? 'stand_and_pins.stl' : 'stand_and_pins_print_two.stl', S.last.stand!)] : []),
+    ...(one ? [file('case.stl', S.last.body), file('bottom.stl', S.last.bottom)] : [file('case_right.stl', S.last.body), file('case_left.stl', L.body, true), file('bottom_right.stl', S.last.bottom), file('bottom_left.stl', L.bottom, true)]).flat(),
+    ...(S.last.tentBase ? [file(one ? 'tent_base.stl' : 'tent_base_right.stl', S.last.tentBase), ...(one ? [] : [file('tent_base_left.stl', L.tentBase ?? S.last.tentBase, true)]), file(one ? 'stand_and_pins.stl' : 'stand_and_pins_print_two.stl', S.last.stand!)].flat() : []),
     { name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, kb, one), null, 2)) },
     ...(one ? [] : zmkShield(S.last.keys, [lines('#legends'), lines('#legendsLeft')], parts.some(q => q.name.includes('ItsyBitsy')) ? 'itsybitsy' : 'feather').map(f => ({ name: 'zmk/' + f.name, data: text(f.text) }))),   // ponytail: the ZMK shield is written for two halves; a one-piece one when someone asks
     ...extras,

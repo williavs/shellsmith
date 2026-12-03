@@ -182,7 +182,13 @@ export function layout(m: ManifoldToplevel, given: Params): Key[] {
   return [...keys, ...thumbs(down)];
 }
 
-export const mesh = (s: Manifold): Mesh => { const g = s.getMesh(); return { pos: g.vertProperties.slice(), idx: g.triVerts.slice() }; };
+/** A solid's triangles, read back through manifold once more: that pass drops the zero-volume fins booleans can leave where faces meet in
+ *  one plane (a wall sliver with faces back to back), which CAD rejects in a STEP (four faces on one edge). */
+export const mesh = (s: Manifold): Mesh => {
+  const again = new (s.constructor as new (m: unknown) => Manifold)(s.getMesh()), g = again.getMesh();
+  again.delete();
+  return { pos: g.vertProperties.slice(), idx: g.triVerts.slice() };
+};
 
 /** The case. Where the screws go is decided before the walls exist: a spot whose boss turns out to have no wall to hold on to (under a
  *  bowled skin, say) is struck off and the case built again, twice at most. */

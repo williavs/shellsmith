@@ -130,10 +130,12 @@
   </details>
 
   <h2><b>4</b> Print</h2>
-  <button id="all" class="primary" title="Every piece to print, the QMK wiring map, a ZMK shield for the wireless kits (not compiled: see its README) and the link to this design, in one zip">Download everything (.zip)</button>
+  <button id="all" class="primary" title="Every piece to print (with a STEP of each in step/, for CAD), the QMK wiring map, a ZMK shield for the wireless kits (not compiled: see its README) and the link to this design, in one zip">Download everything (.zip)</button>
   <p style="margin-top:8px">New printer or filament? Print the fit coupon first and set <i>Printer (fit)</i> by how the peg goes in.</p>
   <div class="row"><button id="coupon" title="A peg and four holes, press / snug / slide / free (1 to 4 notches). Push the peg into each: all too tight, raise Printer (fit); all too loose, lower it">Fit coupon (.stl)</button></div>
   <details class="more"><summary>Single files</summary>
+    <label class="field">Format <select id="format"><option value="stl">STL, to print</option><option value="step">STEP (mesh faces), for CAD</option></select></label>
+    <p>STEP (mesh faces: features can be added, fillets/holes are not resizable)</p>
     <div class="row"><button data-stl="body">Case, right</button><button data-stl="body" data-left>Case, left</button><button data-stl="bottom">Bottom, right</button><button data-stl="bottom" data-left>Bottom, left</button></div>
     <div class="row" id="hingeOut"><button data-stl="tentBase">Tent base, right</button><button data-stl="tentBase" data-left>Tent base, left</button><button data-stl="stand" title="The stand and its two pins, laid out to print. Print one per half">Stand + pins</button></div>
     <div class="row" data-only="kb"><button id="wiring" title="Which row and column wire each key is on, both halves, as a QMK info.json. With a KB2040 placed its pins are filled in; otherwise fill in your own">Wiring map (QMK)</button><button id="wiringZmk" title="The same matrix for ZMK, the firmware for the wireless kits: the matrix-transform block of a split shield. The pins go in each half's own overlay and are yours to write">Wiring map (ZMK)</button></div>
