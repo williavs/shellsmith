@@ -1,5 +1,5 @@
 // STEP out of the browser, for people who keep working in their own CAD: each piece as a solid whose faces are the mesh's triangles, each
-// on its own PLANE. No surface fitting and no merging of flat neighbours (a merge that OCC accepted every time did not hold up): CAD can add
+// on its own PLANE. No surface fitting and no merging of flat neighbours (merged faces failed OCC's check on a keyboard case): CAD can add
 // features to it, but a fillet or hole stays a fan of facets. AP214, millimetres. The left hand is the right one mirrored, as in stl.ts.
 // ponytail: one face per triangle; merge coplanar neighbours if someone needs to sketch on a big flat face, and prove it with tools/stepcheck.
 import type { Mesh } from './geom';
@@ -53,7 +53,7 @@ export function step(m: Mesh, left: boolean, name: string) {
     const loop = add(`FACE_OUTER_BOUND('',${add(`EDGE_LOOP('',(${c.map((v, j) => side(v, c[(j + 1) % 3])).join(',')}))`)},.T.)`);
     const face = add(`ADVANCED_FACE('',(${loop}),${add(`PLANE('',${add(`AXIS2_PLACEMENT_3D('',${pt(P(c[0]))},${dir(n)},${dir(ref)})`)})`)},.T.)`);
     const r = find(c[0]);
-    lumps.set(r, [...lumps.get(r) ?? [], face]);
+    lumps.set(r, lumps.get(r) ?? []).get(r)!.push(face);
   }
   const solids = [...lumps.values()].map(fs => add(`MANIFOLD_SOLID_BREP('',${add(`CLOSED_SHELL('',(${fs.join(',')}))`)})`));
   add(`SHAPE_DEFINITION_REPRESENTATION(${shape},${add(`ADVANCED_BREP_SHAPE_REPRESENTATION('${name}',(${[...solids, origin].join(',')}),${geo})`)})`);
