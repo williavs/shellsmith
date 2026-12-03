@@ -303,6 +303,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const ps = [pico(), oled()], r = box(m, { ...DEFAULTS, mode: 'box', shape, lid }, ps), name = `enclosure ${shape} / ${lid}`;
     assert.deepEqual(r.warn, lid === 'slide' && shape === 'hug' ? ['A sliding lid needs straight walls: the case is a rounded box.'] : [], name);
     assert.ok(r.solid.decompose().length === 1 && r.base.decompose().length === 1 && r.solid.intersect(r.base).volume() < 1e-3, `${name}: not one case and one lid, apart`);
+    assert.equal(r.screws.length, lid === 'screws' ? DEFAULTS.screws : 0, `${name}: ${r.screws.length} screws reported`);
+    if (lid === 'screws') assert.ok(r.reach! >= 5, `${name}: screw reach ${r.reach}`);
     const hulls = m.Manifold.union(r.parts.map(q => q.hull!.transform(q.matrix as never)));   // where they sit: the display hangs from the ceiling
     if (lid === 'slide') for (let dx = 0; dx <= 120; dx += 2) assert.ok(r.base.translate([dx, 0, 0]).intersect(r.solid).volume() < 1e-3, `${name}: the lid sticks ${dx} mm out`);
     else for (let dz = 0; dz <= r.height + 6; dz += 1) assert.ok(r.solid.translate([0, 0, dz]).intersect(hulls).volume() < 1e-3, `${name}: the case catches on a part lifting ${dz} mm`);

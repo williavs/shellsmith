@@ -8,7 +8,7 @@ import { fit } from './fit.ts';
 import { faceUp, openings } from './openings.ts';
 import { ceiling, hang, hangs, holders } from './mount.ts';
 import { clip, clipSpots } from './clips.ts';
-import { SCREWS, screw, screwSpots, within } from './screws.ts';
+import { SCREWS, into, screw, screwSpots } from './screws.ts';
 import { seat } from './seats.ts';
 
 export const SHAPES = { hug: 'Hugs the parts', box: 'Rounded box' };
@@ -26,8 +26,14 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   // hugging: closed wider until the parts make one outline (then their hull), so two parts apart still get one case
   const hug = () => [6, 10, 16, 24, 40].map(c => need.offset(c, 'Round').offset(-c, 'Round')).find(c => c.decompose().length === 1) ?? need.hull();
   // its corners rounded, but never into what a part needs: a rounded corner under a part's corner is wall the case catches on as it lifts off
-  const inner = (slide || p.shape === 'box' ? CS.square([b.max[0] - b.min[0], b.max[1] - b.min[1]]).translate([b.min[0], b.min[1]]) : hug()).offset(-r, 'Round').offset(r, 'Round').add(need);
-  const outer = inner.offset(p.wall, 'Round');
+  const round = (slide || p.shape === 'box' ? CS.square([b.max[0] - b.min[0], b.max[1] - b.min[1]]).translate([b.min[0], b.min[1]]) : hug()).offset(-r, 'Round').offset(r, 'Round').add(need);
+  // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
+  // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
+  const low = CS.union(grown.map(g => g.project())), s = SCREWS[p.screw];
+  const spots = p.lid === 'screws' ? screwSpots(round, low, p.screws, s, p.wall, 2 * s.r + 1) : [];   // an ear reaches far enough for a boss to clear a part that fills the case
+  const ear = (at: [number, number]) => CS.hull([CS.circle(into(s, p.wall), 32).translate(at), round.intersect(CS.circle(3 * s.r, 32).translate(at))]);
+  const inner = CS.union([round, ...spots.map(ear)]), outer = inner.offset(p.wall, 'Round');
+  if (spots.length < p.screws && p.lid === 'screws') warn.push(`Only ${spots.length} of ${p.screws} screws found room.`);
   if (slide && p.shape !== 'box') warn.push('A sliding lid needs straight walls: the case is a rounded box.');
 
   // under each socket's nose (the end standing in the wall) the wall is cut away: up from the floor when the case lifts off a bottom plate,
@@ -39,7 +45,6 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
     const { min, max } = n.boundingBox();
     return [{ plan: n.project(), lo: min[2], hi: max[2] }];
   });
-  const low = CS.union(grown.map(g => g.project()));
   const fixed: Manifold[] = [];                                               // what a seat or a clip keeps off
 
   let body: Manifold, lid: Manifold, fixings: (ReturnType<typeof screw> & { at: number[] })[] = [];
@@ -59,7 +64,6 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
     // a shell lifting off a bottom plate: walls and a top as thick as the wall; the plate's lip locates in it
     const lipH = p.lid === 'press' ? Math.max(p.lip, 4) : p.lid === 'snap' ? Math.max(p.lip, 4.5) : p.lip;
     const mouth = inner.offset(-fit(p.lid === 'press' ? 'press' : 'snug', p.tol), 'Round'), ring = mouth.subtract(mouth.offset(-LIP, 'Round'));
-    const inside = inner.toPolygons() as [number, number][][], spots = p.lid === 'screws' ? screwSpots(inner, low, p.screws, SCREWS[p.screw], p.wall).filter(([x, y]) => within(inside, x, y)) : [];   // no ears here: a boss stands inside the wall or not at all
     if (spots.length && H < SCREWS[p.screw].tall + 1) warn.push('Too low inside for the screw bosses: raise the headroom or use a lid that snaps in.');
     fixings = spots.map(at => ({ at, ...screw(m, at, p.floor, !!p.insert, SCREWS[p.screw]) }));
     let shell = outer.extrude(H + p.wall).subtract(inner.extrude(H)).add(M.union([none, ...fixings.map(f => f.boss)]));
@@ -108,5 +112,5 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   parts.forEach((q, i) => { if (hulls[i].boundingBox().min[2] < -0.01) warn.push(`${q.name} is below the floor.`); });
   const bb = body.boundingBox(), I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
-  return { body: mesh(body), bottom: mesh(lid), plate: I, keys: [], warn, screws: [], size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
+  return { body: mesh(body), bottom: mesh(lid), plate: I, keys: [], warn, screws: fixings.map(f => f.at), ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
 }
