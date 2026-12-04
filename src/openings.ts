@@ -81,7 +81,7 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     if (WINDOWS.includes(q.port!)) {
       // the window is over the screen, not the whole board: the outline of the part's top 1.2 mm (the glass on a display module), 0.5 in
       // from its edge so the case holds it. A part whose top is a small thing on a big board (a connector) gets its outline less 1 instead
-      const pts = q.points, zs = Array.from({ length: pts.length / 3 }, (_, i) => pts[i * 3 + 2]), top = Math.max(...zs);
+      const pts = q.points, zs = Array.from({ length: pts.length / 3 }, (_, i) => pts[i * 3 + 2]), top = zs.reduce((a, b) => a > b ? a : b, -Infinity);   // not Math.max(...): a 200-solid board's points overflow the call stack
       const glass = CrossSection.hull([zs.flatMap((z, i) => z > top - 1.2 ? [[pts[i * 3], pts[i * 3 + 1]] as [number, number]] : [])] as never), board = q.hull!.project();
       return (!q.loose && glass.area() > 0.25 * board.area() ? glass.offset(-0.5) : board.offset(-1)).extrude(60);   // a light's slot stays narrower than its filament
     }

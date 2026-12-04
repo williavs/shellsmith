@@ -70,12 +70,15 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
     // a snap: a bead round the lip's outside near its top, a groove round the wall's inside where it lands
     const band = (cs: CrossSection, z0: number, z1: number) => cs.extrude(z1 - z0).translate([0, 0, z0]);
     if (p.lid === 'snap') shell = shell.subtract(band(inner.offset(BEAD + fit('snug', p.tol), 'Round').subtract(inner.offset(-1, 'Round')), lipH - 2.8, lipH - 0.6));
-    body = shell.subtract(M.union([...fixings.map(f => f.tap), ...noses.map(n => n.plan.extrude(n.hi))]));
+    // the wall under a socket goes to the plate, but only what stands on the floor: wall over a part's end (its hull down to the floor
+    // there) would float on the plate, so it stays on the case, which lifts it up and away from the part
+    const cut = M.union([...grown, ...ports]), aloft = M.union(M.union(noses.map(n => n.plan.extrude(n.hi))).subtract(cut).decompose().filter(l => l.boundingBox().min[2] > 0.01));
+    body = shell.subtract(M.union([...fixings.map(f => f.tap), M.union(noses.map(n => n.plan.extrude(n.hi))).subtract(aloft)]));
     const rooms = M.union([none, ...fixings.map(f => f.room)]);
     // the lip, with a snap's bead round its outside; it stands clear of the screw bosses, the parts and their openings
     const bead = p.lid === 'snap' ? M.union([band(mouth.offset(BEAD / 2, 'Round'), lipH - 2.6, lipH - 2.2), band(mouth.offset(BEAD, 'Round'), lipH - 2.2, lipH - 1.4), band(mouth.offset(BEAD / 2, 'Round'), lipH - 1.4, lipH - 1.0)]).subtract(band(mouth.offset(-LIP, 'Round'), lipH - 3, lipH)) : none;
     let plate = outer.extrude(p.floor).translate([0, 0, -p.floor]).add(ring.extrude(lipH).add(bead).subtract(M.union([rooms, ...grown, ...ports])));
-    if (noses.length) plate = plate.add(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([...grown, ...ports])));   // the wall under a socket, less the socket and its opening
+    if (noses.length) plate = plate.add(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([cut, aloft])));   // the wall under a socket, less the socket and its opening
     plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...ports.filter((_, i) => faceUp(parts.filter(q => q.port)[i].port))]));
     fixed.push(...fixings.map(f => f.room), tall(ring.offset(0.6)));
     lid = plate;
@@ -99,7 +102,8 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   const room = tall(inner.offset(-0.6, 'Round')).translate([0, 0, -200]);
   const seats = p.cradle ? parts.flatMap((q, i) => q.loose || hangs(q) ? [] : seat(m, q.hull!.boundingBox(), q.matrix, room, M.union([none, ...fixed, ...grown.filter((_, j) => j !== i)]))) : [];
   const clips = p.clips ? clipSpots(inner, CS.union([low, ...seats.map(s => s.project())]), p.clips).map(at => clip(m, at)) : [];
-  const stand = M.union([none, ...seats, ...clips, ...hold.pillars]);
+  // only what stands on the floor: a seat under a part stacked on another is a slab between the two boards (that part sits on its headers)
+  const stand = M.union(M.union([none, ...seats, ...clips, ...hold.pillars]).decompose().filter(l => l.boundingBox().min[2] < 0.5));
   if (slide) body = body.add(stand); else lid = lid.add(stand);             // they stand on the tray's floor, or on the bottom plate
 
   // crumbs under 1 % of a piece (slivers a cut leaves beside a socket) are dropped; anything bigger is a real problem and is said
