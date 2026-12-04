@@ -1,13 +1,14 @@
 // Parts: any STEP file (yours, or one off the shelf) and lights, placed in the plate frame so they ride with the plate when it tents.
 // The STEP reader (7 MB) loads on the first part.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SWITCHES } from './geom';
 import { onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, type Placed, type Spot } from './state';
 import { wants } from './kind';
 import { OUT, spot, underKeys } from './spot';
 import { faceUp } from './openings';
-import { camera, canvas, draw, gizmo, glass, paint, plate } from './view';
+import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
 import { measuring, pick } from './measure';
 
 const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
@@ -94,6 +95,15 @@ const light = async (name: string, at?: number[], side = 0) => {
   place(name, new THREE.Mesh(geo, glow), { port: hole ?? -1, loose: true, top: -1, src: name, at, side });
 };
 lights.onchange = () => { light(lights.value); lights.selectedIndex = 0; };
+// the TRRS jack a board's own PCB carries, which no shelf has a file for. Sized off the Corne's MJ-4PP-9 (its silkscreen, 5.8 x 11.75, 5 tall
+// and a 5 mm mouth); ponytail: every board gets that size, the PJ-320A others use is about the same and not measured. Centred on its pads, as hardware.py measures a seat: the body runs
+// 0.6 further toward the mouth (+y; the mouth opens through the wall as end A)
+export const PCB_JACK = 'TRRS jack on the PCB';
+export async function pcbJack(opt: Spot = {}) {
+  await first;
+  const geo = mergeGeometries([new THREE.BoxGeometry(5.8, 11.75, 5).translate(0, 0.625, 0), new THREE.CylinderGeometry(2.5, 2.5, 1, 24).translate(0, 7, 0)]);
+  place(PCB_JACK, new THREE.Mesh(geo, paint(themed('--print'))), { port: -2, ...opt, src: PCB_JACK });
+}
 /** Hold a part (the case turns to glass, the handle shows), or let go with none. */
 export function select(q?: Placed) {
   S.picked = q;
@@ -161,7 +171,7 @@ export async function fromShelf(name: string, opt: Spot = {}) {
 }
 catalog.onfocus = stock;
 catalog.onchange = () => { const name = catalog.value; if (shelf.has(name)) { catalog.value = ''; fromShelf(name); } };
-for (const [src, port, ...at] of saved) Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] });   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
+for (const [src, port, ...at] of saved) Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] });   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
 
 // click a part in the view to pick it up (a drag is an orbit, not a click)
 const ray = new THREE.Raycaster();

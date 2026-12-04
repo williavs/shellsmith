@@ -189,8 +189,10 @@ export function layout(m: ManifoldToplevel, given: Params): Key[] {
 /** A solid's triangles, read back through manifold once more: that pass drops the zero-volume fins booleans can leave where faces meet in
  *  one plane (a wall sliver with faces back to back), which CAD rejects in a STEP (four faces on one edge). */
 export const mesh = (s: Manifold): Mesh => {
-  const again = new (s.constructor as new (m: unknown) => Manifold)(s.getMesh()), g = again.getMesh();
-  again.delete();
+  const again = new (s.constructor as new (m: unknown) => Manifold)(s.getMesh());
+  // a cut can leave zero-volume sheets that only a re-read sees: as pieces of their own they go (a slicer or OCC counts each as a body)
+  const pieces = again.decompose(), solid = pieces.filter(p => p.volume() > 1e-6), whole = solid.length < pieces.length ? solid.reduce((a, b) => a.add(b)) : again, g = whole.getMesh();
+  for (const p of new Set([again, whole, ...pieces])) p.delete();
   return { pos: g.vertProperties.slice(), idx: g.triVerts.slice() };
 };
 

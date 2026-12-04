@@ -2,7 +2,7 @@
 // Every part is Adafruit's own CAD file. The openings are which end of THAT file the socket is on (looked at, not guessed).
 import { onBuilt, rebuild, settled } from './build';
 import { seat, seated } from './hardware';
-import { fromShelf, select } from './parts';
+import { fromShelf, pcbJack, PCB_JACK, select } from './parts';
 import { PRESETS } from './boards';
 import { onPcb } from './geom';
 import { $, S, parts, whole } from './state';
@@ -57,7 +57,7 @@ const BOX_KITS: Record<string, Kit> = {
   '18650 cell, 3.7 V (holder, USB-C charger, slide switch)': { parts: [['Battery: BatteryHolder_Keystone_1042_1x18650', 0], ['4410 Micro Lipo USBC'], ['805 slide switch', -8]], note: `One protected 18650 cell (KiCad's Keystone 1042 holder): the holder to the charger's BAT pads, the charger's BAT through the slide switch to your board. The charger's USB-C comes out through the wall to charge.` },
 };
 const kits = () => S.p.mode === 'box' ? BOX_KITS : KB_KITS;
-const KIT_PARTS = new Set([...Object.values(KB_KITS), ...Object.values(BOX_KITS)].flatMap(k => k.parts.map(p => p[0])));
+const KIT_PARTS = new Set([...Object.values(KB_KITS), ...Object.values(BOX_KITS)].flatMap(k => k.parts.map(p => p[0])).concat(PCB_JACK));
 const pick = $<HTMLSelectElement>('#power'), note = $('#powerNote');
 /** The setups on offer: a keyboard's or an enclosure's. */
 export function fillKits() { pick.replaceChildren(new Option('Add power…'), ...Object.keys(BOX_KITS).map(k => new Option(k))); note.textContent = ''; }
@@ -73,7 +73,11 @@ async function put(name: string) {
   for (const q of [...parts]) if (q.src && KIT_PARTS.has(q.src)) q.drop();           // a setup replaces the last one: two controllers in one case is never what was meant
   rebuild(); await settled();                                                        // the seats are measured from the keys as they are now
   note.textContent = kit.note + (id ? { pcb: ' The controller and jack sit where this board\u2019s own PCB has them.', usual: ' This board has no open PCB file to measure, so the controller and jack sit in the commonest arrangement: beside the top of the inner column, both out the back.', under: ' This board\u2019s keys sit in wells, so the parts go under them.', one: ' A one-piece board has no inner edge to put it beside: the controller goes behind the top row (under it, where the case is tall enough), USB out the back.' }[seated(id)] : '');
-  for (const [shelf, port, role, behind] of kit.parts) await fromShelf(shelf, { ...(port === undefined ? {} : { port }), behind, to: id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.keys, S.p.pitch, role), role) : undefined });   // one at a time: each finds its spot beside the last
+  for (const [shelf, port, role, behind] of kit.parts) {                           // one at a time: each finds its spot beside the last
+    const to = id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.keys, S.p.pitch, role), role) : undefined;
+    // on its own PCB the jack is the board's: the panel-mount one is 27.6 long, reaches under the inner keys and would hang below the board
+    if (role === 'jack' && to && onPcb(S.p)) await pcbJack({ port, to }); else await fromShelf(shelf, { ...(port === undefined ? {} : { port }), behind, to });
+  }
 }
 /** On its own PCB a controller stands 2.5 over the board on low sockets and a jack sits on it: the seat's 4th number (spot.ts). */
 const onBoard = (to: number[] | undefined, role: string) => to && onPcb(S.p) ? [...to, role === 'mcu' ? 2.5 : 0] : to;
