@@ -1,6 +1,6 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
-import { DEFAULTS, FINGERS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, STAGGER_K, SWITCHES, onPcb, settle, type Key, type Params } from './geom';
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, nearest, onPcb, settle, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
@@ -8,7 +8,7 @@ import { PRESETS } from './boards';
 import { ask, onBuilt, onCoupon, rebuild, settled, undo } from './build';
 import { spot } from './spot';
 import { dress } from './caps';
-import { DECK, fillKits, hasSetup, setup } from './kits';
+import { fillKits, hasSetup, reseat } from './kits';
 import './parts';
 import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
@@ -47,7 +47,8 @@ for (const [id, options, key] of pickers) {
   };
   sync.push(() => { el.value = S.p[key]; });
 }
-sync.push(() => document.body.classList.toggle('box', S.p.mode === 'box'), fillKits);
+sync.push(() => document.body.classList.toggle('box', S.p.mode === 'box'));
+fillKits();
 // a board whose PCB file matched can be built on it (pcbs.ts)
 sync.push(() => { $('#wiredBox').hidden = !PCBS[S.p.preset]; });
 // what to buy for the bottom plate: said where the size is picked, and written into the zip
@@ -67,41 +68,35 @@ for (const k of Object.keys(SHAPES)) preset.add(new Option(k, 'shape:' + k), 1);
 const WELL = { bowl: 15, dish: 5 };
 const BODY: Record<string, Partial<Params>> = { 'bastardkb/charybdis/3x5/elitec': { ...WELL, tent: 15 }, 'kinesis/kint41': WELL, 'zmk/glove80': WELL, 'willyv3/typedeck': { rest: 60, hinge: 1, floor: 3 }, dz60: { sw: 'mx' }, 'shellsmith/deck': { sw: 'mx' } };   // typedeck as printed: a wrist rest, tented on its hinge
 function choose(v: string, seat = true) {
-  from = '';
   const shape = SHAPES[v.slice(6)];
   // a board comes up as built: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. The fitted layout gets its own tent and thumb placing back
   const mine = (({ tent, tilt, thumbX, thumbY, thumbRot }) => ({ tent, tilt, thumbX, thumbY, thumbRot }))(DEFAULTS);
-  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, edits: [] });   // keys moved by hand belong to the old keys
+  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [] });   // keys moved by hand belong to the old keys
+  if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // the count controls show the board's own
   S.reframe = true;
   sync.forEach(f => f()); rebuild();
   if (seat && (S.p.preset || hasSetup())) reseat();   // a board comes with what it needs to run, seated where the board has it
 }
-preset.onchange = () => { if (!preset.value && S.p.preset) { unlock(); sync.forEach(f => f()); rebuild(); } else choose(preset.value); };   // fitting a board to the hand keeps its body: flat stays flat
+preset.onchange = () => { if (!preset.value && lockable()) { unlock(); sync.forEach(f => f()); rebuild(); } else choose(preset.value); };   // fitting a board to the hand keeps its body: flat stays flat
 // the hand measured on the screen: a board sets its own keys, so measuring switches to the fitted layout first
-// a board's keys are locked to it until a hand or key setting is touched: then the layout becomes the person's own, started from the
-// fitted layout nearest the board (its columns, rows and thumbs; each finger's length worked back from its column's stagger, geom.ts)
-let from = '';
+// a split board's keys are locked to it until a hand or key setting is touched: then the layout becomes the person's own, started from the
+// fitted layout nearest the board (geom.ts nearest). A one-piece board stays locked: the fitted layout is two hands
+const lockable = () => !!S.p.preset && !PRESETS[S.p.preset].one;
+const counts = ({ cols, rows, thumbs }: Partial<Params>) => ({ cols, rows, thumbs });
 function unlock() {
-  from = S.p.preset;
-  const { thumbX, thumbY, thumbRot } = DEFAULTS, shape: Partial<Params> = { preset: '', edits: [], splay: 0, thumbX, thumbY, thumbRot }, built = S.last?.keys ?? [], cols: Key[][] = [];
-  for (const k of built.filter(k => !k.thumb).sort((a, b) => a.x - b.x)) { const c = cols.at(-1); if (c && k.x - c.at(-1)!.x < S.p.pitch / 2) c.push(k); else cols.push([k]); }
-  if (cols.length) {                                                 // no build to read yet: only the lock comes off
-    const low = cols.map(c => Math.min(...c.map(k => k.y))), mid = Math.min(2, cols.length - 1);
-    const len = (f: 'index' | 'ring' | 'pinky') => { const dy = low.flatMap((y, c) => FINGERS[c] === f ? [y - low[mid]] : []); return dy.length ? Math.round(S.p.middle + dy.reduce((a, b) => a + b) / dy.length / STAGGER_K) : S.p[f]; };
-    Object.assign(shape, { cols: cols.length, rows: Math.max(...cols.map(c => c.length)), thumbs: built.filter(k => k.thumb).length, index: len('index'), ring: len('ring'), pinky: len('pinky') });
-  }
-  S.p = fromLink({ ...S.p, ...shape });
+  const { thumbX, thumbY, thumbRot } = DEFAULTS;
+  S.p = fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], splay: 0, thumbX, thumbY, thumbRot });
 }
-$('#relock').onclick = () => choose(from);
-$('#handOpen').onclick = () => measureHand(S.p, f => { if (S.p.preset) unlock(); Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild(); });
+if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // a link from before the counts followed the board
+$('#relock').onclick = () => choose(S.p.from);
+$('#handOpen').onclick = () => measureHand(S.p, f => { if (lockable()) unlock(); Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild(); });
 const respot = () => parts.forEach(q => spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }));
-function reseat() { setup(S.p.preset === 'shellsmith/deck' ? DECK : whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)'); }
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
 
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
-const set = (k: keyof Params, v: number) => { if (S.p.preset && HAND.includes(k)) unlock(); if (k === 'cols' || k === 'rows' || k === 'thumbs') S.p.edits = [];   // the keys are counted anew: a hand move would land on another key
+const set = (k: keyof Params, v: number) => { if (lockable() && HAND.includes(k)) unlock(); if (k === 'cols' || k === 'rows' || k === 'thumbs') S.p.edits = [];   // the keys are counted anew: a hand move would land on another key
   (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
@@ -154,15 +149,16 @@ for (const s of SLIDERS) {
     show = () => { input.value = range.value = String(S.p[k]); range.disabled = input.disabled; };
   }
   row.classList.add('set');
-  sync.push(() => { input.disabled = k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); show(); row.hidden = !!own && !S.p[own]; });   // the hinged base sets the tent
+  sync.push(() => { input.disabled = !!S.p.preset && !lockable() && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); show(); row.hidden = !!own && !S.p[own]; });   // the hinged base sets the tent
   fold.append(row);
 }
 folds['Case and bottom'].querySelector('summary')!.after($('#screwBox'));
 sync.push(...notes);                                                 // after the sliders: a fold whose every slider is off says so
 // why some sliders are off: a board's keys sit where the board has them
 sync.push(() => {
-  const name = (k: string) => PRESETS[k]?.name.replace(' (flattened)', ''), on = name(S.p.preset), was = !S.p.preset && name(from);
-  for (const el of document.querySelectorAll<HTMLElement>('.locked')) { el.hidden = !on && !was; el.querySelector('span')!.textContent = on ? `Keys follow the ${on}. Change any hand or key setting and the layout becomes your own, starting from the ${on}.` : `Your own layout, started from the ${was}.`; }
+  const name = (k: string) => PRESETS[k]?.name.replace(' (flattened)', ''), on = name(S.p.preset), was = !S.p.preset && name(S.p.from);
+  for (const el of document.querySelectorAll<HTMLElement>('.locked')) { el.hidden = !on && !was; el.querySelector('span')!.textContent = on ? lockable() ? `Keys follow the ${on}. Change any hand or key setting and the layout becomes your own, starting from the ${on}.` : `The ${on} is one piece, so its keys stay where it has them; the fitted layout is two halves.` : `Your own layout, started from the ${was}.`; }
+  $<HTMLButtonElement>('#handOpen').disabled = !!S.p.preset && !lockable();
   $('#relock').hidden = !was; $('#relock').textContent = `Back to the ${was}`;
 });
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs

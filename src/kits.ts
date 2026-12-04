@@ -90,7 +90,18 @@ const clear = () => (queue = queue.then(() => { for (const q of [...parts]) if (
 const conn = $<HTMLSelectElement>('#conn'), battery = $<HTMLSelectElement>('#battery'), FEATHER = '4062-nRF52830-Feather';
 const WIRELESS: Record<string, string> = { 500: 'Wireless (Feather nRF52840, 500 mAh)', 1200: 'Wireless, bigger battery (Feather nRF52840, 1200 mAh)' };
 const has = (shelf: string) => parts.some(q => q.src === shelf);
-conn.onchange = () => { if (conn.value === 'none') clear(); else setup(conn.value === 'wired' ? whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)' : WIRELESS[battery.value]); };
+const WIRED = () => whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)';
+/** The setup in now, read off its parts (a link reopened has the parts, not the name). */
+function inUse() {
+  if (has('5302 KB2040')) return WIRED();
+  if (has(FEATHER)) return WIRELESS[has('258 1200mAh lipo') ? 1200 : 500];                // the deck's own set, off the deck, is the plain wireless one
+  if (has('4481 ItsyBitsy nRF52840')) return 'Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)';
+  if (has('4410 Micro Lipo USBC')) return 'Battery power for your own controller (USB-C charger, 500 mAh)';
+}
+/** The board or its wiring changed: the setup in goes back in on the new seats (a split's wired one gains its jack, a one-piece's loses it);
+ *  with none, the board's usual one. */
+export const reseat = () => setup(S.p.preset === 'shellsmith/deck' ? DECK : inUse() ?? WIRED());   // the deck's setup is part of that board
+conn.onchange = () => { if (conn.value === 'none') clear(); else setup(conn.value === 'wired' ? WIRED() : WIRELESS[battery.value]); };
 battery.onchange = () => setup(WIRELESS[battery.value]);
 $('#kitItsy').onclick = () => setup('Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)');
 $('#kitOwn').onclick = () => setup('Battery power for your own controller (USB-C charger, 500 mAh)');

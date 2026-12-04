@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { build, DEFAULTS, keycaps, layout, settle, SWITCHES, type Part } from './src/geom.ts';
+import { build, DEFAULTS, keycaps, layout, nearest, settle, SWITCHES, type Part } from './src/geom.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -106,6 +106,16 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   assert.ok(Math.abs(n.r - k.r - 10) < 1e-9, 'a hand turn turns the key');
   assert.ok(now.every((q, i) => i === 4 || q.m.every((v, j) => v === was[i].m[j])), 'a hand move moves only its own key; one past the last key is ignored');
   console.log('ok  keys moved by hand: only their own, along their own frame');
+  // on its own PCB the board puts every key: the hand moves wait, kept, for hand-wiring
+  const pcb = { ...BOARD, preset: 'crkbd/rev1', wired: 'pcb' as const };
+  assert.deepEqual(layout(m, { ...pcb, edits: [[0, 5, 0, 0]] }).map(k => k.m), layout(m, pcb).map(k => k.m), 'a hand move shifts a key off its PCB footprint');
+}
+{ // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
+  const near = (id: string) => nearest({ ...DEFAULTS, preset: id });
+  assert.deepEqual(near('crkbd/rev1'), { cols: 6, rows: 3, thumbs: 3, index: 74, ring: 76, pinky: 68 });
+  assert.equal(near('lily58/rev1').cols, 6, "Lily58: its stray inner key is not a column");
+  assert.ok(Math.abs(near('redox/rev1/base').index! - DEFAULTS.middle) < 15, `Redox: a short inner column skews the index finger to ${near('redox/rev1/base').index}`);
+  console.log('ok  a board unlocks to the fitted layout nearest it');
 }
 assert.ok(Math.max(...xs(15)) > Math.max(...xs(0)) + 5, 'splay did not push the columns apart');
 

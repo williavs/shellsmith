@@ -5,7 +5,8 @@ import { onBuilt, rebuild } from './build';
 import { onPcb } from './geom';
 import { capAt } from './press';
 import { $, S } from './state';
-import { canvas, caps, draw, onHand, paint, themed } from './view';
+import { measuring } from './measure';
+import { canvas, caps, draw, gizmo, onHand, paint, themed } from './view';
 
 const btn = $<HTMLButtonElement>('#editKeys'), hint = $('#editHint'), lit = paint(themed('--accent'));
 let on = false, key: number | undefined, left = false, down = [0, 0];
@@ -20,7 +21,7 @@ onBuilt.push(() => { btn.disabled = onPcb(S.p); if (on && btn.disabled) editKeys
 
 canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
 canvas.addEventListener('pointerup', e => {
-  if (!on || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;                 // a drag is an orbit
+  if (!on || measuring.on || S.picked || gizmo.axis || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;   // a drag is an orbit; a part or the measure took the click
   const hit = capAt(e);
   key = hit?.cap.userData.key; left = !!hit?.left; draw();
 });
@@ -33,12 +34,15 @@ function nudge(dx: number, dy: number, dr: number) {
   S.p.edits = [...S.p.edits.filter(e => e[0] !== key), ...(next.slice(1).some(v => v) ? [next] : [])];   // a new array: S.p.edits starts as DEFAULTS' own
   rebuild();
 }
+// keys only when nothing else has them: a field or dialog in use, a part in hand (parts.ts) and the measure (viewbar.ts) come first
 addEventListener('keydown', e => {
-  if (e.target instanceof Element && e.target.closest('input:not([type=range]), textarea, select')) return;
-  if (e.key === 'e' && !e.metaKey && !e.ctrlKey && !S.picked) { editKeys(); e.preventDefault(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || S.picked || measuring.on || document.querySelector('dialog[open]') || e.target instanceof Element && e.target.closest('input, textarea, select')) return;
+  if (e.key === 'e') { editKeys(); e.preventDefault(); return; }
   if (!on) return;
   const step = e.shiftKey ? 5 : 0.5, move = { ArrowLeft: [-step, 0, 0], ArrowRight: [step, 0, 0], ArrowUp: [0, step, 0], ArrowDown: [0, -step, 0], '[': [0, 0, 1], ']': [0, 0, -1] }[e.key];
-  if (e.key === 'Escape') editKeys(false); else if (move) nudge(move[0], move[1], move[2]); else return;
+  if (e.key === 'Escape') { if (key === undefined) editKeys(false); else { key = undefined; draw(); } }   // first the key, then the mode
+  else if (move && key !== undefined) nudge(move[0], move[1], move[2]);
+  else return;
   e.preventDefault(); e.stopImmediatePropagation();                                            // the view's own keys (viewbar.ts) wait
 }, { capture: true });
 // the picked key lit in the hand it was picked in, every pass: caps are made anew on every build, so this asks nothing of them

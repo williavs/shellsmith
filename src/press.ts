@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { SWITCHES } from './geom';
 import { measuring } from './measure';
 import { S } from './state';
-import { camera, canvas, caps, draw, mirrorX, onFrame, onHand } from './view';
+import { camera, canvas, caps, draw, gizmo, mirrorX, onFrame, onHand } from './view';
 
 const DOWN = 60, UP = 140, still = matchMedia('(prefers-reduced-motion: reduce)'), ray = new THREE.Raycaster();
 /** cap: the one held; base: where dress() put it; left: which hand; at / from / to: when this move began, and the depth from and to (0 up, 1 down). */
@@ -28,7 +28,7 @@ export function capAt(e: PointerEvent) {
 const move = (to: number) => { if (held) { Object.assign(held, { from: depth(), to, at: performance.now() }); draw(); } };
 let start = [0, 0];
 canvas.addEventListener('pointerdown', e => {
-  if (measuring.on || e.button !== 0) return;
+  if (measuring.on || gizmo.axis || e.button !== 0) return;                                     // the measure and the part's handle own the click
   const hit = capAt(e);
   if (!hit) return;
   if (held && held.cap !== hit.cap) held.cap.matrix.copy(held.base);

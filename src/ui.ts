@@ -11,7 +11,15 @@ export function segment(sel: HTMLSelectElement) {
     b.onclick = e => { e.preventDefault(); if (sel.value !== o.value) { sel.value = o.value; sel.dispatchEvent(new Event('change')); } show(); };
     return b;
   });
-  const show = () => buttons.forEach((b, i) => { b.setAttribute('aria-checked', String(sel.options[i].value === sel.value)); b.disabled = sel.disabled; });
+  // one stop on the tab path, the chosen one; the arrows move the choice (the radio group pattern)
+  const show = () => buttons.forEach((b, i) => { const on = sel.options[i].value === sel.value; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; b.disabled = sel.disabled; });
+  row.onkeydown = e => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault(); e.stopPropagation();
+    const b = buttons[(sel.selectedIndex + d + buttons.length) % buttons.length];
+    b.click(); b.focus();
+  };
   row.append(...buttons); sel.after(row); show();
   return show;
 }

@@ -47,6 +47,7 @@ export const DEFAULTS = {
   wall: 2.4, floor: 2, lip: 2, fit: 0.25, cradle: 1, screws: 4, insert: 0, grill: 2, clips: 3,               // the bottom plate, the lip that locates it, the lip's slack per side
   rest: 0, restDrop: 3,                                 // wrist rest: how far it runs in front of the lowest key (0 = none), its top under the lowest cap top
   edits: [] as number[][],                              // keys moved by hand on the model: [key, across, up (mm, in the key's own frame), turn (deg)]
+  from: '',                                             // the board a fitted layout was started from (main.ts unlock), for its way back
   hinge: 0, tentLo: 14, tentHi: 22, tentSteps: 3,       // the hinged tenting base and its stand's steps, degrees (under ~14 the stand lies too flat for three seats: hinge.ts)
 };
 export type Params = typeof DEFAULTS;
@@ -124,12 +125,25 @@ const framed = (m: M4, r: number, more: Partial<Key> = {}): Key => ({ x: m[12], 
  *  the rows and columns sit on arcs whose centres are above the caps, so the cap tops stay a key apart (the Dactyl construction). */
 export function layout(m: ManifoldToplevel, given: Params): Key[] {
   const keys = laid(m, given);
+  if (onPcb(given)) return keys;                                     // on its own PCB the board puts every key; the hand moves wait for hand-wiring
   for (const [i, dx, dy, dr] of given.edits) {                       // a key moved by hand: along its own rows and columns, so up stays up in a bowl
     const k = keys[i];
     if (!k) continue;                                                // an edit left from a bigger layout
     k.m = chain(k.m, move(dx, dy, 0), rz(dr)); k.x = k.m[12]; k.y = k.m[13]; k.r += dr;
   }
   return keys;
+}
+/** The fitted layout nearest a board's keys, what "Fitted to my hand" starts from when it leaves the board: its full columns inner to outer
+ *  (a stray key beside them is not a column; past 6, the outer 6: a board's extra inner columns are more index keys), its tallest column's
+ *  rows, its thumbs, and each finger's length worked back from its column's stagger (top key to top key). A split board's only: the fitted layout is two hands.
+ *  A board's keys need no manifold (only the fitted layout packs caps), so this runs on the page. */
+export function nearest(p: Params): Partial<Params> {
+  const keys = layout(undefined as never, { ...p, edits: [] }), fingers = keys.filter(k => !k.thumb).sort((a, b) => a.x - b.x), all: Key[][] = [];
+  for (const k of fingers) { const c = all.at(-1); if (c && k.x - c.at(-1)!.x < p.pitch / 2) c.push(k); else all.push([k]); }
+  const most = Math.max(...all.map(c => c.length)), cols = all.filter(c => c.length >= most - 1).slice(-6);
+  const top = cols.map(c => Math.max(...c.map(k => k.y))), mid = Math.min(2, cols.length - 1);   // from the top key: a short column is short at the bottom (Redox)
+  const len = (f: 'index' | 'ring' | 'pinky') => { const dy = top.flatMap((y, c) => FINGERS[c] === f ? [y - top[mid]] : []); return dy.length ? Math.round(p.middle + dy.reduce((a, b) => a + b) / dy.length / STAGGER_K) : p[f]; };
+  return { cols: cols.length, rows: most, thumbs: keys.length - fingers.length, index: len('index'), ring: len('ring'), pinky: len('pinky') };
 }
 function laid(m: ManifoldToplevel, given: Params): Key[] {
   const p = settle(given);

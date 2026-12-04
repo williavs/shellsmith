@@ -169,9 +169,9 @@
 
     <section data-step="make">
       <h2>What you're making</h2>
-      <label class="field"><span>Making</span><select id="kind" hidden><option value="kb">A keyboard</option><option value="box">An enclosure for parts</option></select></label>
+      <div class="field"><span>Making</span><select id="kind" hidden><option value="kb">A keyboard</option><option value="box">An enclosure for parts</option></select></div>
       <div data-only="box" class="field">
-        <label class="field"><span>Shape</span><select id="shape" hidden></select></label>
+        <div class="field"><span>Shape</span><select id="shape" hidden></select></div>
         <label class="field"><span>How it closes</span><select id="lid"></select></label>
       </div>
     </section>
@@ -180,8 +180,8 @@
       <h2>Layout</h2>
       <p>Where the keys go: fitted to your hand, or a board you know.</p>
       <label class="field"><span>Board</span><select id="preset"></select></label>
-      <label class="field" id="wiredBox"><span>Wiring</span><select id="wired" hidden></select></label>
-      <label class="field"><span>Switches</span><select id="sw" hidden></select></label>
+      <div class="field" id="wiredBox"><span>Wiring</span><select id="wired" hidden></select></div>
+      <div class="field"><span>Switches</span><select id="sw" hidden></select></div>
       <p class="locked" hidden><span></span></p>
       <button id="relock" hidden></button>
       <div class="field" data-only="kb">
@@ -203,7 +203,7 @@
       <h2>Case</h2>
       <div id="sl-case" class="field"></div>
       <div id="screwBox" class="field">
-        <label class="field"><span>Screw size</span><select id="screw" hidden></select></label>
+        <div class="field"><span>Screw size</span><select id="screw" hidden></select></div>
         <p id="screwNote"></p>
       </div>
     </section>
@@ -212,8 +212,8 @@
       <h2>Parts inside</h2>
       <div data-only="kb" class="field">
         <p>How the board talks to the computer. Everything it needs to run goes in where the board has room for it.</p>
-        <label class="field"><span>Connection</span><select id="conn" hidden><option value="none">None</option><option value="wired">Wired</option><option value="wireless">Wireless</option></select></label>
-        <label class="field" id="batteryBox"><span>Battery</span><select id="battery" hidden><option value="500">500 mAh</option><option value="1200">1200 mAh</option></select></label>
+        <div class="field"><span>Connection</span><select id="conn" hidden><option value="none">None</option><option value="wired">Wired</option><option value="wireless">Wireless</option></select></div>
+        <div class="field" id="batteryBox"><span>Battery</span><select id="battery" hidden><option value="500">500 mAh</option><option value="1200">1200 mAh</option></select></div>
         <details class="more"><summary>Other controllers</summary>
           <div class="row"><button id="kitItsy" title="ItsyBitsy nRF52840 with a USB-C charger board and a 500 mAh battery: for when you want the smaller controller">ItsyBitsy + charger</button><button id="kitOwn" title="A USB-C charger, a 500 mAh battery and a switch, for a controller you drop in yourself as a STEP file">Battery for my own controller</button></div>
         </details>
@@ -256,7 +256,7 @@
       <p>New printer or filament? Print the fit coupon first and set <i>Printer (fit)</i> by how the peg goes in.</p>
       <div class="row"><button id="coupon" title="A peg and four holes, press / snug / slide / free (1 to 4 notches). Push the peg into each: all too tight, raise Printer (fit); all too loose, lower it">Fit coupon (.stl)</button></div>
       <details class="group"><summary>Single files</summary>
-        <label class="field"><span>Format</span><select id="format" hidden><option value="stl">STL</option><option value="step">STEP</option></select></label>
+        <div class="field"><span>Format</span><select id="format" hidden><option value="stl">STL</option><option value="step">STEP</option></select></div>
         <p>STL to print. STEP (mesh faces) for CAD: features can be added, fillets and holes are not resizable.</p>
         <div class="row"><button data-stl="body">Case, right</button><button data-stl="body" data-left>Case, left</button><button data-stl="bottom">Bottom, right</button><button data-stl="bottom" data-left>Bottom, left</button></div>
         <div class="row" id="hingeOut"><button data-stl="tentBase">Tent base, right</button><button data-stl="tentBase" data-left>Tent base, left</button><button data-stl="stand" title="The stand and its two pins, laid out to print. Print one per half">Stand + pins</button></div>
@@ -328,7 +328,7 @@
       <div class="row"><button class="cancel">Cancel</button><button id="handCardOk" class="primary">It matches</button></div>
     </div>
     <div data-phase="fingers" class="field">
-      <h2>Lay your right hand flat on the screen</h2>
+      <h2 id="handTitle2">Lay your right hand flat on the screen</h2>
       <p>For each finger, drag the hollow dot to the crease where it meets your palm and the filled dot to its tip.</p>
       <div class="row"><button class="cancel">Cancel</button><button id="handRecal">Card size again</button><button id="handUse" class="primary">Use these lengths</button></div>
     </div>
