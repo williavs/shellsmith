@@ -202,9 +202,10 @@ export function showBuilt(r: Built) {
   pose.replaceChildren(new Option('Flat'), ...(r.hinge?.poses ?? []).map(([t]) => new Option(`${t}°`)));
   pose.value = [...pose.options].some(o => o.value === was) ? was : 'Flat';
   pose.disabled = !r.hinge;
-  grid.position.z = -S.p.floor;
   body.geometry.computeBoundingBox();
-  seam = body.geometry.boundingBox!.min.x - 12;
+  const b = body.geometry.boundingBox!;
+  seam = b.min.x - 12;                                             // the left hand is the right mirrored about here
+  grid.position.set(whole() ? (b.min.x + b.max.x) / 2 : seam, (b.min.y + b.max.y) / 2, -S.p.floor);   // the desk centred under the board: a split one about its seam
   if (S.reframe) { aim(LOOKS.iso); S.reframe = false; } else if (fresh && !touched) aim();
 }
 
