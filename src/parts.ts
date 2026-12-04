@@ -10,6 +10,7 @@ import { OUT, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
 import { measuring, pick } from './measure';
+import { dropdown } from './ui';
 
 const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
 const partPaint = paint(0xffffff, { vertexColors: true });
@@ -38,15 +39,20 @@ const read = async (file: File) => {
   return new Promise<Read>(r => { answers.set(++asks, r); occt!.postMessage({ id: asks, bytes }, [bytes]); });
 };
 
+/** A read part as it is placed: centred, lying flat (thinnest way up). A copy each time: centring and turning change it */
+export function toGeo(res: NonNullable<Read>) {
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(res.pos.slice(), 3))
+    .setAttribute('color', new THREE.BufferAttribute(res.color, 3)).setIndex(new THREE.BufferAttribute(res.idx, 1));
+  geo.center().computeBoundingBox();
+  const size = geo.boundingBox!.getSize(new THREE.Vector3());
+  if (size.x < size.y && size.x < size.z) geo.rotateY(Math.PI / 2); else if (size.y < size.z) geo.rotateX(Math.PI / 2);
+  return geo.computeBoundingBox(), geo;
+}
 async function addStep(name: string, reading: Promise<Read>, opt: Spot = {}) {
   stat.textContent = `Reading ${name}…`;
   const res = await reading;
   if (!res) { warn.textContent = `${name} did not read as a STEP file.`; return; }
-  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(res.pos.slice(), 3))     // a copy: centring and turning change it
-    .setAttribute('color', new THREE.BufferAttribute(res.color, 3)).setIndex(new THREE.BufferAttribute(res.idx, 1));
-  geo.center().computeBoundingBox();
-  const size = geo.boundingBox!.getSize(new THREE.Vector3());
-  if (size.x < size.y && size.x < size.z) geo.rotateY(Math.PI / 2); else if (size.y < size.z) geo.rotateX(Math.PI / 2);    // lie flat: thinnest way up
+  const geo = toGeo(res);
   await first;
   const short = name.replace(/\.(step|stp)$/i, '');
   place(short, new THREE.Mesh(geo, partPaint), { ...wants(short, geo), ...opt });   // what its kind wants, unless it came with an opening or a place of its own
@@ -83,6 +89,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   // the name gets a line to itself (minus the shelf's product number), the controls the line under it
   const size = geo.boundingBox!.getSize(new THREE.Vector3()).toArray().map(v => v.toFixed(0)).join(' × ');
   li.append(Object.assign(document.createElement('span'), { textContent: name.replace(/^\d+[-\s]+/, ''), title: `${name}, ${size} mm` }), x, hole, where);
+  dropdown(hole); dropdown(where);
   li.onclick = () => select(q);
   x.onclick = e => { e.stopPropagation(); q.drop(); };
   list.append(li);
@@ -95,15 +102,13 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
 // narrower than the filament, so it cannot come out the front. ponytail: a filament is taken as 2 mm thick and straight; the bendy ones
 // (nOOds) follow no curve here, and the lengths are the common 3 V ones, not read off a datasheet
 const LIGHTS: Record<string, number[]> = { 'LED 3 mm': [4.2, 3.2], 'LED 5 mm': [6.2, 5.2], 'COB filament 38 mm': [38], 'COB filament 80 mm': [80], 'COB filament 130 mm': [130] };
-const glow = paint(0xffd9a0, { emissive: 0xffb040, emissiveIntensity: 0.6 }), lights = $<HTMLSelectElement>('#lights');
-for (const k of Object.keys(LIGHTS)) lights.add(new Option(k));
-const light = async (name: string, at?: number[], side = 0) => {
-  const [size, hole] = LIGHTS[name];
+const glow = paint(0xffd9a0, { emissive: 0xffb040, emissiveIntensity: 0.6 });
+export const LIGHT_NAMES = Object.keys(LIGHTS);
+export const lightGeo = (name: string) => { const [size, hole] = LIGHTS[name]; return hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3); };
+export const light = async (name: string, at?: number[], side = 0) => {
   await first;
-  const geo = hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3);
-  place(name, new THREE.Mesh(geo, glow), { port: hole ?? -1, loose: true, top: -1, src: name, at, side });
+  place(name, new THREE.Mesh(lightGeo(name), glow), { port: LIGHTS[name][1] ?? -1, loose: true, top: -1, src: name, at, side });
 };
-lights.onchange = () => { light(lights.value); lights.selectedIndex = 0; };
 // the TRRS jack a board's own PCB carries, which no shelf has a file for. Sized off the Corne's MJ-4PP-9 (its silkscreen, 5.8 x 11.75, 5 tall
 // and a 5 mm mouth); ponytail: every board gets that size, the PJ-320A others use is about the same and not measured. Centred on its pads, as hardware.py measures a seat: the body runs
 // 0.6 further toward the mouth (+y; the mouth opens through the wall as end A)
@@ -123,7 +128,6 @@ export function select(q?: Placed) {
 }
 const mode = $('#mode'), file = $<HTMLInputElement>('#file'), main = $('main');
 mode.onclick = () => { gizmo.setMode(gizmo.mode === 'translate' ? 'rotate' : 'translate'); mode.textContent = gizmo.mode === 'translate' ? 'Move' : 'Turn'; draw(); };
-$('#add').onclick = () => file.click();
 file.onchange = () => { [...file.files!].forEach(f => addStep(f.name, read(f))); file.value = ''; };
 main.ondragover = e => { e.preventDefault(); main.classList.add('drop'); };
 main.ondragleave = () => main.classList.remove('drop');
@@ -162,29 +166,30 @@ const SOURCES: [string, (path: string) => string, (path: string) => string][] = 
   ['adafruit.json', p => 'https://raw.githubusercontent.com/adafruit/Adafruit_CAD_Parts/main/' + encodeURI(p), title],
   ['kicad.json', p => `https://gitlab.com/api/v4/projects/kicad%2Flibraries%2Fkicad-packages3D/repository/files/${encodeURIComponent(p)}/raw?ref=master`, p => `${p.split('/')[0].replace('.3dshapes', '').replace(/_/g, ' ')}: ${title(p)}`],
 ];
-const shelf = new Map<string, string>(), catalog = $<HTMLInputElement>('#catalog');
-let stocked: Promise<void> | undefined;
-const stock = () => stocked ??= (async () => {
+export type Item = { name: string; size: string; from: string };
+const shelf = new Map<string, string>(), FROM = ['Yours', 'Adafruit CAD Parts (MIT)', 'KiCad 3D library (CC BY-SA 4.0)'];
+let stocked: Promise<Item[]> | undefined;
+/** Every part on the shelf, read from the indexes once */
+export const stock = () => stocked ??= (async () => {
   const lists = await Promise.all(SOURCES.map(async ([file, url, named]) =>
     ((await fetch(import.meta.env.BASE_URL + file).then(r => r.ok ? r.json() : [], () => [])) as (string | [string, ...number[]])[]).map(row => [row].flat() as [string, ...number[]]).map(([path, ...size]) => [named(path), url(path), size.join(' × ')] as const)));
   for (const [name, url] of lists.flat()) shelf.set(name, url);
-  $('#shelf').append(...lists.flat().map(([name, , size]) => new Option(size && `${size} mm`, name)));   // the index carries each part's size (tools/shelf.py)
-  catalog.placeholder = `Search ${shelf.size} parts…`;
+  return lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] })));   // the index carries each part's size (tools/shelf.py)
 })();
+/** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
+export function reading(name: string): Promise<Read> {
+  const got = shelved.get(name) ?? fetch(shelf.get(name)!).then(async r => r.ok ? read(new File([await r.blob()], `${name}.step`)) : undefined);
+  shelved.delete(name); shelved.set(name, got.then(r => r ?? (shelved.delete(name), r), e => { shelved.delete(name); throw e; }));   // a failure is not kept: it is tried again next time
+  if (shelved.size > 20) shelved.delete(shelved.keys().next().value!);
+  return shelved.get(name)!;
+}
 export async function fromShelf(name: string, opt: Spot = {}) {
   await stock();
   const url = shelf.get(name);
   if (!url) return;
   stat.textContent = `Fetching ${name}…`;
-  const got = shelved.get(name) ?? fetch(url).then(async r => read(new File([await r.blob()], `${name}.step`))).finally(() => stat.textContent === `Fetching ${name}…` && (stat.textContent = `Reading ${name}…`));
-  if (!shelved.has(name)) shelved.set(name, got.then(r => r ?? (shelved.delete(name), r), e => { shelved.delete(name); throw e; }));   // a failure is not kept: it is tried again next time
-  const reading = shelved.get(name)!;
-  shelved.delete(name); shelved.set(name, reading);                                       // the newest last: the 20 used most lately stay
-  if (shelved.size > 20) shelved.delete(shelved.keys().next().value!);
-  await addStep(`${name}.step`, reading, { ...opt, src: name });
+  await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
-catalog.onfocus = stock;
-catalog.onchange = () => { const name = catalog.value; if (shelf.has(name)) { catalog.value = ''; fromShelf(name); } };
 for (const [src, port, ...at] of saved) Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] });   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
 
 // click a part in the view to pick it up (a drag is an orbit, not a click)

@@ -44,7 +44,9 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind }: Spot
   const hang = (under: Key[]) => Math.min(...under.map(k => k.m[14] - deep * k.m[10] - 9 * Math.sqrt(1 - k.m[10] ** 2))) - 1 - box.max.z;
   const room = (at: P[], z: number) => Math.min(...at.map(([a, b]) => v.set(a, b, z + box.min.z).applyMatrix4(M).z));   // how far off the floor it would hang there, as the case stands
   const wall = OUT.includes(port), shows = stem !== undefined || top !== undefined || !!port && !wall;
-  const beside = stem !== undefined ? -S.p.plate - 0.5 - stem : (top ?? (shows ? -1 : -S.p.plate - 1)) - box.max.z;   // a knob's body under the plate, its stem up through it
+  // a knob's body under the plate, its stem up through it; a stem too short to clear the plate (a tactile switch's plunger) rises until its tip
+  // stands 0.5 proud of the top, its body pocketed into the plate's underside
+  const beside = stem !== undefined ? Math.max(-S.p.plate - 0.5 - stem, 0.5 - box.max.z) : (top ?? (shows ? -1 : -S.p.plate - 1)) - box.max.z;
   const onX = (port > -4) === (size.x > size.y), sign = port === -2 || port === -7 ? 1 : -1, long = onX ? size.x : size.y, wide = onX ? size.y : size.x;
   const face = wall ? onX ? sign * Math.PI / 2 : sign > 0 ? 0 : Math.PI : 0;                                         // a wall opening looks at the back wall
 

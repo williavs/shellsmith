@@ -87,12 +87,13 @@
   button.add { text-align: left; color: var(--dim); }
   #parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; } #parts:empty { display: none; }
   #parts li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 16px; box-shadow: var(--up-sm); cursor: pointer; }
-  #parts li span { grid-column: 1 / 3; font-weight: 600; overflow-wrap: anywhere; } #parts li button { min-height: 32px; padding: 0 10px; } #parts li select { min-width: 0; min-height: 34px; }
-  #parts li select:last-child { grid-column: 2 / 4; } #parts li button + select:last-child { grid-column: 1 / 4; }
+  #parts li span { grid-column: 1 / 3; font-weight: 600; overflow-wrap: anywhere; } #parts li button { min-height: 32px; padding: 0 10px; } #parts li .dd { min-width: 0; min-height: 34px; }
+  #parts li .dd:last-child { grid-column: 2 / 4; } .one #parts li .dd:not(.side) { grid-column: 1 / 4; }
+  .dd span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #parts li.on { box-shadow: var(--in); }
   #warn { color: #a3361f; } #warn:empty { display: none; }
   .one [data-left], .one #legendsLeft, .one #wiringZmk, body:not(.hinged) #hingeOut, body:not(.hinged) #tentPick { display: none; }
-  .one #parts select.side, .box [data-only=kb], body:not(.box) [data-only=box] { display: none !important; }
+  .one #parts .side, .box [data-only=kb], body:not(.box) [data-only=box] { display: none !important; }
   aside > footer { display: flex; gap: 12px; margin-top: auto; padding-top: 8px; } aside > footer button { flex: 1; }
 
   main { position: relative; min-width: 0; min-height: 0; } canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
@@ -103,14 +104,14 @@
   #bar { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; pointer-events: none; }
   #bar > * { pointer-events: auto; } #bar .spacer { flex: 1; pointer-events: none; }
   #bar .seg { margin: 0; } #bar .seg button { flex: none; padding: 0 10px; white-space: nowrap; }
-  #bar > label { display: flex; gap: 8px; align-items: center; padding: 0 6px 0 14px; border-radius: 14px; box-shadow: var(--up-sm); min-height: 40px; } #bar > label select { min-height: 32px; width: auto; }
+  #bar > label { display: flex; gap: 8px; align-items: center; padding: 0 6px 0 14px; border-radius: 14px; box-shadow: var(--up-sm); min-height: 40px; } #bar > label .dd { min-height: 32px; width: auto; box-shadow: none; padding: 0 8px; }
   #tools { position: absolute; right: 16px; top: 16px; display: flex; gap: 12px; }
   #display { position: absolute; right: 16px; top: 72px; bottom: 80px; width: 280px; overflow-y: auto; background: var(--base); border-radius: 24px; box-shadow: var(--up); padding: 4px 18px 18px; box-sizing: border-box; }
   #display header { display: flex; align-items: center; justify-content: space-between; font-weight: 600; position: sticky; top: 0; background: var(--base); padding: 14px 0 6px; z-index: 1; }
   #display header button { min-height: 32px; width: 32px; padding: 0; }
   #display h3 { font-size: 12px; color: var(--dim); margin: 16px 0 6px; font-weight: 500; }
   #display label { display: grid; grid-template-columns: 78px 1fr 36px; align-items: center; gap: 8px; min-height: 34px; } #display label.check { display: flex; gap: 8px; }
-  #display label select { grid-column: 2 / 4; min-height: 34px; }
+  #display label .dd { grid-column: 2 / 4; min-height: 34px; }
   #display .cut { grid-template-columns: 20px 18px 1fr 52px; } #display .cut button { min-height: 28px; padding: 0 8px; font-size: 12px; }
   #display .body { grid-template-columns: 20px 1fr 70px 34px; }
   #readout { position: absolute; transform: translate(-50%, -130%); background: var(--base); box-shadow: var(--up-sm); border-radius: 12px; padding: 4px 10px; pointer-events: none; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -147,6 +148,51 @@
     #rail { flex-direction: row; margin: 12px 12px 0; padding: 8px; overflow-x: auto; } #rail .logo { display: none; } #rail button { flex: none; width: 56px; min-height: 52px; }
     aside { margin: 12px; min-height: 0; } #stat { top: 68px; font-size: 12px; } #building { top: 88px; } #bar { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; } #bar > * { flex-shrink: 0; }
     #display { left: 12px; right: 12px; width: auto; } #welcome .keys { display: none; } #tools { top: 12px; right: 12px; }
+  }
+
+  /* the custom select: a field with a chevron, its list in the top layer */
+  .dd { width: 100%; min-height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; box-shadow: var(--in-sm); padding: 0 12px; }
+  .dd::after { content: ''; flex: none; width: 7px; height: 7px; border: solid var(--dim); border-width: 0 1.6px 1.6px 0; transform: translateY(-2px) rotate(45deg); transition: transform .15s ease-out; }
+  .dd[aria-expanded=true] { box-shadow: var(--in); } .dd[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+  .dd:hover:not(:disabled) { box-shadow: var(--in-sm); color: var(--ink); }
+  .dd-list { position: fixed; inset: auto; margin: 0; border: 0; padding: 6px; border-radius: 16px; background: var(--base); box-shadow: var(--up); overflow-y: auto; box-sizing: border-box; max-width: min(420px, calc(100vw - 16px)); color: var(--ink); font: 14px/1.4 Geist, system-ui, sans-serif; }
+  .dd-list:focus { outline: none; }
+  .dd-opt { padding: 8px 12px; border-radius: 10px; cursor: pointer; }
+  .dd-opt.active { box-shadow: var(--in-sm); } .dd-opt[aria-selected=true] { font-weight: 600; } .dd-opt[aria-selected=true]::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-deep); margin: 0 8px 2px -2px; }
+  .dd-opt[aria-disabled] { opacity: .45; cursor: default; }
+  .dd-group { padding: 10px 12px 4px; font-size: 12px; color: var(--dim); }
+
+  /* the parts shelf */
+  .shelf-open { display: flex; gap: 14px; align-items: center; text-align: left; width: 100%; min-height: 72px; padding: 12px 16px; border-radius: 18px; box-shadow: var(--up); }
+  .shelf-open svg { flex: none; width: 40px; height: 40px; padding: 8px; box-sizing: border-box; border-radius: 50%; background: var(--accent); stroke: var(--on-accent); fill: none; stroke-width: 2.2; stroke-linecap: round; }
+  .shelf-open span { font-weight: 600; } .shelf-open small { display: block; font-weight: 400; color: var(--dim); font-size: 12px; }
+  #shelfDlg { border: 0; padding: 0; width: min(1040px, 94vw); height: min(680px, 90dvh); border-radius: 24px; background: var(--base); box-shadow: 9px 9px 24px rgba(80, 90, 110, .45), -9px -9px 24px var(--light); color: var(--ink); overflow: hidden; }
+  #shelfDlg::backdrop { background: rgba(224, 229, 236, .55); backdrop-filter: blur(3px); }
+  .shelf { height: 100%; display: grid; grid-template: auto 1fr / 1fr 380px; gap: 0 22px; padding: 18px 22px 22px; box-sizing: border-box; }
+  .shelf header { grid-column: 1 / 3; display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; }
+  .shelf h2 { margin: 0; font-size: 17px; font-weight: 600; } .shelf header button { width: 40px; padding: 0; font-size: 20px; }
+  .shelf-find { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  #shelfQ { min-height: 46px; font-size: 15px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; } .chips button { min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 13px; color: var(--dim); }
+  .chips button[aria-pressed=true] { color: var(--ink); font-weight: 600; }
+  #shelfList { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; border-radius: 18px; box-shadow: var(--in); }
+  #shelfList li { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 9px 12px; border-radius: 12px; cursor: pointer; }
+  #shelfList li span { overflow-wrap: anywhere; } #shelfList li small { flex: none; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #shelfList li[aria-selected=true] { box-shadow: var(--up-sm); } #shelfList li[aria-selected=true] span { font-weight: 600; }
+  #shelfMore:empty { display: none; } #shelfMore { font-size: 13px; }
+  .shelf-look { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .well { position: relative; flex: 1; min-height: 200px; border-radius: 20px; box-shadow: var(--in); overflow: hidden; }
+  .well canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; } .well canvas:active { cursor: grabbing; }
+  #shelfState { position: absolute; inset: auto 16px 14px; text-align: center; font-size: 13px; }
+  .shelf-look h3 { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; min-height: 1.4em; }
+  #shelfMeta { white-space: pre-line; font-size: 13px; font-variant-numeric: tabular-nums; min-height: 4.2em; }
+  @media (max-width: 760px) {
+    #shelfDlg { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; }
+    .shelf { grid-template: auto 230px 1fr / 1fr; gap: 12px; padding: 14px; }
+    .shelf header { grid-column: 1; padding: 0; }
+    .shelf-look { grid-row: 2; display: grid; grid-template: 1fr auto / 1fr 150px; gap: 8px 12px; }
+    .shelf-look .well { grid-row: 1 / 3; min-height: 0; } #shelfMeta { min-height: 0; } #shelfOwn, .shelf-look h3 { display: none; }
+    .shelf-look #shelfAdd { grid-column: 2; align-self: end; }
   }
 </style>
 <body data-step="layout">
@@ -220,14 +266,7 @@
       </div>
       <select id="power" data-only="box" aria-label="Add power"><option>Add power…</option></select>
       <p id="powerNote"></p>
-      <details class="more"><summary>Add other parts</summary>
-        <div class="field">
-          <p>Search the shelf, or drop a STEP file on the model.</p>
-          <input id="catalog" list="shelf" placeholder="Search parts…" aria-label="Add a part from the shelf"><datalist id="shelf"></datalist>
-          <select id="lights" aria-label="Add a light"><option>Add a light…</option></select>
-          <div class="row"><button id="add">Your own STEP…</button></div>
-        </div>
-      </details>
+      <button id="shelfOpen" class="shelf-open" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><span>Add a part<small>Browse the shelf: controllers, displays, knobs, power, lights</small></span></button>
       <input id="file" type="file" accept=".step,.stp" multiple hidden>
       <ul id="parts"></ul>
       <div class="row"><button id="mode" title="Switch the handle between move and turn">Move</button><button id="quarter" title="Turn the held part a quarter (R)">Turn 90°</button><button id="flip" title="Flip the held part over (F)">Flip</button></div>
@@ -316,6 +355,24 @@
   <div id="stat"></div>
   <div id="building" role="status">Building the case…</div>
 </main>
+<dialog id="shelfDlg" aria-labelledby="shelfTitle">
+  <div class="shelf">
+    <header><h2 id="shelfTitle">The parts shelf</h2><button class="cancel" aria-label="Close">×</button></header>
+    <div class="shelf-find">
+      <input id="shelfQ" role="combobox" aria-expanded="true" aria-controls="shelfList" aria-autocomplete="list" aria-label="Search parts" placeholder="Search parts" autocomplete="off" spellcheck="false">
+      <div id="shelfKinds" class="chips" aria-label="Kind of part"></div>
+      <ul id="shelfList" role="listbox" aria-label="Parts"></ul>
+      <p id="shelfMore"></p>
+    </div>
+    <div class="shelf-look">
+      <div class="well"><canvas id="shelfView" aria-label="The part, in 3D: drag to turn it"></canvas><p id="shelfState" role="status"></p></div>
+      <h3 id="shelfName"></h3>
+      <p id="shelfMeta"></p>
+      <button id="shelfAdd" class="primary">Add to the case</button>
+      <button id="shelfOwn">Your own STEP file…</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="handDlg" aria-labelledby="handTitle">
   <div data-phase="card" id="handCard"></div>
   <svg data-phase="fingers" id="handSvg"></svg>

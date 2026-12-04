@@ -39,7 +39,9 @@ function run(geo: THREE.BufferGeometry, axis: number, sign: number, narrow: (sha
  *  under a third of the footprint (pins and lugs are spread out, so they do not count). Under 3 mm of it is no stem: it stays as it lies. */
 function stand(geo: THREE.BufferGeometry) {
   const [long, axis, sign] = [0, 1, 2].flatMap(axis => [1, -1].map(sign => [run(geo, axis, sign, ([u, w]) => u * w < 1 / 3), axis, sign])).sort((a, b) => b[0] - a[0])[0];
-  if (long < 3) return geo.boundingBox!.max.z;
+  // a short stem (a tactile switch's plunger: 1 to 3 mm) is still what gets pressed: the narrow run up from the end that lies on top, at
+  // least the top half mm. Buried under the plate, a button cannot be pushed
+  if (long < 3) { const up = run(geo, 2, 1, ([u, w]) => u * w < 1 / 3); return geo.boundingBox!.max.z - Math.max(up, 0.5); }
   if (axis === 0) geo.rotateY(-sign * Math.PI / 2); else if (axis === 1) geo.rotateX(sign * Math.PI / 2); else if (sign < 0) geo.rotateX(Math.PI);
   return geo.boundingBox!.max.z - long;
 }

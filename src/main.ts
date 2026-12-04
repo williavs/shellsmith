@@ -14,17 +14,19 @@ import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
 import { draw, showBuilt } from './view';
-import { button, segment } from './ui';
+import { button, dropdown, segment } from './ui';
 import { measureHand } from './hand';
 import './viewbar';
 import './press';
 import './keyedit';
+import './shelf';
 import { qmkInfo } from './wiring';
 import { zip } from './zip';
 import { zmkShield, zmkTransform } from './zmk';
 
 onBuilt.push(showBuilt, dress, draw, r => document.body.classList.toggle('hinged', !!r.hinge), () => { $('#empty').hidden = S.p.mode !== 'box' || parts.length > 0; });
 
+const BOX_SCREWS = 4;
 const sync: (() => void)[] = [() => Object.assign(S.p, settle(S.p))];   // first: what a PCB fixes (flat, its pitch, MX) is set before anything shows it
 const sw = $<HTMLSelectElement>('#sw');
 for (const [k, v] of Object.entries(SWITCHES)) sw.add(new Option(v.label, k));
@@ -40,7 +42,12 @@ for (const [id, options, key] of pickers) {
   for (const [k, v] of Object.entries(options)) el.add(new Option(v, k));
   el.onchange = () => {
     (S.p[key] as string) = el.value;
-    if (key === 'mode') { S.reframe = true; if (S.p.mode === 'box') respot(); }   // a keyboard's parts sat round its keys (some under the plate, below an enclosure's floor): laid out again in a row
+    if (key === 'mode') {
+      S.reframe = true; if (S.p.mode === 'box') respot();
+      // each its own number of screws: 7 hold a keyboard's long walls, 4 a box's corners. Swapped only while it is the other's default
+      const [now, was] = S.p.mode === 'box' ? [BOX_SCREWS, DEFAULTS.screws] : [DEFAULTS.screws, BOX_SCREWS];
+      if (S.p.screws === was) S.p.screws = now;
+    }   // a keyboard's parts sat round its keys (some under the plate, below an enclosure's floor): laid out again in a row
     sync.forEach(f => f()); rebuild();
     if (key === 'wired' && (S.p.preset || hasSetup())) reseat();                                  // the controller and jack move onto (or off) the PCB
     if (key === 'mode' && S.p.mode !== 'box') settled().then(() => { respot(); rebuild(); if (S.p.preset || hasSetup()) reseat(); });   // and back round the keys, once there are keys
@@ -163,10 +170,15 @@ sync.push(() => {
 });
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs
 sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw'].map(id => segment($<HTMLSelectElement>(id)))));
+// every other select: its own soft chrome over it, the same way
+sync.push(...(['#lid', '#preset', '#power', '#profile', '#fontPick', '#pose', '#dMode', '#dLight', '#dBackdrop'].map(id => dropdown($<HTMLSelectElement>(id)))));
 segment($<HTMLSelectElement>('#format'))();
 
 // the steps: the rail picks one, Back / Next walk them. An enclosure has no layout or hand
-const rail = [...document.querySelectorAll<HTMLButtonElement>('#rail [data-go]')], shown = () => rail.filter(b => getComputedStyle(b).display !== 'none');
+const rail = [...document.querySelectorAll<HTMLButtonElement>('#rail [data-go]')], shown = () => [...document.querySelectorAll<HTMLButtonElement>('#rail [data-go]')].filter(b => getComputedStyle(b).display !== 'none');
+// an enclosure is shaped round what goes in it: its parts come first, then the case. A keyboard's case comes from its keys, its parts after
+const railBtn = (k: string) => rail.find(b => b.dataset.go === k)!;
+sync.push(() => { const box = S.p.mode === 'box'; if ((railBtn('parts').nextElementSibling === railBtn('case')) !== box) railBtn(box ? 'case' : 'export').before(railBtn('parts')); });
 function go(step: string) {
   if (document.body.dataset.step !== step) $('aside').scrollTop = 0;          // a new step opens at its top; a sync on the same step leaves the scroll alone
   document.body.dataset.step = step;
