@@ -178,7 +178,10 @@ export async function fromShelf(name: string, opt: Spot = {}) {
   stat.textContent = `Fetching ${name}…`;
   const got = shelved.get(name) ?? fetch(url).then(async r => read(new File([await r.blob()], `${name}.step`))).finally(() => stat.textContent === `Fetching ${name}…` && (stat.textContent = `Reading ${name}…`));
   if (!shelved.has(name)) shelved.set(name, got.then(r => r ?? (shelved.delete(name), r), e => { shelved.delete(name); throw e; }));   // a failure is not kept: it is tried again next time
-  await addStep(`${name}.step`, shelved.get(name)!, { ...opt, src: name });
+  const reading = shelved.get(name)!;
+  shelved.delete(name); shelved.set(name, reading);                                       // the newest last: the 20 used most lately stay
+  if (shelved.size > 20) shelved.delete(shelved.keys().next().value!);
+  await addStep(`${name}.step`, reading, { ...opt, src: name });
 }
 catalog.onfocus = stock;
 catalog.onchange = () => { const name = catalog.value; if (shelf.has(name)) { catalog.value = ''; fromShelf(name); } };

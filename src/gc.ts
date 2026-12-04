@@ -3,7 +3,7 @@
 // what was made since a mark, less what is kept (the worker's cached part hulls).
 import type { ManifoldToplevel } from 'manifold-3d';
 
-type Freeable = { delete(): void };
+type Freeable = { delete(): void; isDeleted(): boolean };
 const made: Freeable[] = [];
 let wrapped = false;
 
@@ -11,8 +11,12 @@ export function track(m: ManifoldToplevel) {
   if (wrapped) return;
   wrapped = true;
   const ours = (v: unknown): v is Freeable => v instanceof m.Manifold || v instanceof m.CrossSection;
-  for (const C of [m.Manifold, m.CrossSection] as unknown as Record<string, unknown>[])
-    for (const o of [C, C.prototype as Record<string, unknown>])
+  // the methods live on the prototype the instances actually have, not on m.Manifold.prototype (empty in 3.5.5): wrapping that one alone
+  // saw only the statics, and every translate / subtract / extrude stayed on the heap, 7 MB a build
+  const own = [m.Manifold.cube([1, 1, 1]), m.CrossSection.square([1, 1])], protos = own.map(o => Object.getPrototypeOf(o));
+  own.forEach(o => o.delete());
+  for (const [C, P] of [[m.Manifold, protos[0]], [m.CrossSection, protos[1]]] as unknown as Record<string, unknown>[][])
+    for (const o of new Set([C, C.prototype as Record<string, unknown>, P]))
       for (const name of Object.getOwnPropertyNames(o)) {
         const f = o[name];
         if (typeof f !== 'function' || name === 'constructor' || name === 'delete' || name === 'prototype') continue;
@@ -26,10 +30,12 @@ export function track(m: ManifoldToplevel) {
 }
 
 export const mark = () => made.length;
+/** Solids a module keeps between builds (geom.ts's skin cache): release() never frees them; whoever put one in deletes it when done. */
+export const kept = new Set<unknown>();
 
 /** Free everything made since `from`, except `keep`. */
 export function release(from: number, keep: Iterable<unknown> = []) {
-  const kept = new Set(keep), out = [...new Set(made.splice(from))];
-  for (const o of out) if (!kept.has(o)) o.delete();
-  made.push(...out.filter(o => kept.has(o)));
+  const keepAlso = new Set(keep), keeps = (o: unknown) => kept.has(o) || keepAlso.has(o), out = [...new Set(made.splice(from))];
+  for (const o of out) if (!keeps(o) && !o.isDeleted()) o.delete();      // mesh() frees its own
+  made.push(...out.filter(keeps));
 }

@@ -108,7 +108,7 @@ await scenario('drag a slider (2 s)', () => run(`
   await new Promise(done => { const f = () => { const k = (performance.now() - t0) / 2000; if (k >= 1) return done(); r.value = String(lo + (hi - lo) * (0.5 + 0.4 * Math.sin(k * Math.PI * 2))); r.dispatchEvent(new Event('input')); requestAnimationFrame(f); }; f(); });
 `));
 console.log('  (slider:', await run('return __p.slider'), ')');
-await scenario('add a power setup', () => run(`await (await import('/src/kits.ts')).setup(document.querySelector('#power').options[2].value);`));
+await scenario('add a power setup', () => run(`await (await import('/src/kits.ts')).setup('Wired split (KB2040 + TRS jack)');`));
 await scenario('add a shelf part (OLED FeatherWing)', () => run(`await (await import('/src/parts.ts')).fromShelf('4650 OLED FeatherWing');`));
 await scenario('switch preset (Glove80)', () => run(`const s = document.querySelector('#preset'); s.value = 'zmk/glove80'; s.dispatchEvent(new Event('change'));`));
 await scenario('switch preset (back to Corne)', () => run(`const s = document.querySelector('#preset'); s.value = 'crkbd/rev1'; s.dispatchEvent(new Event('change'));`));
