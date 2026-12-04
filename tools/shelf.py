@@ -16,7 +16,7 @@ from pathlib import Path
 OUT = Path(__file__).parent.parent / 'public'
 KICAD = 'https://gitlab.com/api/v4/projects/kicad%2Flibraries%2Fkicad-packages3D/repository/'
 # the KiCad families a case is built round: power, sockets, controls, displays, modules. Not the bare chips, passives or pin headers
-FAMILIES = ['Battery', 'Button_Switch_THT', 'Buzzer_Beeper', 'Connector_Audio', 'Connector_BarrelJack', 'Connector_Card', 'Connector_RJ',
+FAMILIES = ['Battery', 'Button_Switch_THT', 'Buzzer_Beeper', 'Connector_Audio', 'Connector_BarrelJack', 'Connector_Card', 'Connector_Coaxial', 'Connector_RJ',
             'Connector_USB', 'Connector_Video', 'Converter_ACDC', 'Converter_DCDC', 'Display', 'Display_7Segment', 'Fuse', 'Module',
             'Potentiometer_THT', 'RF_Module', 'Relay_THT', 'Sensor_Audio', 'TerminalBlock_Phoenix']
 
@@ -43,7 +43,8 @@ def kicad():
             rows = json.loads(get(f'{KICAD}tree?path={fam}.3dshapes&per_page=100&page={page}'))
             paths += [r['path'] for r in rows if r['path'].lower().endswith(('.step', '.stp'))]
             if len(rows) < 100: break
-    return sorted(paths), lambda p: f'{KICAD}files/{urllib.parse.quote(p, safe="")}/raw?ref=master', lambda p: False
+    # of the coaxial family only SMA: the antenna socket a radio case takes through its wall
+    return sorted(paths), lambda p: f'{KICAD}files/{urllib.parse.quote(p, safe="")}/raw?ref=master', lambda p: p.startswith('Connector_Coaxial.') and '/SMA_' not in p
 
 
 def get(url):
