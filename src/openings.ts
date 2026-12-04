@@ -2,7 +2,7 @@
 // its opening (a hole, window or grill out of its top face, or out through a wall past one end), and, for a part opening through a wall,
 // how much of it counts for the outline ("shy") so its socket ends level with the wall's outside. Shared by the keyboard (geom.ts) and
 // the enclosure (box.ts). Pure, like geom.ts.
-import type { CrossSection, ManifoldToplevel } from 'manifold-3d';
+import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { Part } from './geom.ts';
 
 type V3 = [number, number, number];
@@ -12,13 +12,15 @@ export const WINDOWS = [-1, -9, -10];
 /** Does this opening go out of the part's top face (so a part flipped face down opens through the bottom plate)? A hole, a window, a grill. */
 export const faceUp = (port = 0) => port > 0 || port <= -4 && port >= -6 || WINDOWS.includes(port);
 
-/** A part's hull in its own frame, made once. A knob is two: its body, and the stem stood on it, so a top closes round the stem. */
-export const hullOf = (m: ManifoldToplevel, q: Part) => q.hull ??= (() => {
+/** A part's convex pieces in its own frame: its hull, or for a knob two, its body and the stem stood on it, so a top closes round the stem. */
+export const piecesOf = (m: ManifoldToplevel, q: Part) => {
   const pts = Array.from({ length: q.points.length / 3 }, (_, i) => [q.points[i * 3], q.points[i * 3 + 1], q.points[i * 3 + 2]] as V3), z = q.stem;
-  if (z === undefined) return m.Manifold.hull(pts);
+  if (z === undefined) return [m.Manifold.hull(pts)];
   const stem = pts.filter(v => v[2] > z + 0.1);
-  return m.Manifold.hull(pts.filter(v => v[2] <= z)).add(m.Manifold.hull([...stem, ...stem.map(v => [v[0], v[1], z - 0.1] as V3)]));
-})();
+  return [m.Manifold.hull(pts.filter(v => v[2] <= z)), m.Manifold.hull([...stem, ...stem.map(v => [v[0], v[1], z - 0.1] as V3)])];
+};
+/** A part's hull in its own frame (its pieces as one), made once. */
+export const hullOf = (m: ManifoldToplevel, q: Part) => q.hull ??= m.Manifold.union(piecesOf(m, q));
 
 /** size: the grill hole size (smaller where the window cannot hold it). wall: the case wall's thickness (a socket's nose stands in it). */
 export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall }: { grill: number; wall: number }) {
@@ -70,7 +72,10 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
   };
   // what the case is carved out for. A panel-mount part (a jack with a nut) is carved only as far as its shoulder: past that the wall gets
   // a hole the size of its thread, not of the whole part, so there is wall for the nut to clamp
-  const grown = hulls.map((h, i) => threaded(parts[i]) && back(parts[i], parts[i].mount![1]) || h.minkowskiSum(Manifold.cube(2 * CLEAR, true)));
+  // grown piece by piece: minkowski of a union is the union of each piece's, and manifold takes ~0.8 s over a knob's non-convex
+  // body + stem where it takes ~5 ms over each convex piece
+  const grow = (q: Part, h: Manifold) => q.stem === undefined ? h.minkowskiSum(Manifold.cube(2 * CLEAR, true)) : Manifold.union(piecesOf(m, q).map(c => c.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true))));
+  const grown = hulls.map((h, i) => threaded(parts[i]) && back(parts[i], parts[i].mount![1]) || grow(parts[i], h));
   const port = (q: Part) => {
     if (q.port! > 0) return Manifold.cylinder(60, q.port! / 2, q.port! / 2, 48);
     if (WINDOWS.includes(q.port!)) {

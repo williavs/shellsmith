@@ -20,10 +20,18 @@ import { matrix, qmkInfo } from './src/wiring.ts';
 import { zmkShield, zmkTransform } from './src/zmk.ts';
 import { zip } from './src/zip.ts';
 import { mark, release, track } from './src/gc.ts';
+import { CLEAR, hullOf, openings } from './src/openings.ts';
 
 const m = await Module(); m.setup(); track(m);
 // what a build makes is freed after it: a static, a method and a constructor are each seen (gc.ts once saw only the statics, and leaked 7 MB a build)
 { const from = mark(), a = m.Manifold.cube([1, 1, 1]), b = a.translate([1, 0, 0]), c = new m.CrossSection([[[0, 0], [1, 0], [0, 1]]]), d = c.extrude(1); release(from); assert.ok(([a, b, c, d] as unknown as { isDeleted(): boolean }[]).every(o => o.isDeleted()), 'gc frees every solid a build makes'); console.log('ok  gc frees statics, methods and constructors'); }
+// a stemmed part (a tactile switch: a 6 x 6 body, a 3 x 3 plunger on it) is grown piece by piece: the same solid as growing it whole, which takes manifold ~0.8 s
+{ const corners = (w: number, lo: number, hi: number) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [lo, hi].flatMap(z => [x * w / 2, y * w / 2, z])));
+  const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6), q: Part = { id: 1, name: 'tactile', points: new Float32Array([...corners(6, 0, 3.5), ...corners(3, 3.5, 5)]), stem: 3.5, matrix: [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 10, 20, -3, 1] };
+  const grown = openings(m, [q], DEFAULTS).grown[0], whole = hullOf(m, q).transform(q.matrix as never).minkowskiSum(m.Manifold.cube(2 * CLEAR, true));
+  const xor = grown.subtract(whole).volume() + whole.subtract(grown).volume();
+  assert.ok(xor < 1e-6 && Math.abs(grown.volume() - whole.volume()) < 1e-6, `a stemmed part grown piece by piece is not the part grown whole: xor ${xor}`);
+  console.log('ok  a stemmed part grown piece by piece is the part grown whole'); }
 const BOARD = { ...DEFAULTS, thumbX: 0, thumbY: 0, thumbRot: 0 };      // a board preset as the page picks it: its thumb cluster where the board has it
 const STEP = process.argv[2] ?? `${process.env.HOME}/projects/cad-lab/circuit_sculpture/catalog/raspberry_pi_pico.step`;
 
