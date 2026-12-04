@@ -11,9 +11,9 @@ const WANTS: [RegExp, Spot][] = [
   [/wroom|wrover|esp-12|^rf module|sipeed|coral/i, {}],                                                          // a bare radio / compute module: no socket of its own
   [/slide|js20\d/i, { port: -3 }],                                                                              // a slide switch's lever comes out through a wall (before 'switch' makes it a knob)
   [/encoder|rotary|joystick|thumbstick|gamepad|potentiometer|neopot|neoslider|button|pb86|trellis|toggle|tactile|trackball/i, { stem: 0 }],             // stands up through the top
-  [/(tft|oled|e-?ink|display|segment|alphanum|lcd|8x8.*matrix).*(wing|bonnet|backpack)|pyportal|pybadge|pygamer|edgebadge|magtag|funhouse|hallowing|clue\b/i, { port: -1 }],                           // a display on a wing is still a display
+  [/(tft|oled|e-?ink|display|segment|alphanum|lcd|8x8.*matrix).*(wing|bonnet|backpack)|whisplay|pyportal|pybadge|pygamer|edgebadge|magtag|funhouse|hallowing|clue\b/i, { port: -1 }],                           // a display on a wing is still a display
   [/wing|bff|cowbell|bonnet|backpack/i, {}],                                                                     // rides on another board: no socket of its own
-  [/slide switch|jack|usb|charger|micro ?sd|hdmi|mag connector|kb2040|pico|teensy|trinke|qt ?py|itsybitsy|feather|huzzah|metro|gemma|playground|grand central|matrix portal|esp32|rp2040|rp2350|nrf52|powerboost|rj45|rj11|dvi|barrel/i, { port: -3 }],   // plugs in through a wall
+  [/slide switch|jack|usb|charger|micro ?sd|hdmi|mag connector|kb2040|pico|teensy|trinke|qt ?py|itsybitsy|feather|huzzah|metro|gemma|playground|grand central|matrix portal|esp32|rp2040|rp2350|nrf52|powerboost|pisugar|rj45|rj11|dvi|barrel/i, { port: -3 }],   // plugs in through a wall
   [/tft|oled|e-?ink|epaper|display|matrix|segment|lcd|neopixel|neoring|jewel/i, { port: -1 }],                    // seen through a window
 ];
 // bare connectors, whose solder lugs and pins fool the shape test: the end looked at in the file
@@ -22,7 +22,23 @@ const ENDS: Record<string, number> = { '3692 TRS Jack': -2, '805 slide switch': 
  *  shape; a knob is also turned stem up, whichever way its file was drawn. */
 export function wants(name: string, geo: THREE.BufferGeometry): Spot {
   const w = WANTS.find(([re]) => re.test(name))?.[1] ?? {};
+  if (w.port === -1) screenUp(geo);
   return w.port === -3 ? { port: ENDS[name] ?? nose(geo) } : w.stem === 0 ? { stem: stand(geo) } : w;
+}
+/** Turn a display glass side up. Its glass is one big flat face at its outermost surface; the other side's outermost is pin tips and
+ *  connector tops, small flat bits. So: the flat area facing out within 1.2 mm of each side's extreme, and the bigger side goes up. */
+function screenUp(geo: THREE.BufferGeometry) {
+  const p = geo.attributes.position, idx = geo.index, b = geo.boundingBox!, a = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3(), n = new THREE.Vector3();
+  if (!idx) return;
+  let up = 0, down = 0;
+  for (let t = 0; t < idx.count; t += 3) {
+    a.fromBufferAttribute(p, idx.getX(t)); c.fromBufferAttribute(p, idx.getX(t + 1)); d.fromBufferAttribute(p, idx.getX(t + 2));
+    n.crossVectors(c.clone().sub(a), d.clone().sub(a));
+    const area = n.length() / 2, z = (a.z + c.z + d.z) / 3;
+    if (area && n.z / (2 * area) > 0.98 && z > b.max.z - 1.2) up += area;
+    else if (area && n.z / (2 * area) < -0.98 && z < b.min.z + 1.2) down += area;
+  }
+  if (down > up) { geo.rotateX(Math.PI); geo.computeBoundingBox(); }
 }
 /** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
  *  everything from that end down to there spans (as shares, lower axis first). */

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { $ } from './state';
-import { LIGHT_NAMES, fromShelf, light, lightGeo, reading, stock, toGeo, type Item } from './parts';
+import { LIGHT_NAMES, fromShelf, light, madeGeo, reading, stock, toGeo, type Item } from './parts';
 import { themed } from './view';
 
 // ponytail: a part's kind guessed from its name, first match wins (a TFT FeatherWing is a display, not a controller). Tag the index if it annoys
@@ -44,7 +44,7 @@ function show(geo?: THREE.BufferGeometry, glow = false) {
   if (!geo) return;
   geo.computeBoundingSphere(); size();
   const r = geo.boundingSphere!.radius;
-  mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(glow ? { color: 0xffd9a0, emissive: 0xffb040, emissiveIntensity: 0.5 } : { vertexColors: true, roughness: 0.55, metalness: 0.1 }));
+  mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(glow ? { color: 0xffd9a0, emissive: 0xffb040, emissiveIntensity: 0.5 } : { vertexColors: !!geo.attributes.color, color: geo.attributes.color ? 0xffffff : 0x6f7a87, roughness: 0.55, metalness: 0.1 }));
   mesh.position.copy(geo.boundingSphere!.center).negate();
   scene.add(mesh);
   // far enough that the whole part fits whichever way it turns: its bounding sphere in the narrower of the two fields of view, a little room round it
@@ -62,7 +62,8 @@ function look() {
   clearTimeout(wait);
   if (!it || it.name === asked) return;
   asked = it.name; show(); state.textContent = '';
-  if (it.from === 'Light') return show(lightGeo(it.name), true);
+  const made = madeGeo(it.name);
+  if (made) return show(made, it.from === 'Light');
   state.textContent = 'Fetching the STEP file…';
   wait = window.setTimeout(async () => {
     const res = await reading(it.name).catch(() => undefined);

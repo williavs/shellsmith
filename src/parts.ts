@@ -13,7 +13,7 @@ import { measuring, pick } from './measure';
 import { dropdown } from './ui';
 
 const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
-const partPaint = paint(0xffffff, { vertexColors: true });
+const partPaint = paint(0xffffff, { vertexColors: true }), boxPaint = paint(0x6f7a87);   // a stand-in: a plain grey box, plainly not the real thing
 gizmo.addEventListener('dragging-changed', e => { if (!e.value) rebuild(); });
 // an enclosure hangs a display (any part opening upward) against its ceiling: the part on screen goes where the case put it
 onBuilt.push(r => { for (const [id, z] of r.lifts ?? []) { const q = parts.find(q => q.id === id); if (q) q.mesh.position.z = z; } draw(); });
@@ -105,6 +105,12 @@ const LIGHTS: Record<string, number[]> = { 'LED 3 mm': [4.2, 3.2], 'LED 5 mm': [
 const glow = paint(0xffd9a0, { emissive: 0xffb040, emissiveIntensity: 0.6 });
 export const LIGHT_NAMES = Object.keys(LIGHTS);
 export const lightGeo = (name: string) => { const [size, hole] = LIGHTS[name]; return hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3); };
+// a board no one publishes a usable model of: a plain box at its size, so the case is right round it. ponytail: the Pi Zero's 65 x 30 is its
+// mechanical drawing's; 5 mm high counts its sockets over the board
+export const STAND_INS: Record<string, number[]> = { 'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5] };
+const standIn = (name: string) => new THREE.BoxGeometry(...STAND_INS[name] as [number, number, number]);
+/** A part made here, not read from a file (a light, a stand-in box): its shape, or nothing */
+export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : name in STAND_INS ? standIn(name) : undefined;
 export const light = async (name: string, at?: number[], side = 0) => {
   await first;
   place(name, new THREE.Mesh(lightGeo(name), glow), { port: LIGHTS[name][1] ?? -1, loose: true, top: -1, src: name, at, side });
@@ -168,14 +174,22 @@ const SOURCES: [string, (path: string) => string, (path: string) => string][] = 
   ['kicad.json', p => `https://gitlab.com/api/v4/projects/kicad%2Flibraries%2Fkicad-packages3D/repository/files/${encodeURIComponent(p)}/raw?ref=master`, p => `${p.split('/')[0].replace('.3dshapes', '').replace(/_/g, ' ')}: ${title(p)}`],
 ];
 export type Item = { name: string; size: string; from: string };
+// whole devices people build into a case, fetched from their makers' own repos like the rest (never kept here). Sizes measured off the files
+const R = 'https://raw.githubusercontent.com/';
+const DEVICES: [string, string, string, string][] = [
+  ['ESP32 Marauder OG', R + 'justcallmekoko/ESP32Marauder/master/mechanical/OG-Marauder/3D_ESP32%20Marauder%203.8%20OG%20PCB_2023-01-06.step', '48.2 × 108.1 × 5.2', 'justcallmekoko/ESP32Marauder (MIT)'],
+  ['PiSugar Whisplay HAT', R + 'PiSugar/suit-cases/HEAD/shared/whisplay-joy.step', '65 × 31.4 × 7.9', 'PiSugar/suit-cases (GPL-3.0)'],
+  ['PiSugar 3 battery board', R + 'PiSugar/PiSugar/HEAD/model3/step/pisugar3Board.STEP', '65 × 30.4 × 6', 'PiSugar/PiSugar (GPL-3.0)'],
+];
 const shelf = new Map<string, string>(), FROM = ['Yours', 'Adafruit CAD Parts (MIT)', 'KiCad 3D library (CC BY-SA 4.0)'];
 let stocked: Promise<Item[]> | undefined;
 /** Every part on the shelf, read from the indexes once */
 export const stock = () => stocked ??= (async () => {
   const lists = await Promise.all(SOURCES.map(async ([file, url, named]) =>
     ((await fetch(import.meta.env.BASE_URL + file).then(r => r.ok ? r.json() : [], () => [])) as (string | [string, ...number[]])[]).map(row => [row].flat() as [string, ...number[]]).map(([path, ...size]) => [named(path), url(path), size.join(' × ')] as const)));
-  for (const [name, url] of lists.flat()) shelf.set(name, url);
-  return lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] })));   // the index carries each part's size (tools/shelf.py)
+  for (const [name, url] of [...lists.flat(), ...DEVICES]) shelf.set(name, url);
+  return [...lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] }))), ...DEVICES.map(([name, , size, from]) => ({ name, size, from })),
+    ...Object.entries(STAND_INS).map(([name, size]) => ({ name, size: size.join(' × '), from: 'Stand-in: a plain box at the board\'s size' }))];   // the index carries each part's size (tools/shelf.py)
 })();
 /** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
 export function reading(name: string): Promise<Read> {
@@ -186,6 +200,7 @@ export function reading(name: string): Promise<Read> {
 }
 export async function fromShelf(name: string, opt: Spot = {}) {
   await stock();
+  if (name in STAND_INS) { await first; const geo = standIn(name); geo.computeBoundingBox(); return place(name, new THREE.Mesh(geo, boxPaint), { ...opt, src: name }); }
   const url = shelf.get(name);
   if (!url) return;
   stat.textContent = `Fetching ${name}…`;

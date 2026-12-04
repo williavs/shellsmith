@@ -171,7 +171,7 @@ sync.push(() => {
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs
 sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw'].map(id => segment($<HTMLSelectElement>(id)))));
 // every other select: its own soft chrome over it, the same way
-sync.push(...(['#lid', '#preset', '#power', '#profile', '#fontPick', '#pose', '#dMode', '#dLight', '#dBackdrop'].map(id => dropdown($<HTMLSelectElement>(id)))));
+sync.push(...(['#lid', '#preset', '#build', '#power', '#profile', '#fontPick', '#pose', '#dMode', '#dLight', '#dBackdrop'].map(id => dropdown($<HTMLSelectElement>(id)))));
 segment($<HTMLSelectElement>('#format'))();
 
 // the steps: the rail picks one, Back / Next walk them. An enclosure has no layout or hand

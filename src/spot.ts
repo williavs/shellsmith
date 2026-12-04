@@ -41,8 +41,29 @@ function facing(port: number, size: THREE.Vector3) {
  *  widest part to all in one row is tried, and the smallest footprint wins. ponytail: rows, not a full 2D pack; sockets on the back and front
  *  walls only (the sides when a case has more sockets than those two walls hold) */
 export function arrange(gap = 3) {
-  const all = parts.map(q => { const size = q.mesh.geometry.boundingBox!.getSize(new THREE.Vector3()), turn = facing(q.port, size), side = Math.abs(Math.sin(turn)) > 0.5;
-    return { q, size, turn, out: OUT.includes(q.port), w: side ? size.y : size.x, d: side ? size.x : size.y }; });
+  // a stack (a FeatherWing on its Feather, a HAT on its Pi: plans overlapping by over half the smaller) goes as one, its parts kept where
+  // they are on one another, turned the way the one with a socket faces
+  const plan = parts.map(q => boxOf(q.mesh)), area = (b: THREE.Box3) => (b.max.x - b.min.x) * (b.max.y - b.min.y), root = parts.map((_, i) => i);
+  const top = (i: number): number => root[i] === i ? i : (root[i] = top(root[i]));
+  for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+    const [a, b] = [plan[i], plan[j]], over = Math.max(0, Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x)) * Math.max(0, Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y));   // in plan: a stack's parts are at different heights
+    if (over > 0.5 * Math.min(area(a), area(b))) root[top(j)] = top(i);
+  }
+  const stacks = new Map<number, typeof parts>();
+  parts.forEach((q, i) => stacks.set(top(i), [...stacks.get(top(i)) ?? [], q]));
+  const all = [...stacks.values()].map(qs => {
+    const lead = qs.find(q => OUT.includes(q.port)) ?? qs.reduce((a, b) => area(plan[parts.indexOf(b)]) > area(plan[parts.indexOf(a)]) ? b : a);
+    const R = lead.mesh.rotation.z, c = Math.cos(-R), sn = Math.sin(-R), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+    const members = qs.map(q => {
+      const dx = q.mesh.position.x - lead.mesh.position.x, dy = q.mesh.position.y - lead.mesh.position.y, rel = q.mesh.rotation.z - R, sz = q.mesh.geometry.boundingBox!.getSize(new THREE.Vector3());
+      const off = [c * dx - sn * dy, sn * dx + c * dy], half = [(Math.abs(Math.cos(rel)) * sz.x + Math.abs(Math.sin(rel)) * sz.y) / 2, (Math.abs(Math.sin(rel)) * sz.x + Math.abs(Math.cos(rel)) * sz.y) / 2];
+      for (const k of [0, 1]) { lo[k] = Math.min(lo[k], off[k] - half[k]); hi[k] = Math.max(hi[k], off[k] + half[k]); }
+      return { q, off, rel };
+    });
+    const size = new THREE.Vector3(hi[0] - lo[0], hi[1] - lo[1], 0), mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+    const turn = facing(lead.port, lead.mesh.geometry.boundingBox!.getSize(new THREE.Vector3())), side = Math.abs(Math.sin(turn)) > 0.5;
+    return { members, mid, size, turn, out: OUT.includes(lead.port), w: side ? size.y : size.x, d: side ? size.x : size.y };
+  });
   const out = all.filter(a => a.out).sort((a, b) => b.w - a.w), inner = all.filter(a => !a.out).sort((a, b) => Math.max(b.size.x, b.size.y) - Math.max(a.size.x, a.size.y));
   if (!all.length) return;
   type At = { a: (typeof all)[0]; x: number; y: number; turn: number; w: number; d: number };
@@ -84,7 +105,15 @@ export function arrange(gap = 3) {
   if (!best) return;
   // centred on the origin, each on the enclosure's 2 mm seat
   const cx = (Math.min(...best.at.map(t => t.x - t.w / 2)) + Math.max(...best.at.map(t => t.x + t.w / 2))) / 2, cy = (Math.min(...best.at.map(t => t.y - t.d / 2)) + Math.max(...best.at.map(t => t.y + t.d / 2))) / 2;
-  for (const t of best.at) { t.a.q.mesh.rotation.set(0, 0, t.turn); t.a.q.mesh.position.set(t.x - cx, t.y - cy, 2 - t.a.q.mesh.geometry.boundingBox!.min.z); }
+  for (const t of best.at) {
+    const c = Math.cos(t.turn), sn = Math.sin(t.turn), ms = t.a.members;
+    const floor = Math.min(...ms.map(m => m.q.mesh.position.z + m.q.mesh.geometry.boundingBox!.min.z));    // the stack's lowest part on the 2 mm seat
+    for (const m of ms) {
+      const ox = m.off[0] - t.a.mid[0], oy = m.off[1] - t.a.mid[1];
+      m.q.mesh.rotation.set(0, 0, t.turn + m.rel);
+      m.q.mesh.position.set(t.x - cx + c * ox - sn * oy, t.y - cy + sn * ox + c * oy, m.q.mesh.position.z + 2 - floor);
+    }
+  }
 }
 
 /** Put the part where it belongs. With a seat (`to`, a board's own place for its controller or jack) it takes that. Otherwise every
