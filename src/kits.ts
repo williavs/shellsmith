@@ -74,7 +74,7 @@ async function put(name: string) {
   for (const [shelf, port, role, behind] of kit.parts) {                           // one at a time: each finds its spot beside the last
     const to = id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.keys, S.p.pitch, role), role) : undefined;
     // on its own PCB the jack is the board's: the panel-mount one is 27.6 long, reaches under the inner keys and would hang below the board
-    if (role === 'jack' && to?.[3] !== undefined) await pcbJack({ port, to }); else await fromShelf(shelf, { ...(port === undefined ? {} : { port }), behind, to });
+    if (role === 'jack' && to && onPcb(S.p)) await pcbJack({ port, to }); else await fromShelf(shelf, { ...(port === undefined ? {} : { port }), behind, to });
   }
 }
 /** On its own PCB a controller stands 2.5 over the board on low sockets and a jack sits on it: the seat's 4th number (spot.ts). */

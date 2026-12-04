@@ -8,7 +8,7 @@ import { $, S, first, parts, saved, type Placed, type Spot } from './state';
 import { wants } from './kind';
 import { OUT, spot, underKeys } from './spot';
 import { faceUp } from './openings';
-import { camera, canvas, draw, gizmo, glass, paint, plate } from './view';
+import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
 import { measuring, pick } from './measure';
 
 const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
@@ -102,7 +102,7 @@ export const PCB_JACK = 'TRRS jack on the PCB';
 export async function pcbJack(opt: Spot = {}) {
   await first;
   const geo = mergeGeometries([new THREE.BoxGeometry(5.8, 11.75, 5).translate(0, 0.625, 0), new THREE.CylinderGeometry(2.5, 2.5, 1, 24).translate(0, 7, 0)]);
-  place(PCB_JACK, new THREE.Mesh(geo, paint(0x8a8f96)), { port: -2, ...opt, src: PCB_JACK });
+  place(PCB_JACK, new THREE.Mesh(geo, paint(themed('--print'))), { port: -2, ...opt, src: PCB_JACK });
 }
 function select(q?: Placed) {
   S.picked = q;
