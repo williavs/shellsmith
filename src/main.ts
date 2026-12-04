@@ -1,6 +1,6 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
-import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, onPcb, settle, type Params } from './geom';
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, STAGGER_K, SWITCHES, onPcb, settle, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
@@ -64,6 +64,7 @@ for (const k of Object.keys(SHAPES)) preset.add(new Option(k, 'shape:' + k), 1);
 const WELL = { bowl: 15, dish: 5 };
 const BODY: Record<string, Partial<Params>> = { 'bastardkb/charybdis/3x5/elitec': { ...WELL, tent: 15 }, 'kinesis/kint41': WELL, 'zmk/glove80': WELL, 'willyv3/typedeck': { rest: 60, hinge: 1, floor: 3 }, dz60: { sw: 'mx' }, 'shellsmith/deck': { sw: 'mx' } };   // typedeck as printed: a wrist rest, tented on its hinge
 function choose(v: string, seat = true) {
+  from = '';
   const shape = SHAPES[v.slice(6)];
   // a board comes up as built: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. The fitted layout gets its own tent and thumb placing back
   const mine = (({ tent, tilt, thumbX, thumbY, thumbRot }) => ({ tent, tilt, thumbX, thumbY, thumbRot }))(DEFAULTS);
@@ -72,9 +73,22 @@ function choose(v: string, seat = true) {
   sync.forEach(f => f()); rebuild();
   if (seat && (S.p.preset || hasSetup())) reseat();   // a board comes with what it needs to run, seated where the board has it
 }
-preset.onchange = () => choose(preset.value);
+preset.onchange = () => { if (!preset.value && S.p.preset) { unlock(); sync.forEach(f => f()); rebuild(); } else choose(preset.value); };   // fitting a board to the hand keeps its body: flat stays flat
 // the hand measured on the screen: a board sets its own keys, so measuring switches to the fitted layout first
-$('#handOpen').onclick = () => measureHand(S.p, f => { if (S.p.preset) choose(''); Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild(); });
+// a board's keys are locked to it until a hand or key setting is touched: then the layout becomes the person's own, started from the
+// fitted layout nearest the board (its columns, rows and thumbs; each finger's length worked back from its column's stagger, geom.ts)
+let from = '';
+function unlock() {
+  const keys = (S.last?.keys ?? []).filter(k => !k.thumb).sort((a, b) => a.x - b.x), cols: number[][] = [];
+  for (const k of keys) if (cols.length && k.x - cols.at(-1)!.at(-2)! < S.p.pitch / 2) cols.at(-1)!.push(k.x, k.y); else cols.push([k.x, k.y]);
+  const low = cols.map(c => Math.min(...c.filter((_, i) => i % 2))), mid = Math.min(2, cols.length - 1), finger = ['index', 'index', 'middle', 'ring', 'pinky', 'pinky'];
+  const len = (f: string) => { const dy = low.flatMap((y, c) => finger[c] === f ? [y - low[mid]] : []); return dy.length ? Math.round(S.p.middle + dy.reduce((a, b) => a + b) / dy.length / STAGGER_K) : S.p[f as 'index']; };
+  const { thumbX, thumbY, thumbRot } = DEFAULTS;
+  from = S.p.preset;
+  S.p = fromLink({ ...S.p, preset: '', cols: cols.length, rows: Math.max(...cols.map(c => c.length / 2)), thumbs: (S.last?.keys ?? []).filter(k => k.thumb).length, index: len('index'), ring: len('ring'), pinky: len('pinky'), splay: 0, thumbX, thumbY, thumbRot });
+}
+$('#relock').onclick = () => choose(from);
+$('#handOpen').onclick = () => measureHand(S.p, f => { if (S.p.preset) unlock(); Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild(); });
 const respot = () => parts.forEach(q => spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }));
 function reseat() { setup(S.p.preset === 'shellsmith/deck' ? DECK : whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)'); }
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
@@ -82,7 +96,7 @@ sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
-const set = (k: keyof Params, v: number) => { (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
+const set = (k: keyof Params, v: number) => { if (S.p.preset && HAND.includes(k)) unlock(); (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
 const button = (text: string, cls: string, title = '') => Object.assign(document.createElement('button'), { textContent: text, className: cls, title });
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
@@ -135,13 +149,17 @@ for (const s of SLIDERS) {
     show = () => { input.value = range.value = String(S.p[k]); range.disabled = input.disabled; };
   }
   row.classList.add('set');
-  sync.push(() => { input.disabled = !!S.p.preset && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); show(); row.hidden = !!own && !S.p[own]; });   // the hinged base sets the tent
+  sync.push(() => { input.disabled = k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); show(); row.hidden = !!own && !S.p[own]; });   // the hinged base sets the tent
   fold.append(row);
 }
 folds['Case and bottom'].querySelector('summary')!.after($('#screwBox'));
 sync.push(...notes);                                                 // after the sliders: a fold whose every slider is off says so
 // why some sliders are off: a board's keys sit where the board has them
-sync.push(() => { const name = PRESETS[S.p.preset]?.name; $('#locked').hidden = !name; $('#locked').textContent = name ? `${name.replace(' (flattened)', '')} sets where its keys are, so the hand and key sliders are off. Pick "Fitted to my hand" under Layout to shape your own.` : ''; });
+sync.push(() => {
+  const name = (k: string) => PRESETS[k]?.name.replace(' (flattened)', ''), on = name(S.p.preset), was = !S.p.preset && name(from);
+  for (const el of document.querySelectorAll<HTMLElement>('.locked')) { el.hidden = !on && !was; el.querySelector('span')!.textContent = on ? `Keys follow the ${on}. Change any hand or key setting and the layout becomes your own, starting from the ${on}.` : `Your own layout, started from the ${was}.`; }
+  $('#relock').hidden = !was; $('#relock').textContent = `Back to the ${was}`;
+});
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs
 const segment = (sel: HTMLSelectElement) => {
   const row = Object.assign(document.createElement('div'), { className: 'seg' });

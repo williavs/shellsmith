@@ -100,7 +100,7 @@ export type Part = { id: number; name: string; points: Float32Array; matrix: num
 export type Mesh = { pos: Float32Array; idx: Uint32Array };
 
 const FINGERS = ['index', 'index', 'middle', 'ring', 'pinky', 'pinky'] as const;
-const STAGGER_K = 0.6;      // ponytail: column stagger = 0.6 x (finger - middle finger). A guess, no study behind it; tune against a printed plate
+export const STAGGER_K = 0.6;      // ponytail: column stagger = 0.6 x (finger - middle finger). A guess, no study behind it; tune against a printed plate
 const CLOSE = 6;
 const KNOB = 14;            // ponytail: an EC11 knob's diameter, typical (12 to 15); a key marked knob (an encoder's place on its PCB) gets this, not a cap
 

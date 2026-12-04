@@ -182,7 +182,8 @@
       <label class="field"><span>Board</span><select id="preset"></select></label>
       <label class="field" id="wiredBox"><span>Wiring</span><select id="wired" hidden></select></label>
       <label class="field"><span>Switches</span><select id="sw" hidden></select></label>
-      <p id="locked" hidden></p>
+      <p class="locked" hidden><span></span></p>
+      <button id="relock" hidden></button>
       <div id="sl-layout" class="field"></div>
     </section>
 
@@ -190,6 +191,7 @@
       <h2>Your hand</h2>
       <p>Each finger from the crease where it meets your palm to its tip. Today the differences between fingers set how far each column of keys is staggered.</p>
       <button id="handOpen" class="primary">Measure my hand on the screen</button>
+      <p class="locked" hidden><span></span></p>
       <div id="sl-hand" class="field"></div>
     </section>
 
