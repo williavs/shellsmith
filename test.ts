@@ -15,6 +15,7 @@ import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
 import { wants } from './src/kind.ts';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { matrix, qmkInfo } from './src/wiring.ts';
 import { zmkShield, zmkTransform } from './src/zmk.ts';
 import { zip } from './src/zip.ts';
@@ -63,6 +64,13 @@ for (const [id, b] of Object.entries(PCBS)) {
   const k0 = r.keys[0], [x0, y0] = b.keys[0];
   assert.ok(Math.hypot(k0.x - x0, k0.y - y0) < 1e-6, `${PRESETS[id].name}: keys not on the footprints`);
   release(from);
+}
+{ // the Corne's own jack (parts.ts pcbJack) on its seat carves the case into one solid and zero-volume fins: the mesh handed out must not keep the fins
+  const geo = mergeGeometries([new THREE.BoxGeometry(5.8, 11.75, 5).translate(0, 0.625, 0), new THREE.CylinderGeometry(2.5, 2.5, 1, 24).translate(0, 7, 0)]);
+  const at = new THREE.Matrix4().compose(new THREE.Vector3(-8.3, 17.9, -2.5), new THREE.Quaternion(0, 0, 0.7071, 0.7071).normalize(), new THREE.Vector3(1, 1, 1)).toArray();
+  const g = build(m, { ...BOARD, preset: 'crkbd/rev1', wired: 'pcb' }, [{ id: 1, name: 'jack', port: -2, matrix: at, points: geo.attributes.position.array as Float32Array }]).body;
+  assert.equal(new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: g.pos, triVerts: g.idx })).decompose().length, 1, 'the case mesh carries zero-volume fins');
+  console.log('ok  a case mesh is one solid: no zero-volume fins');
 }
 // a mounting hole is where its pad is, not its footprint's origin (tools/hardware.py): the Corne's 7th is 10 mm off its origin, the Let's Split's 1.7
 assert.equal(PCBS['crkbd/rev1'].holes.length, 7, 'Corne: a hole read off its footprint origin');
