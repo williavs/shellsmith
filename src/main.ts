@@ -16,6 +16,7 @@ import { step } from './step';
 import { draw, showBuilt } from './view';
 import { measureHand } from './hand';
 import './viewbar';
+import './press';
 import { qmkInfo } from './wiring';
 import { zip } from './zip';
 import { zmkShield, zmkTransform } from './zmk';

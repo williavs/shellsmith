@@ -76,6 +76,8 @@ const handle = gizmo.getHelper();
 scene.add(handle);
 /** Run before each frame (the measure label follows the model). */
 export const onFrame: (() => void)[] = [];
+/** Run as each hand's pass is set up (left: the mirror pass): what differs between the hands, such as a key held down in one (press.ts). */
+export const onHand: ((left: boolean) => void)[] = [];
 
 /** Lift the pieces apart, mm: the case and PCB up, the caps up twice as far, the tent base down. */
 export function explode(e: number) {
@@ -98,6 +100,7 @@ function hand(left: boolean) {
   lifted.matrixWorldNeedsUpdate = true;
   if (S.last) { plate.matrix.fromArray(left && L ? L.plate : S.last.plate); plate.matrixWorldNeedsUpdate = true; }
   for (const q of parts) q.mesh.visible = shown.parts && (left ? q.side !== 1 : q.side !== 2 || q === S.picked);   // a left-only part still shows on the right while it is in hand
+  onHand.forEach(f => f(left));
 }
 
 /** Everything shown, in the world: the right hand as built, and the left as its mirror about the seam. */

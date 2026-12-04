@@ -13,15 +13,16 @@ import { BIG, faceUp, openings } from './openings.ts';
 
 /** hole: the plate's cutout. lip: the plate thickness its clips catch under. below: how deep it reaches under the plate's top, pins and all.
  *  cap: a stand-in cap's height. top: the cap's top over the plate's top. keycap: a 1u cap's footprint. pcb: its PCB's top under the plate's top.
+ *  travel: how far a key goes down, for the press on the model only (press.ts). ponytail: from memory of the makers' sheets, not checked against them.
  *  KS-33 and MX hole / lip / below are velvet_fold's (params.KEYSWS); the MX hole and lip are unproven until its seat coupon is printed. MX top
  *  measured on sophie_kb with ScottoCaps, KS-33 estimated. MX pcb (5.0) and every Choc number but its cap are off the vendored
  *  keyswitch-kicad-library STEPs (cad-lab references/): flange at 2.25 over the PCB, 13.8 body, clips under 1.2, pins 2.95 under the PCB,
  *  stem 5.93 over the plate. Choc caps (17.5 x 16.5, MBK-style) are a different stem from MX: a Choc cap's top is estimated. */
-type Switch = { label: string; hole: number; lip: number; below: number; cap: number; top: number; keycap: [number, number]; pcb?: number };
+type Switch = { label: string; hole: number; lip: number; below: number; cap: number; top: number; keycap: [number, number]; travel: number; pcb?: number };
 export const SWITCHES: Record<'low' | 'mx' | 'choc', Switch> = {
-  low: { label: 'Low profile (Gateron KS-33)', hole: 13.8, lip: 1.2, below: 5.8, cap: 4, top: 8.35, keycap: [18, 18] },
-  mx: { label: 'MX', hole: 14.0, lip: 1.5, below: 8.15, cap: 8, top: 12.45, keycap: [18, 18], pcb: 5 },
-  choc: { label: 'Choc v1 (Kailh PG1350)', hole: 13.8, lip: 1.2, below: 5.15, cap: 3, top: 8, keycap: [17.5, 16.5], pcb: 2.2 },
+  low: { label: 'Low profile (Gateron KS-33)', hole: 13.8, lip: 1.2, below: 5.8, cap: 4, top: 8.35, keycap: [18, 18], travel: 3.5 },
+  mx: { label: 'MX', hole: 14.0, lip: 1.5, below: 8.15, cap: 8, top: 12.45, keycap: [18, 18], travel: 4, pcb: 5 },
+  choc: { label: 'Choc v1 (Kailh PG1350)', hole: 13.8, lip: 1.2, below: 5.15, cap: 3, top: 8, keycap: [17.5, 16.5], travel: 3, pcb: 2.2 },
 };
 
 /** A board built on its own PCB (pcbs.ts) is 1.6 thick, its top the switch's `pcb` under the plate's top; hot-swap sockets and switch pins

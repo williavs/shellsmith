@@ -49,7 +49,7 @@
   input[type=color] { width: 32px; height: 28px; padding: 0; border: 0; background: none; }
   /* a choice among a few: a recessed track, the chosen one raised */
   .seg { display: flex; gap: 6px; padding: 5px; border-radius: 16px; box-shadow: var(--in); margin-top: 6px; }
-  .seg button { flex: 1 1 auto; white-space: nowrap; min-height: 34px; border-radius: 11px; box-shadow: none; color: var(--dim); font-weight: 500; }
+  .seg button { flex: 1 1 0; min-width: 0; padding: 4px 10px; line-height: 1.25; min-height: 34px; border-radius: 11px; box-shadow: none; color: var(--dim); font-weight: 500; }
   .seg button[aria-checked=true] { box-shadow: var(--up-sm); color: var(--ink); font-weight: 600; }
   /* a count: − number + */
   .count { display: inline-flex; align-items: center; gap: 6px; padding: 4px; border-radius: 999px; box-shadow: var(--in); }
@@ -102,7 +102,7 @@
   /* the view's controls, docked under the model */
   #bar { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; pointer-events: none; }
   #bar > * { pointer-events: auto; } #bar .spacer { flex: 1; pointer-events: none; }
-  #bar .seg { margin: 0; } #bar .seg button { padding: 0 10px; }
+  #bar .seg { margin: 0; } #bar .seg button { flex: none; padding: 0 10px; white-space: nowrap; }
   #bar > label { display: flex; gap: 8px; align-items: center; padding: 0 6px 0 14px; border-radius: 14px; box-shadow: var(--up-sm); min-height: 40px; } #bar > label select { min-height: 32px; width: auto; }
   #tools { position: absolute; right: 16px; top: 16px; display: flex; gap: 12px; }
   #display { position: absolute; right: 16px; top: 72px; bottom: 80px; width: 280px; overflow-y: auto; background: var(--base); border-radius: 24px; box-shadow: var(--up); padding: 4px 18px 18px; box-sizing: border-box; }
