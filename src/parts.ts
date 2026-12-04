@@ -73,7 +73,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
   const choices = loose ? [['Light: open', port], ['Grill: slots', -4], ['Grill: holes', -5], ['Grill: honeycomb', -6], ['No opening (shines up through clear switches)', 0]] as const : [['No opening', 0], ['Hole, 2 mm', 2], ['Window over the screen', -1], ['Window + clear pane', -9], ['Window, bevelled', -10], ['Grill: slots', -4], ['Grill: holes', -5], ['Grill: honeycomb', -6], ['Wall, end A', -2], ['Wall, end B', -3], ['Wall, side A', -7], ['Wall, side B', -8]] as const;
-  for (const [text, v] of choices) hole.add(new Option(text, String(v)));
+  for (const [text, v] of choices) hole.add(new Option(stem !== undefined && v === 0 ? 'Up through the top' : text, String(v)));   // a knob or button's own way out is its stem
   hole.value = String(port);
   hole.title = 'An opening out through the case. Hole / window / grill: straight out of the top face of the part, for a mic, display, speaker or fan (flip the part and it opens through the bottom plate). Open end / side: out through the wall past that end or side of the part, with room for a plug: its USB, a jack, a switch lever';
   for (const [text, v] of [['Both halves', 0], ['Right only', 1], ['Left only', 2]] as const) where.add(new Option(text, String(v)));

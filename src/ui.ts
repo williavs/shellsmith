@@ -33,7 +33,7 @@ export function dropdown(sel: HTMLSelectElement) {
   btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-controls', list.id);
   list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', name); list.tabIndex = -1;
   let rows: HTMLElement[] = [], active = -1;
-  const show = () => { const o = sel.selectedOptions[0]; btn.replaceChildren(Object.assign(document.createElement('span'), { textContent: o?.text ?? '' })); btn.setAttribute('aria-label', `${name}: ${o?.text ?? ''}`); btn.disabled = sel.disabled; };
+  const show = () => { const o = sel.selectedOptions[0]; btn.replaceChildren(Object.assign(document.createElement('span'), { textContent: o?.text ?? '' })); btn.setAttribute('aria-label', `${name}: ${o?.text ?? ''}`); btn.title = o?.text ?? ''; btn.disabled = sel.disabled; };
   const mark = (i: number) => {
     active = i; rows.forEach((r, k) => r.classList.toggle('active', k === i));
     if (rows[i]) { list.setAttribute('aria-activedescendant', rows[i].id); rows[i].scrollIntoView({ block: 'nearest' }); }
