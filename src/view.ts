@@ -19,14 +19,16 @@ export const paint = (color: number, o = {}) => {
   m.userData.color = color; painted.add(m); onPaint.forEach(f => f(m));
   return m;
 };
-const body = new THREE.Mesh(new THREE.BufferGeometry(), paint(0xd9d3c6)), bottom = new THREE.Mesh(new THREE.BufferGeometry(), paint(0x7d838c));
+/** A colour from the page's theme (index.html :root): the model wears the same flavor as the panels. */
+export const themed = (v: string) => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(v).trim()).getHex();
+const body = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--case'))), bottom = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--bottom')));
 // the left half's own case, for when a part sits in one half only: drawn in the mirror pass in place of the right one
 const bodyL = new THREE.Mesh(new THREE.BufferGeometry(), body.material), bottomL = new THREE.Mesh(new THREE.BufferGeometry(), bottom.material);
 // the hinged tenting base and its stand stay on the desk, the stand swung about its pivot in the base; an own pair for the left half too
-const tentBase = new THREE.Mesh(new THREE.BufferGeometry(), paint(0x55606b)), flap = new THREE.Mesh(new THREE.BufferGeometry(), paint(0xb4531a));
+const tentBase = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--print'))), flap = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--accent-deep')));
 const tentBaseL = new THREE.Mesh(new THREE.BufferGeometry(), tentBase.material), flapL = new THREE.Mesh(new THREE.BufferGeometry(), flap.material);
 for (const f of [flap, flapL]) f.matrixAutoUpdate = false;
-const board = new THREE.Mesh(new THREE.BufferGeometry(), paint(0x2f6f3a));     // the board's own PCB, when it is built on one
+const board = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--pcb')));     // the board's own PCB, when it is built on one
 /** plate: the plate frame, where keys and parts live. caps: the keycaps on it. */
 export const plate = new THREE.Group(), caps = new THREE.Group();
 plate.matrixAutoUpdate = false;
@@ -48,7 +50,7 @@ export const BODIES = {
 export type Body = keyof typeof BODIES;
 /** What the person has switched on. */
 export const shown: Record<Body, boolean> = { case: true, bottom: true, base: true, pcb: true, caps: true, parts: true };
-export const grid = new THREE.GridHelper(600, 60, 0x888888, 0x888888);
+export const grid = new THREE.GridHelper(600, 60, themed('--grid'), themed('--grid'));
 grid.rotateX(Math.PI / 2); grid.position.z = -2;
 Object.assign(grid.material, { transparent: true, opacity: 0.25 });
 export const sun = new THREE.DirectionalLight(0xffffff, 2.2), under = new THREE.DirectionalLight(0xffffff, 0.9), sky = new THREE.HemisphereLight(0xffffff, 0x50525a, 1.6);

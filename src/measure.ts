@@ -2,13 +2,13 @@
 // Either hand: the left is only drawn (a mirror pass), so a click is also tried against the mirror of the right.
 import * as THREE from 'three';
 import { $ } from './state';
-import { camera, canvas, draw, mirrorX, model, onFrame, overlay } from './view';
+import { camera, canvas, draw, mirrorX, model, onFrame, overlay, themed } from './view';
 
 export const measuring = { on: false };
 const label = $('#readout'), ray = new THREE.Raycaster(), points: THREE.Vector3[] = [];
 // transparent, so they are drawn in the last list, after the grid, and on top of everything
-const mark = new THREE.MeshBasicMaterial({ color: 0xf0a060, depthTest: false, transparent: true }), dot = new THREE.SphereGeometry(1, 16, 8);
-const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf0a060, depthTest: false, transparent: true }));
+const mark = new THREE.MeshBasicMaterial({ color: themed('--accent-deep'), depthTest: false, transparent: true }), dot = new THREE.SphereGeometry(1, 16, 8);
+const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: themed('--accent-deep'), depthTest: false, transparent: true }));
 line.renderOrder = 10;
 overlay.add(line);
 

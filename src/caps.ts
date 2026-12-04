@@ -7,7 +7,7 @@ import { SWITCHES, type Key } from './geom';
 import { ask, onPrinted } from './build';
 import { $, S } from './state';
 import { save, stl } from './stl';
-import { caps, draw, inkLeft, inkRight, paint } from './view';
+import { caps, draw, inkLeft, inkRight, paint, themed } from './view';
 
 type Blank = { pos: number[]; idx: number[] };
 /** A blank ready to draw, with its top measured: the legend area's width and depth, and the top's height anywhere on it. */
@@ -21,7 +21,7 @@ const SEAT: Partial<Record<keyof typeof SWITCHES, number>> = { mx: 5.75, low: 1.
 const DOWN = new THREE.Vector3(0, 0, -1), N = 33;
 const on = $<HTMLInputElement>('#scotto'), profile = $<HTMLSelectElement>('#profile'), fontBox = $<HTMLInputElement>('#font');
 const words = [$<HTMLTextAreaElement>('#legends'), $<HTMLTextAreaElement>('#legendsLeft')], tints = [$<HTMLInputElement>('#capColor'), $<HTMLInputElement>('#inkColor')];
-const standIn = new THREE.BoxGeometry(1, 1, 1), ghost = paint(0x2f3136, { transparent: true, opacity: 0.55 }), solid = paint(0x34373d);
+const standIn = new THREE.BoxGeometry(1, 1, 1), ghost = paint(themed('--cap'), { transparent: true, opacity: 0.85 }), solid = paint(themed('--cap'));
 const tops = new Map<string, Top>(), drawn = new Map<string, Legend[]>(), fonts = new Map<string, { id: string; weights: number[]; defSubset: string }>();
 let blanks: Record<string, Record<string, Blank>> | undefined, font: Font | undefined;
 // the blanks are Joe Scotto's, non-commercial share-alike: they are not on the hosted site, only in a copy you run yourself. Without them the
@@ -136,8 +136,8 @@ keep(profile, 'kbgenCaps', 'flat', dress);
 keep(words[0], 'kbgenLegends', 'N\nH\nY\nM\nJ\nU\n, <\nK\nI\n. >\nL\nO\n/ ?\n; :\nP', dress);
 keep(words[1], 'kbgenLegendsLeft', 'B\nG\nT\nV\nF\nR\nC\nD\nE\nX\nS\nW\nZ\nA\nQ', dress);
 const tint = () => { solid.color.set(tints[0].value); inkRight.color.set(tints[1].value); inkLeft.color.set(tints[1].value); draw(); };
-keep(tints[0], 'kbgenCapColor', '#34373d', tint);
-keep(tints[1], 'kbgenInkColor', '#f2efe6', tint);
+keep(tints[0], 'kbgenCapColor', '#' + themed('--cap').toString(16).padStart(6, '0'), tint);
+keep(tints[1], 'kbgenInkColor', '#' + themed('--legend').toString(16).padStart(6, '0'), tint);
 tint();
 try { fontBox.value = localStorage.kbgenFont ?? ''; } catch { /* private window */ }
 on.onchange = () => on.checked ? load() : dress();

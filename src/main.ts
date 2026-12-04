@@ -62,15 +62,16 @@ for (const k of Object.keys(SHAPES)) preset.add(new Option(k, 'shape:' + k), 1);
 // what the real board's body does that its flat key map does not say: the sculpted ones get their wells back. ponytail: eyeballed from the Dactyl numbers, not measured off the boards
 const WELL = { bowl: 15, dish: 5 };
 const BODY: Record<string, Partial<Params>> = { 'bastardkb/charybdis/3x5/elitec': { ...WELL, tent: 15 }, 'kinesis/kint41': WELL, 'zmk/glove80': WELL, 'willyv3/typedeck': { rest: 60, hinge: 1, floor: 3 }, dz60: { sw: 'mx' }, 'shellsmith/deck': { sw: 'mx' } };   // typedeck as printed: a wrist rest, tented on its hinge
-preset.onchange = () => {
-  const shape = SHAPES[preset.value.slice(6)];
+function choose(v: string, seat = true) {
+  const shape = SHAPES[v.slice(6)];
   // a board comes up as built: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. The fitted layout gets its own tent and thumb placing back
   const mine = (({ tent, tilt, thumbX, thumbY, thumbRot }) => ({ tent, tilt, thumbX, thumbY, thumbRot }))(DEFAULTS);
-  Object.assign(S.p, preset.value && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[preset.value] } : mine, shape, { preset: shape ? '' : preset.value });
+  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v });
   S.reframe = true;
   sync.forEach(f => f()); rebuild();
-  if (S.p.preset || hasSetup()) reseat();   // a board comes with what it needs to run, seated where the board has it
-};
+  if (seat && (S.p.preset || hasSetup())) reseat();   // a board comes with what it needs to run, seated where the board has it
+}
+preset.onchange = () => choose(preset.value);
 const respot = () => parts.forEach(q => spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }));
 function reseat() { setup(S.p.preset === 'shellsmith/deck' ? DECK : whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)'); }
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
@@ -80,20 +81,24 @@ const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shap
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
 const set = (k: keyof Params, v: number) => { (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
 const button = (text: string, cls: string, title = '') => Object.assign(document.createElement('button'), { textContent: text, className: cls, title });
-let group = '', feature: keyof Params | undefined, fold = $('#sliders');
+// which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
+const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
+const OPEN = new Set(['Your hand (mm)', 'Keys', 'Case and bottom', 'Enclosure']);
+const home = (s: string) => $('#sl-' + (STEP[s] ?? 'case'));
+let group = '', feature: keyof Params | undefined, fold: HTMLElement = home('');
 const folds: Record<string, HTMLDetailsElement> = {}, notes: (() => void)[] = [];
 for (const s of SLIDERS) {
   if (typeof s === 'string') {                                       // a group: a fold, closed until wanted
     group = ONLY[s] ?? ''; feature = OPTIONAL[s]?.[0];
-    fold = folds[s] = Object.assign(document.createElement('details'), { className: 'group' });
+    fold = folds[s] = Object.assign(document.createElement('details'), { className: 'group', open: OPEN.has(s) });
     const head = Object.assign(document.createElement('summary'), { textContent: s }), note = document.createElement('small');
-    head.append(note); fold.append(head); $('#sliders').append(fold);
+    head.append(note); fold.append(head); home(s).append(fold);
     const mine = folds[s];
     notes.push(() => { const all = [...mine.querySelectorAll('input')]; note.textContent = all.length && all.every(i => i.disabled) ? 'set by the layout' : ''; });
     if (feature) {                                                   // a feature added as a whole: '+ name' while it is off; on, its fold and a x to take it off again
       const [k, on] = OPTIONAL[s], add = button(`+ ${s}`, 'add', `Add a ${s.toLowerCase()}`), x = button('Remove', 'x', `Remove the ${s.toLowerCase()}`);
       add.onclick = () => { set(k, on); mine.open = true; }; x.onclick = e => { e.preventDefault(); set(k, 0); };
-      head.append(x); $('#sliders').append(add);
+      head.append(x); home(s).append(add);
       if (group) add.dataset.only = group;
       sync.push(() => { mine.hidden = !S.p[k]; add.hidden = !!S.p[k]; });
     }
@@ -102,20 +107,68 @@ for (const s of SLIDERS) {
   }
   const [k, text, min, max, step] = s, own = feature;
   if (own === k && max === 1) continue;                              // a pure on / off: the fold's + and x are its switch
-  const label = document.createElement('label'), input = document.createElement('input'), out = document.createElement('output');
-  Object.assign(input, { type: 'range', min, max, step });
-  input.oninput = () => { out.value = input.value; set(k, +input.value); };
-  sync.push(() => { input.value = out.value = String(S.p[k]); input.disabled = !!S.p.preset && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); label.hidden = !!own && !S.p[own]; });   // the hinged base sets the tent
-  label.append(text, input, out);
-  fold.append(label);
+  // one control per kind of value: on / off is a switch, a small whole number a − n + count, a length or angle a slider with its number typed
+  const flag = min === 0 && max === 1, count = !flag && step === 1 && max - min <= 10;
+  const row = document.createElement(count ? 'div' : 'label'), input = document.createElement('input');   // a count is a div: a label would pass a click on its text to the − button
+  let show: () => void;
+  if (flag) {
+    Object.assign(input, { type: 'checkbox' }); input.setAttribute('role', 'switch');
+    input.onchange = () => set(k, input.checked ? 1 : 0);
+    row.append(text, input);
+    show = () => { input.checked = !!S.p[k]; };
+  } else if (count) {
+    Object.assign(input, { type: 'number', min, max, step }); input.setAttribute('aria-label', text);
+    const box = Object.assign(document.createElement('span'), { className: 'count' }), less = button('−', '', `Fewer ${text.toLowerCase()}`), more = button('+', '', `More ${text.toLowerCase()}`);
+    const by = (d: number) => { const v = Math.min(max, Math.max(min, Math.round(+input.value) + d)); input.value = String(v); if (v !== S.p[k]) set(k, v); };
+    less.onclick = () => by(-1); more.onclick = () => by(1); input.onchange = () => by(0);
+    box.append(less, input, more); row.append(text, box);
+    show = () => { input.value = String(S.p[k]); less.disabled = more.disabled = input.disabled; };
+  } else {
+    const range = Object.assign(document.createElement('input'), { type: 'range', min, max, step });
+    Object.assign(input, { type: 'number', min, max, step }); input.setAttribute('aria-label', `${text}, typed`);
+    range.oninput = () => { input.value = range.value; set(k, +range.value); };
+    input.onchange = () => { const v = Math.min(max, Math.max(min, +input.value || 0)); input.value = range.value = String(v); set(k, v); };
+    row.append(text, input, range); row.classList.add('slide');
+    show = () => { input.value = range.value = String(S.p[k]); range.disabled = input.disabled; };
+  }
+  row.classList.add('set');
+  sync.push(() => { input.disabled = !!S.p.preset && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); show(); row.hidden = !!own && !S.p[own]; });   // the hinged base sets the tent
+  fold.append(row);
 }
 folds['Case and bottom'].querySelector('summary')!.after($('#screwBox'));
 sync.push(...notes);                                                 // after the sliders: a fold whose every slider is off says so
 // why some sliders are off: a board's keys sit where the board has them
 sync.push(() => { const name = PRESETS[S.p.preset]?.name; $('#locked').hidden = !name; $('#locked').textContent = name ? `${name.replace(' (flattened)', '')} sets where its keys are, so the hand and key sliders are off. Pick "Fitted to my hand" under Layout to shape your own.` : ''; });
+// a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs
+const segment = (sel: HTMLSelectElement) => {
+  const row = Object.assign(document.createElement('div'), { className: 'seg' });
+  row.setAttribute('role', 'radiogroup'); row.setAttribute('aria-label', sel.previousElementSibling?.textContent ?? '');
+  const fill = () => row.replaceChildren(...[...sel.options].map(o => {
+    const b = button(o.text.replace(/ \(.*\)| screws$/, ''), '', o.text);          // the short name; the whole one on hover
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(o.value === sel.value)); b.disabled = sel.disabled;
+    b.onclick = e => { e.preventDefault(); if (sel.value !== o.value) { sel.value = o.value; sel.dispatchEvent(new Event('change')); } fill(); };
+    return b;
+  }));
+  sel.after(row); return fill;
+};
+sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw'].map(id => segment($<HTMLSelectElement>(id)))));
+segment($<HTMLSelectElement>('#format'))();
+
+// the steps: the rail picks one, Back / Next walk them. An enclosure has no layout or hand
+const rail = [...document.querySelectorAll<HTMLButtonElement>('#rail [data-go]')], shown = () => rail.filter(b => getComputedStyle(b).display !== 'none');
+function go(step: string) {
+  document.body.dataset.step = step;
+  for (const b of rail) if (b.dataset.go === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+  const on = shown(), i = on.findIndex(b => b.dataset.go === step), next = on[i + 1];
+  $<HTMLButtonElement>('#prev').disabled = i <= 0;
+  Object.assign($<HTMLButtonElement>('#next'), { disabled: !next, textContent: next ? `Next: ${next.textContent}` : 'Next' });
+  $('aside').scrollTop = 0;
+}
+for (const b of rail) b.onclick = () => go(b.dataset.go!);
+const walk = (d: number) => { const on = shown(), i = on.findIndex(b => b.dataset.go === document.body.dataset.step); if (on[i + d]) go(on[i + d].dataset.go!); };
+$('#prev').onclick = () => walk(-1); $('#next').onclick = () => walk(1);
+sync.push(() => { const b = rail.find(b => b.dataset.go === document.body.dataset.step); go(b && getComputedStyle(b).display !== 'none' ? b.dataset.go! : 'make'); });
 sync.forEach(f => f());
-// open one fold to start: an enclosure's own, else the first with something to move
-(S.p.mode === 'box' ? folds.Enclosure : Object.values(folds).find(f => !f.hidden && getComputedStyle(f).display !== 'none' && f.querySelector('input:not(:disabled)')))?.setAttribute('open', '');
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
 onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
@@ -158,4 +211,5 @@ $('#all').onclick = () => {
   ]).buffer as ArrayBuffer, 'shellsmith.zip');
 };
 
-rebuild();
+// a first visit with no design in its link opens on a board people know, not a blank fitted layout (no parts: they are fetched only when asked for)
+if (location.hash.length < 2) choose('crkbd/rev1', false); else rebuild();
