@@ -17,6 +17,8 @@ export function track(m: ManifoldToplevel) {
   own.forEach(o => o.delete());
   // manifold-3d's own extrude and revolve hand _ToPolygons() to C++ and never delete it: a polygon vector lost per call. These delete it
   const raw = m as unknown as Record<string, (...a: unknown[]) => Freeable & { translate(v: number[]): Freeable }>, cs = protos[1] as Record<string, unknown>;
+  // ponytail: copied from 3.5.5's own (package.json pins it); a version without these internals stops here, not misbehaves
+  if (typeof raw._Extrude !== 'function' || typeof raw._Revolve !== 'function' || typeof (protos[1] as Record<string, unknown>)._ToPolygons !== 'function') throw new Error('manifold-3d changed: gc.ts copies 3.5.5\'s extrude / revolve, check them against the new version');
   cs.extrude = function (this: { _ToPolygons(): Freeable }, height: number, nDivisions = 0, twist = 0, scaleTop: number[] = [1, 1], center = false) {
     const v = this._ToPolygons(), s = raw._Extrude(v, height, nDivisions, twist, { x: scaleTop[0], y: scaleTop[1] });
     v.delete();
@@ -40,6 +42,8 @@ export function track(m: ManifoldToplevel) {
   for (const k of ['Manifold', 'CrossSection']) M[k] = new Proxy(M[k], { construct: (C, a) => { const o = Reflect.construct(C as new (...a: unknown[]) => object, a); made.push(o as Freeable); return o; } });
 }
 
+// ponytail: what gc can see is all freed (0 handles left after 40 builds), but the WASM heap still grows ~35 kB a build (Corne: 58 MB at
+// 1200 builds), with no handle to free: inside manifold or allocator fragmentation, unmeasured. ~350 MB at 10k builds; a debug manifold build if it matters
 export const mark = () => made.length;
 /** Solids a module keeps between builds (geom.ts's skin cache): release() never frees them; whoever put one in deletes it when done. */
 export const kept = new Set<unknown>();
