@@ -56,6 +56,18 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     return Manifold.cylinder(long, r, r, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]).translate(at);
   };
   const threaded = (q: Part) => !!q.mount && out(q);
+  /** What stands out past a part's open end, in its own frame: every point ahead of where, from that end in, the part first spans 0.8 of
+   *  its width across (the board's edge, as kind.ts nose() finds it): a USB socket, or a barrel jack and a USB socket side by side. The
+   *  last 0.25 mm before it is left out: a board's end comes in any order, its middle first, and a rounded corner widens it over 0.2 mm.
+   *  The whole part when nothing stands out half a mm. */
+  const nose = (q: Part) => {
+    const { b, onX, s } = facing(q), a = onX ? 0 : 1, c = 1 - a, P = q.points, end = s > 0 ? b.max[a] : b.min[a], wide = b.max[c] - b.min[c];
+    const deep = (i: number) => Math.abs(end - P[i * 3 + a]), idx = Array.from({ length: P.length / 3 }, (_, i) => i).sort((i, j) => deep(i) - deep(j));
+    let lo = Infinity, hi = -Infinity, n = 0;
+    for (; n < idx.length; n++) { const v = P[idx[n] * 3 + c]; lo = Math.min(lo, v); hi = Math.max(hi, v); if (hi - lo >= 0.8 * wide) break; }
+    const edge = n < idx.length ? deep(idx[n]) : 0;
+    return edge >= 0.5 ? Manifold.hull(idx.filter(i => deep(i) < edge - 0.25).map(i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]] as V3)) : q.hull!;
+  };
   // what the case is carved out for. A panel-mount part (a jack with a nut) is carved only as far as its shoulder: past that the wall gets
   // a hole the size of its thread, not of the whole part, so there is wall for the nut to clamp
   const grown = hulls.map((h, i) => threaded(parts[i]) && back(parts[i], parts[i].mount![1]) || h.minkowskiSum(Manifold.cube(2 * CLEAR, true)));
@@ -70,9 +82,10 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     }
     if (q.port! <= -4 && q.port! >= -6) { const g = grill(q.hull!.project().offset(-1), q.port!); return g.isEmpty() ? none : g.extrude(60); }
     if (threaded(q)) return rod(q, 60);
-    // out through a wall: stand that end (or side) up, take the part's outline seen from there plus 1.5 for a plug's body, lay it back down
+    // out through a wall: stand that end (or side) up, take the outline seen from there plus 1.5 for a plug's body, lay it back down. Out of
+    // an end that is the socket's outline, not the board's; out of a side, the whole part's (a slide switch's lever travels along it)
     const { onX, s } = facing(q), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0];
-    return q.hull!.rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
+    return ([-2, -3].includes(q.port!) ? nose(q) : q.hull!).rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
   };
   const ports = parts.filter(q => q.port).map(q => port(q).transform(q.matrix as never));
   // a socket, jack or lever wants to be level with the OUTSIDE of the wall. The wall is drawn round what the parts need, so for the outline
