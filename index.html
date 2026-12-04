@@ -125,6 +125,21 @@
   #welcome { z-index: 1; position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); box-sizing: border-box; background: var(--base); border-radius: 24px; box-shadow: var(--up); padding: 20px 22px; display: grid; gap: 12px; }
   #welcome h2 { margin: 0; font-size: 20px; font-weight: 600; } #welcome ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
   #welcome .keys { color: var(--dim); font-size: 13px; } #welcome .go { justify-self: start; width: auto; padding: 0 22px; }
+  /* the hand measure: the whole screen at true size */
+  #handDlg { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--base); color: var(--ink); }
+  #handDlg::backdrop { background: var(--base); }
+  #handDlg .bar { position: absolute; z-index: 1; left: 50%; top: 20px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); box-sizing: border-box; display: grid; gap: 12px; padding: 18px 20px; border-radius: 24px; box-shadow: var(--up); background: var(--base); }
+  #handDlg h2 { margin: 0; font-size: 20px; font-weight: 600; } #handDlg .row button { flex: 0 1 auto; } #handDlg .row .primary { width: auto; padding: 0 22px; margin-left: auto; }
+  #handDlg .full { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--dim); } #handDlg .full button { min-height: 32px; font-size: 13px; }
+  #handDlg:fullscreen .full { display: none; }
+  #handDlg[data-phase=card] [data-phase=fingers], #handDlg[data-phase=fingers] [data-phase=card] { display: none; }
+  #handCard { position: absolute; left: 50%; top: 58%; transform: translate(-50%, -50%); border-radius: 3.2mm; box-shadow: var(--in); outline: 2px dashed var(--accent-deep); outline-offset: -2px; }
+  #handSvg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #handSvg line { stroke: var(--accent-deep); stroke-width: 2; stroke-dasharray: 6 6; }
+  #handSvg circle { fill: var(--base); stroke: var(--accent-deep); stroke-width: 2; cursor: grab; filter: drop-shadow(2px 2px 3px var(--shade)); }
+  #handSvg circle.tip { fill: var(--accent); } #handSvg circle:focus-visible { outline: none; stroke-width: 4; }
+  #handScale { margin: 10px 0; } #handSvg text.name { font-weight: 500; fill: var(--dim); }
+  #handSvg text { fill: var(--ink); font: 600 14px Geist, system-ui, sans-serif; paint-order: stroke; stroke: var(--base); stroke-width: 4px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   @media (max-width: 700px) {
     body { grid-template: 55dvh 45dvh / 1fr; } main { order: -1; }
@@ -174,6 +189,7 @@
     <section data-step="hand">
       <h2>Your hand</h2>
       <p>Each finger from the crease where it meets your palm to its tip. Today the differences between fingers set how far each column of keys is staggered.</p>
+      <button id="handOpen" class="primary">Measure my hand on the screen</button>
       <div id="sl-hand" class="field"></div>
     </section>
 
@@ -287,5 +303,23 @@
   <div id="stat"></div>
   <div id="building" role="status">Building the case…</div>
 </main>
+<dialog id="handDlg" aria-labelledby="handTitle">
+  <div data-phase="card" id="handCard"></div>
+  <svg data-phase="fingers" id="handSvg"></svg>
+  <div class="bar">
+    <p class="full">Works best full screen, so your whole hand fits. <button id="handFull">Go full screen</button></p>
+    <div data-phase="card" class="field">
+      <h2 id="handTitle">First, the screen's true size</h2>
+      <p>Hold any bank or ID card flat against the screen and slide until the dashed outline matches its edges. This browser remembers it.</p>
+      <input id="handScale" type="range" min="2" max="9" step="0.01" aria-label="Screen scale">
+      <div class="row"><button class="cancel">Cancel</button><button id="handCardOk" class="primary">It matches</button></div>
+    </div>
+    <div data-phase="fingers" class="field">
+      <h2>Lay your right hand flat on the screen</h2>
+      <p>For each finger, drag the hollow dot to the crease where it meets your palm and the filled dot to its tip.</p>
+      <div class="row"><button class="cancel">Cancel</button><button id="handRecal">Card size again</button><button id="handUse" class="primary">Use these lengths</button></div>
+    </div>
+  </div>
+</dialog>
 <script type="module" src="/src/main.ts"></script>
 </html>

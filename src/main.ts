@@ -14,6 +14,7 @@ import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
 import { draw, showBuilt } from './view';
+import { measureHand } from './hand';
 import './viewbar';
 import { qmkInfo } from './wiring';
 import { zip } from './zip';
@@ -72,6 +73,8 @@ function choose(v: string, seat = true) {
   if (seat && (S.p.preset || hasSetup())) reseat();   // a board comes with what it needs to run, seated where the board has it
 }
 preset.onchange = () => choose(preset.value);
+// the hand measured on the screen: a board sets its own keys, so measuring switches to the fitted layout first
+$('#handOpen').onclick = () => measureHand(S.p, f => { if (S.p.preset) choose(''); Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild(); });
 const respot = () => parts.forEach(q => spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }));
 function reseat() { setup(S.p.preset === 'shellsmith/deck' ? DECK : whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)'); }
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
