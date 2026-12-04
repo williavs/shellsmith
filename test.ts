@@ -223,6 +223,9 @@ const picked = (id: string) => ({ ...BOARD, preset: id, sw: stabbed(id) ? 'mx' a
 for (const id of Object.keys(PRESETS)) for (const bowl of [0, 12]) {
   const from = mark(), r = build(m, { ...picked(id), bowl, dish: bowl / 3 }, []);
   assert.deepEqual(r.warn, [], PRESETS[id].name);
+  assert.equal(r.screws.length, DEFAULTS.screws, `${PRESETS[id].name}: screws`);
+  // the case as a slicer or CAD reads it is one solid: no boss held to the wall by a pinch, no paper sheet (Redox, Minidox did)
+  assert.equal(new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: r.body.pos, triVerts: r.body.idx })).decompose().length, 1, `${PRESETS[id].name}${bowl ? ', bowled' : ''}: the case mesh reads as more than one solid`);
   assert.equal(r.keys.length, PRESETS[id].keys.length);
   assert.ok(r.solid.volume() > 1000, `${PRESETS[id].name}: nothing was built`);
   release(from);

@@ -211,14 +211,24 @@ function laid(m: ManifoldToplevel, given: Params): Key[] {
   return [...keys, ...thumbs(down)];
 }
 
-/** A solid's triangles, read back through manifold once more: that pass drops the zero-volume fins booleans can leave where faces meet in
- *  one plane (a wall sliver with faces back to back), which CAD rejects in a STEP (four faces on one edge). */
+/** A solid's triangles, read back as a slicer or CAD reads them: what that read splits off as a fin (booleans leave them where faces meet
+ *  in one plane, a wall sliver with faces back to back, which CAD rejects in a STEP: four faces on one edge) is dropped. */
 export const mesh = (s: Manifold): Mesh => {
-  const again = new (s.constructor as new (m: unknown) => Manifold)(s.getMesh());
-  // a cut can leave zero-volume sheets that only a re-read sees: as pieces of their own they go (a slicer or OCC counts each as a body)
-  const pieces = again.decompose(), solid = pieces.filter(p => p.volume() > 1e-6), made: Manifold[] = [];
-  const whole = solid.length < pieces.length ? solid.reduce((a, b) => { const c = a.add(b); made.push(c); return c; }) : again, g = whole.getMesh();
-  for (const p of new Set([again, ...made, ...pieces])) p.delete();      // every sum along the way: 3+ pieces make more than the last
+  const C = s.constructor as new (m: unknown) => Manifold, junk: Manifold[] = [];
+  let g = s.getMesh();
+  // a fin, a paper sheet or a needle is a piece under 0.05 mm thick on average (2 x volume over area): nothing that thin prints. The
+  // first pass sends the cut through manifold (a STEP wants its tidy triangles); each next one reads what would be handed out, with no
+  // merge list as any reader does, and hands it out when that read finds no such piece. A re-read is not always a no-op (it can split a
+  // needle off what the last read kept whole), so the read that counts is the one of the very triangles handed out. 4 passes at most
+  const Mesh = g.constructor as new (o: object) => typeof g;
+  for (let pass = 0; pass < 4; pass++) {
+    const read = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts })), pieces = read.decompose();
+    junk.push(read, ...pieces);
+    const keep = pieces.filter(p => 2 * p.volume() > 0.05 * p.surfaceArea());
+    if (pass && keep.length === pieces.length) break;
+    g = (keep.length === pieces.length ? read : keep.reduce((a, b) => { const c = a.add(b); junk.push(c); return c; })).getMesh();
+  }
+  for (const p of new Set(junk)) p.delete();
   return { pos: g.vertProperties.slice(), idx: g.triVerts.slice() };
 };
 
@@ -376,7 +386,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     if (top <= 0 || faceUp(q.port) || q.stem !== undefined) return [];
     return [{ shell: W(plan.offset(p.wall, 'Round').extrude(top + p.wall + TOP).translate([0, 0, -TOP])), room: W(plan.extrude(top + BIG).translate([0, 0, -BIG])) }];
   });
-  const cut = Manifold.union([deck, skin, ring, ...mends, ...fixings.map(f => f.boss), ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]).subtract(Manifold.union([
+  const walls = Manifold.union([deck, skin, ring, ...mends, ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
+  const cut = Manifold.union([walls, ...fixings.map(f => f.boss)]).subtract(Manifold.union([
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
     W(Manifold.union(keys.flatMap(k => [
       box(k, [sw.hole, sw.hole], -TOP - 1, 1), box(k, [sw.hole + 2, sw.hole + 2], -TOP - sw.below, -sw.lip),   // the hole, and the pocket under the lip the clips catch
@@ -389,7 +400,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // what is under 1 % of it, and say so when a dropped piece is big enough to be a real part of the design.
   const lumps = cut.decompose().sort((a, b) => b.volume() - a.volume()), body = lumps[0];
   if (lumps.slice(1).some(l => l.volume() > 0.01 * body.volume())) warn.push(`The case came out as ${lumps.length} pieces.`);
-  const screws = fixings.filter(f => f.held ? f.held.intersect(body).volume() > 0.3 * f.held.volume() : f.boss.intersect(body).volume() > 0.5 * f.boss.volume());     // a boss that found no wall to hold on to fell off with the crumbs
+  const screws = fixings.filter(f => f.held ? f.held.intersect(body).volume() > 0.3 * f.held.volume() : f.boss.intersect(body).volume() > 0.5 * f.boss.volume() && f.boss.intersect(walls).volume() > 0.15 * f.boss.volume());     // a boss that found no wall to hold on to fell off with the crumbs, or stands beside one, held by a pinch (one against the wall has a quarter of itself in it)
   // a PCB has only so many holes: fewer screws than asked is the board's, not a failure
   const want = holed ? Math.min(p.screws, pcbHoles.length) : p.screws;
   if (screws.length < want) warn.push(`Only ${screws.length} of ${want} screws found room.`);
