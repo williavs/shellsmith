@@ -10,6 +10,7 @@ import { rest } from './rest.ts';
 import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
 import { BIG, faceUp, openings } from './openings.ts';
+import { kept } from './gc.ts';
 
 /** hole: the plate's cutout. lip: the plate thickness its clips catch under. below: how deep it reaches under the plate's top, pins and all.
  *  cap: a stand-in cap's height. top: the cap's top over the plate's top. keycap: a 1u cap's footprint. pcb: its PCB's top under the plate's top.
@@ -217,6 +218,7 @@ export function build(m: ManifoldToplevel, given: Params, parts: Part[]) {
     off.push(...r.lost);
   }
 }
+let shell: { key: string; skin: Manifold; underTop: Manifold; underSkin: Manifold } | undefined;
 function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, number][]) {
   const { Manifold, CrossSection } = m, sw = SWITCHES[p.sw], warn: string[] = [], TOP = p.plate;
   const keys = layout(m, p);
@@ -273,9 +275,18 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const tops = pieces.map(c => c.map(([i, x, y]) => pt(frames[i], x, y, 0))), bots = pieces.map(c => c.map(([i, x, y]) => pt(frames[i], x, y, -TOP)));
   // the thumb cluster sits on its own plane: where its tiles and the fingers' overlap in plan, fill from the lower underside to the higher top, so the step between them is closed
   const col = (thumb: boolean, face: V3[][], far: number) => Manifold.union(pieces.flatMap((c, i) => !!keys[c[0][0]].thumb === thumb ? [Manifold.hull([...face[i], ...face[i].map(v => [v[0], v[1], v[2] + far] as V3)])] : []));
-  const step = keys.some(k => k.thumb) ? [col(false, tops, -BIG).intersect(col(true, bots, BIG)), col(true, tops, -BIG).intersect(col(false, bots, BIG))] : [];
-  const skin = Manifold.union([...pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i]])), ...step]);
-  const underTop = Manifold.union(pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i], ...tops[i].map(drop), ...bots[i].map(drop)]))), underSkin = underTop.subtract(skin);   // everything below the skin's top / its underside
+  // the skin and what is under it are a third of a build, and most sliders (floor, lip, screws, grills, seats) leave them as they were:
+  // kept from the last build while their corners are the same, to the last digit
+  const shellKey = JSON.stringify([tops, bots, pieces.map(c => !!keys[c[0][0]].thumb)]);
+  if (shell?.key !== shellKey) {
+    if (shell) for (const s of [shell.skin, shell.underTop, shell.underSkin]) { kept.delete(s); s.delete(); }
+    const step = keys.some(k => k.thumb) ? [col(false, tops, -BIG).intersect(col(true, bots, BIG)), col(true, tops, -BIG).intersect(col(false, bots, BIG))] : [];
+    const skin = Manifold.union([...pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i]])), ...step]);
+    const underTop = Manifold.union(pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i], ...tops[i].map(drop), ...bots[i].map(drop)])));   // everything below the skin's top
+    shell = { key: shellKey, skin, underTop, underSkin: underTop.subtract(skin) };                                                            // and below its underside
+    for (const s of [skin, underTop, shell.underSkin]) kept.add(s);
+  }
+  const { skin, underTop, underSkin } = shell;
 
   // plan: the roof is the skin seen from above, the window is the roof less the wall; round them a flat DECK at plate level covers the parts
   const roofW = skin.project(), windowW = roofW.offset(-p.wall, 'Round');
