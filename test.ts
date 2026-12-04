@@ -64,6 +64,9 @@ for (const [id, b] of Object.entries(PCBS)) {
   assert.ok(Math.hypot(k0.x - x0, k0.y - y0) < 1e-6, `${PRESETS[id].name}: keys not on the footprints`);
   release(from);
 }
+// a mounting hole is where its pad is, not its footprint's origin (tools/hardware.py): the Corne's 7th is 10 mm off its origin, the Let's Split's 1.7
+assert.equal(PCBS['crkbd/rev1'].holes.length, 7, 'Corne: a hole read off its footprint origin');
+assert.deepEqual(PCBS['lets_split/rev2'].holes[0].slice(0, 2), [9.5, 9.5], "Let's Split: a hole read off its footprint origin");
 console.log(`ok  on its own PCB: ${Object.keys(PCBS).length} boards, the PCB clear of the plastic, screws through its holes`);
 const bare = build(m, { ...DEFAULTS, clips: 0 }, []).base.volume(), clipped = low.base.volume() - bare;
 assert.ok(clipped > 150 && clipped < 3 * 150, `three wire clips add ${clipped.toFixed(0)} mm3 to the bottom plate`);      // a clip is 6 x 5 x 5 less its slot
