@@ -6,7 +6,7 @@ import { SWITCHES } from './geom';
 import { onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, type Placed, type Spot } from './state';
 import { wants } from './kind';
-import { OUT, spot, underKeys } from './spot';
+import { OUT, arrange, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
 import { measuring, pick } from './measure';
@@ -126,6 +126,7 @@ export function select(q?: Placed) {
   q ? gizmo.attach(q.mesh) : gizmo.detach();
   glass(); draw();
 }
+$('#arrange').onclick = () => { select(); arrange(); S.reframe = true; rebuild(); draw(); };
 const mode = $('#mode'), file = $<HTMLInputElement>('#file'), main = $('main');
 mode.onclick = () => { gizmo.setMode(gizmo.mode === 'translate' ? 'rotate' : 'translate'); mode.textContent = gizmo.mode === 'translate' ? 'Move' : 'Turn'; draw(); };
 file.onchange = () => { [...file.files!].forEach(f => addStep(f.name, read(f))); file.value = ''; };

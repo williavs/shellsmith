@@ -29,6 +29,64 @@ export function underKeys(mesh: THREE.Mesh) {
   return S.last!.keys.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1));
 }
 
+/** The turn that points a part's wall opening at the back wall (+y); 0 for a part with none. */
+function facing(port: number, size: THREE.Vector3) {
+  if (!OUT.includes(port)) return 0;
+  const onX = (port > -4) === (size.x > size.y), sign = port === -2 || port === -7 ? 1 : -1;
+  return onX ? sign * Math.PI / 2 : sign > 0 ? 0 : Math.PI;
+}
+
+/** An enclosure's parts packed as small as they go: those with a socket in a row along the back wall, looking out; what does not fit there
+ *  along the front, looking out the front; the rest in rows between, longest first, each turned the way that fits. Every width from the
+ *  widest part to all in one row is tried, and the smallest footprint wins. ponytail: rows, not a full 2D pack; sockets on the back and front
+ *  walls only (the sides when a case has more sockets than those two walls hold) */
+export function arrange(gap = 3) {
+  const all = parts.map(q => { const size = q.mesh.geometry.boundingBox!.getSize(new THREE.Vector3()), turn = facing(q.port, size), side = Math.abs(Math.sin(turn)) > 0.5;
+    return { q, size, turn, out: OUT.includes(q.port), w: side ? size.y : size.x, d: side ? size.x : size.y }; });
+  const out = all.filter(a => a.out).sort((a, b) => b.w - a.w), inner = all.filter(a => !a.out).sort((a, b) => Math.max(b.size.x, b.size.y) - Math.max(a.size.x, a.size.y));
+  if (!all.length) return;
+  type At = { a: (typeof all)[0]; x: number; y: number; turn: number; w: number; d: number };
+  let best: { at: At[]; area: number } | undefined;
+  const widest = Math.max(...all.map(a => Math.min(a.w, a.d)), ...out.map(a => a.w)), most = all.reduce((s, a) => s + Math.max(a.w, a.d) + gap, 0);
+  for (let W = widest; W <= most + gap; W += 2) {
+    // a row, left to right, its back edge on y0 (going down, -y): what fits on it and how deep it is
+    const row = (items: { a: (typeof all)[0]; w: number; d: number; turn: number }[], y0: number, at: At[], backs: boolean) => {
+      let x = 0, deep = 0; const put: typeof items = [];
+      for (const it of items) { if (x + it.w > W + 0.01) break; put.push(it); x += it.w + gap; deep = Math.max(deep, it.d); }
+      for (const [i, it] of put.entries()) { const left = put.slice(0, i).reduce((s, o) => s + o.w + gap, 0); at.push({ a: it.a, x: left + it.w / 2, y: backs ? y0 - it.d / 2 : y0 - deep + it.d / 2, turn: it.turn, w: it.w, d: it.d }); }
+      return { put: put.length, deep };   // the row's parts are in `at`
+    };
+    const at: At[] = [];
+    let y = 0, left = out.map(a => ({ a, w: a.w, d: a.d, turn: a.turn }));
+    const back = row(left, y, at, true); left = left.slice(back.put); y -= back.deep + (back.put ? gap : 0);
+    // the rest go between, deepest first, each into the first row with room left (a row is as deep as its first): landscape when the row
+    // is wide enough, standing up when it is not
+    // the back row is a shelf like the others: what is left of it after the sockets takes parts too
+    const backW = at.reduce((s, t) => s + t.w + gap, 0), rows: { y: number; deep: number; x: number }[] = back.put ? [{ y: 0, deep: back.deep, x: backW }] : [];
+    let fits = true;
+    for (const a of [...inner].sort((p, q) => Math.min(q.size.x, q.size.y) - Math.min(p.size.x, p.size.y))) {
+      const long = Math.max(a.size.x, a.size.y), short = Math.min(a.size.x, a.size.y), flat = a.size.x >= a.size.y;
+      const ways = [{ w: long, d: short, turn: flat ? 0 : Math.PI / 2 }, { w: short, d: long, turn: flat ? Math.PI / 2 : 0 }].filter(o => o.w <= W + 0.01);
+      if (!ways.length) { fits = false; break; }
+      let r: (typeof rows)[0] | undefined, o = ways[0];
+      for (const way of ways) { r = rows.find(r => r.x + way.w <= W + 0.01 && way.d <= r.deep + 0.01); if (r) { o = way; break; } }
+      if (!r) { r = { y, deep: o.d, x: 0 }; rows.push(r); y -= o.d + gap; }
+      at.push({ a, x: r.x + o.w / 2, y: r.y - o.d / 2, turn: o.turn, w: o.w, d: o.d }); r.x += o.w + gap;
+    }
+    if (!fits) continue;
+    // the front row: sockets turned round to look out the front, their backs (the socket's far side) against the row above
+    const front = left.map(it => ({ ...it, turn: it.turn + Math.PI }));
+    if (front.length) { const r = row(front, y, at, false); if (r.put < front.length) continue; y -= r.deep; } else y += gap;
+    // the smallest footprint, but not a stick: past 1.5 to 1 a case costs more the longer it gets (it is held, pocketed, put on a desk)
+    const D = -y, area = W * D * (1 + 0.25 * Math.max(0, Math.max(W, D) / Math.min(W, D) - 1.5));
+    if (!best || area < best.area - 0.5) best = { at, area };
+  }
+  if (!best) return;
+  // centred on the origin, each on the enclosure's 2 mm seat
+  const cx = (Math.min(...best.at.map(t => t.x - t.w / 2)) + Math.max(...best.at.map(t => t.x + t.w / 2))) / 2, cy = (Math.min(...best.at.map(t => t.y - t.d / 2)) + Math.max(...best.at.map(t => t.y + t.d / 2))) / 2;
+  for (const t of best.at) { t.a.q.mesh.rotation.set(0, 0, t.turn); t.a.q.mesh.position.set(t.x - cx, t.y - cy, 2 - t.a.q.mesh.geometry.boundingBox!.min.z); }
+}
+
 /** Put the part where it belongs. With a seat (`to`, a board's own place for its controller or jack) it takes that. Otherwise every
  *  place round and under the keys is priced: what it adds to the outline (the growth of the hull round keys and parts, so a bay between
  *  them is free), what it adds to the height and how far it is from the controller, and the cheapest wins, the furthest back among equals. So on a tented case a board
@@ -47,8 +105,7 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind }: Spot
   // a knob's body under the plate, its stem up through it; a stem too short to clear the plate (a tactile switch's plunger) rises until its tip
   // stands 0.5 proud of the top, its body pocketed into the plate's underside
   const beside = stem !== undefined ? Math.max(-S.p.plate - 0.5 - stem, 0.5 - box.max.z) : (top ?? (shows ? -1 : -S.p.plate - 1)) - box.max.z;
-  const onX = (port > -4) === (size.x > size.y), sign = port === -2 || port === -7 ? 1 : -1, long = onX ? size.x : size.y, wide = onX ? size.y : size.x;
-  const face = wall ? onX ? sign * Math.PI / 2 : sign > 0 ? 0 : Math.PI : 0;                                         // a wall opening looks at the back wall
+  const onX = (port > -4) === (size.x > size.y), long = onX ? size.x : size.y, wide = onX ? size.y : size.x, face = facing(port, size);
 
   if (S.p.mode === 'box' && !to) {                                  // an enclosure has no keys: parts go in a row, left to right, backs on one line, on a 2 mm seat
     // after the ones before it, so laying them all out again goes in order
