@@ -22,24 +22,33 @@ onBuilt.push(() => {
   const moved = parts.filter(q => (faceUp(q.port) || q.stem !== undefined) && underKeys(q.mesh) && (spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }), !underKeys(q.mesh)));
   if (moved.length) rebuild();
 });
-let reader: ReturnType<typeof import('occt-import-js')['default']> | undefined, ids = 0;
+let ids = 0;
+// STEP files are read off the page (occt.ts, which loads the reader on the first part). Shelf parts are fetched and read once, by name:
+// a reseat or a preset switch puts the same ones back. A file dropped in is read each time, never kept
+type Read = { pos: Float32Array; idx: Uint32Array; color: Float32Array } | undefined;
+let occt: Worker | undefined, asks = 0;
+const answers = new Map<number, (r: Read) => void>(), shelved = new Map<string, Promise<Read>>();
+const read = async (file: File) => {
+  const bytes = await file.arrayBuffer();
+  occt ??= Object.assign(new Worker(new URL('./occt.ts', import.meta.url), { type: 'module' }), {
+    onmessage: (e: MessageEvent) => { answers.get(e.data.id)?.(e.data.pos && e.data); answers.delete(e.data.id); },
+    onerror: () => { answers.forEach(r => r(undefined)); answers.clear(); occt?.terminate(); occt = undefined; },   // it died (out of memory): what it held reads as failed
+  });
+  return new Promise<Read>(r => { answers.set(++asks, r); occt!.postMessage({ id: asks, bytes }, [bytes]); });
+};
 
-async function addStep(file: File, opt: Spot = {}) {
-  stat.textContent = `Reading ${file.name}…`;
-  const [{ default: occt }, { default: wasm }] = await Promise.all([import('occt-import-js'), import('occt-import-js/dist/occt-import-js.wasm?url')]);
-  const res = (await (reader ??= occt({ locateFile: () => wasm }))).ReadStepFile(new Uint8Array(await file.arrayBuffer()), null);
-  if (!res.success || !res.meshes.length) { warn.textContent = `${file.name} did not read as a STEP file.`; return; }
-  let at = 0;
-  const idx = res.meshes.flatMap(g => { const o = at; at += g.attributes.position.array.length / 3; return g.index.array.map(i => i + o); });
-  const tint = res.meshes.flatMap(g => { const c = g.color ?? [0.25, 0.55, 0.42]; return Array.from({ length: g.attributes.position.array.length }, (_, i) => c[i % 3]); });
-  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(res.meshes.flatMap(g => g.attributes.position.array), 3))
-    .setAttribute('color', new THREE.Float32BufferAttribute(tint, 3)).setIndex(idx);
+async function addStep(name: string, reading: Promise<Read>, opt: Spot = {}) {
+  stat.textContent = `Reading ${name}…`;
+  const res = await reading;
+  if (!res) { warn.textContent = `${name} did not read as a STEP file.`; return; }
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(res.pos.slice(), 3))     // a copy: centring and turning change it
+    .setAttribute('color', new THREE.BufferAttribute(res.color, 3)).setIndex(new THREE.BufferAttribute(res.idx, 1));
   geo.center().computeBoundingBox();
   const size = geo.boundingBox!.getSize(new THREE.Vector3());
   if (size.x < size.y && size.x < size.z) geo.rotateY(Math.PI / 2); else if (size.y < size.z) geo.rotateX(Math.PI / 2);    // lie flat: thinnest way up
   await first;
-  const name = file.name.replace(/\.(step|stp)$/i, '');
-  place(name, new THREE.Mesh(geo, partPaint), { ...wants(name, geo), ...opt });   // what its kind wants, unless it came with an opening or a place of its own
+  const short = name.replace(/\.(step|stp)$/i, '');
+  place(short, new THREE.Mesh(geo, partPaint), { ...wants(short, geo), ...opt });   // what its kind wants, unless it came with an opening or a place of its own
 }
 
 // parts that fix through a panel with a nut: [thread diameter, thread length from tip to shoulder], measured off the catalog STEP
@@ -104,10 +113,10 @@ function select(q?: Placed) {
 const mode = $('#mode'), file = $<HTMLInputElement>('#file'), main = $('main');
 mode.onclick = () => { gizmo.setMode(gizmo.mode === 'translate' ? 'rotate' : 'translate'); mode.textContent = gizmo.mode === 'translate' ? 'Move' : 'Turn'; draw(); };
 $('#add').onclick = () => file.click();
-file.onchange = () => { [...file.files!].forEach(f => addStep(f)); file.value = ''; };
+file.onchange = () => { [...file.files!].forEach(f => addStep(f.name, read(f))); file.value = ''; };
 main.ondragover = e => { e.preventDefault(); main.classList.add('drop'); };
 main.ondragleave = () => main.classList.remove('drop');
-main.ondrop = e => { e.preventDefault(); main.classList.remove('drop'); [...e.dataTransfer!.files].filter(f => /\.(step|stp)$/i.test(f.name)).forEach(f => addStep(f)); };
+main.ondrop = e => { e.preventDefault(); main.classList.remove('drop'); [...e.dataTransfer!.files].filter(f => /\.(step|stp)$/i.test(f.name)).forEach(f => addStep(f.name, read(f))); };
 
 // the held part by hand: arrows nudge it 1 mm the way they point ON SCREEN (shift: 5), page up / down lift it, R turns it a quarter, F flips it over
 const QUARTER = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
@@ -156,7 +165,9 @@ export async function fromShelf(name: string, opt: Spot = {}) {
   const url = shelf.get(name);
   if (!url) return;
   stat.textContent = `Fetching ${name}…`;
-  await addStep(new File([await (await fetch(url)).blob()], `${name}.step`), { ...opt, src: name });
+  const got = shelved.get(name) ?? fetch(url).then(async r => read(new File([await r.blob()], `${name}.step`))).finally(() => stat.textContent === `Fetching ${name}…` && (stat.textContent = `Reading ${name}…`));
+  if (!shelved.has(name)) shelved.set(name, got.then(r => r ?? (shelved.delete(name), r), e => { shelved.delete(name); throw e; }));   // a failure is not kept: it is tried again next time
+  await addStep(`${name}.step`, shelved.get(name)!, { ...opt, src: name });
 }
 catalog.onfocus = stock;
 catalog.onchange = () => { const name = catalog.value; if (shelf.has(name)) { catalog.value = ''; fromShelf(name); } };
