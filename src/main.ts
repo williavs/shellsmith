@@ -1,6 +1,6 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
-import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, STAGGER_K, SWITCHES, onPcb, settle, type Params } from './geom';
+import { DEFAULTS, FINGERS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, STAGGER_K, SWITCHES, onPcb, settle, type Key, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
@@ -79,13 +79,15 @@ preset.onchange = () => { if (!preset.value && S.p.preset) { unlock(); sync.forE
 // fitted layout nearest the board (its columns, rows and thumbs; each finger's length worked back from its column's stagger, geom.ts)
 let from = '';
 function unlock() {
-  const keys = (S.last?.keys ?? []).filter(k => !k.thumb).sort((a, b) => a.x - b.x), cols: number[][] = [];
-  for (const k of keys) if (cols.length && k.x - cols.at(-1)!.at(-2)! < S.p.pitch / 2) cols.at(-1)!.push(k.x, k.y); else cols.push([k.x, k.y]);
-  const low = cols.map(c => Math.min(...c.filter((_, i) => i % 2))), mid = Math.min(2, cols.length - 1), finger = ['index', 'index', 'middle', 'ring', 'pinky', 'pinky'];
-  const len = (f: string) => { const dy = low.flatMap((y, c) => finger[c] === f ? [y - low[mid]] : []); return dy.length ? Math.round(S.p.middle + dy.reduce((a, b) => a + b) / dy.length / STAGGER_K) : S.p[f as 'index']; };
-  const { thumbX, thumbY, thumbRot } = DEFAULTS;
   from = S.p.preset;
-  S.p = fromLink({ ...S.p, preset: '', cols: cols.length, rows: Math.max(...cols.map(c => c.length / 2)), thumbs: (S.last?.keys ?? []).filter(k => k.thumb).length, index: len('index'), ring: len('ring'), pinky: len('pinky'), splay: 0, thumbX, thumbY, thumbRot });
+  const { thumbX, thumbY, thumbRot } = DEFAULTS, shape: Partial<Params> = { preset: '', splay: 0, thumbX, thumbY, thumbRot }, built = S.last?.keys ?? [], cols: Key[][] = [];
+  for (const k of built.filter(k => !k.thumb).sort((a, b) => a.x - b.x)) { const c = cols.at(-1); if (c && k.x - c.at(-1)!.x < S.p.pitch / 2) c.push(k); else cols.push([k]); }
+  if (cols.length) {                                                 // no build to read yet: only the lock comes off
+    const low = cols.map(c => Math.min(...c.map(k => k.y))), mid = Math.min(2, cols.length - 1);
+    const len = (f: 'index' | 'ring' | 'pinky') => { const dy = low.flatMap((y, c) => FINGERS[c] === f ? [y - low[mid]] : []); return dy.length ? Math.round(S.p.middle + dy.reduce((a, b) => a + b) / dy.length / STAGGER_K) : S.p[f]; };
+    Object.assign(shape, { cols: cols.length, rows: Math.max(...cols.map(c => c.length)), thumbs: built.filter(k => k.thumb).length, index: len('index'), ring: len('ring'), pinky: len('pinky') });
+  }
+  S.p = fromLink({ ...S.p, ...shape });
 }
 $('#relock').onclick = () => choose(from);
 $('#handOpen').onclick = () => measureHand(S.p, f => { if (S.p.preset) unlock(); Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild(); });
@@ -164,13 +166,14 @@ sync.push(() => {
 const segment = (sel: HTMLSelectElement) => {
   const row = Object.assign(document.createElement('div'), { className: 'seg' });
   row.setAttribute('role', 'radiogroup'); row.setAttribute('aria-label', sel.previousElementSibling?.textContent ?? '');
-  const fill = () => row.replaceChildren(...[...sel.options].map(o => {
-    const b = button(o.text.replace(/ \(.*\)| screws$/, ''), '', o.text);          // the short name; the whole one on hover
-    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(o.value === sel.value)); b.disabled = sel.disabled;
-    b.onclick = e => { e.preventDefault(); if (sel.value !== o.value) { sel.value = o.value; sel.dispatchEvent(new Event('change')); } fill(); };
+  const buttons = [...sel.options].map(o => {                                   // the options are fixed once the page has started
+    const b = button(o.text.replace(/ \(.*\)| screws$/, ''), '', o.text);     // the short name; the whole one on hover
+    b.setAttribute('role', 'radio');
+    b.onclick = e => { e.preventDefault(); if (sel.value !== o.value) { sel.value = o.value; sel.dispatchEvent(new Event('change')); } show(); };
     return b;
-  }));
-  sel.after(row); return fill;
+  });
+  const show = () => buttons.forEach((b, i) => { b.setAttribute('aria-checked', String(sel.options[i].value === sel.value)); b.disabled = sel.disabled; });
+  row.append(...buttons); sel.after(row); return show;
 };
 sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw'].map(id => segment($<HTMLSelectElement>(id)))));
 segment($<HTMLSelectElement>('#format'))();
