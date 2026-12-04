@@ -12,7 +12,7 @@ let held: { cap: THREE.Object3D; base: THREE.Matrix4; left: boolean; at: number;
 const depth = () => { if (!held) return 0; const t = still.matches ? 1 : Math.min(1, (performance.now() - held.at) / (held.to ? DOWN : UP)); return held.from + (held.to - held.from) * (1 - (1 - t) ** 3); };
 
 /** The cap under a screen point, either hand: the left is tried as the mirror of the right, as measure.ts does. */
-function capAt(e: PointerEvent) {
+export function capAt(e: PointerEvent) {
   const box = canvas.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2((e.clientX - box.left) / box.width * 2 - 1, 1 - (e.clientY - box.top) / box.height * 2), camera);
   const seam = mirrorX(), tries: [THREE.Ray, boolean][] = [[ray.ray.clone(), false]];

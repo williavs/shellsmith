@@ -91,6 +91,15 @@ const well = check('well 6, thick plate, no lip', { ...DEFAULTS, rim: 6, plate: 
 assert.ok(well.size[2] > low.size[2] + 5, 'the well did not raise the rim');
 check('3 x 2, no thumbs', { ...DEFAULTS, cols: 3, rows: 2, thumbs: 0 });
 const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
+{ // a key moved by hand (keyedit.ts): only that key, along its own frame, and turned with it
+  const was = layout(m, { ...DEFAULTS, bowl: 15 }), now = layout(m, { ...DEFAULTS, bowl: 15, edits: [[4, 3, 4, 10], [999, 1, 1, 1]] });
+  const k = was[4], n = now[4], along = [n.m[12] - k.m[12], n.m[13] - k.m[13], n.m[14] - k.m[14]];
+  const x = [k.m[0], k.m[1], k.m[2]], y = [k.m[4], k.m[5], k.m[6]], dot = (a: number[], b: number[]) => a.reduce((s, v, i) => s + v * b[i], 0);
+  assert.ok(Math.abs(dot(along, x) - 3) < 1e-9 && Math.abs(dot(along, y) - 4) < 1e-9, `a hand move goes along the key's own rows and columns: ${along}`);
+  assert.ok(Math.abs(n.r - k.r - 10) < 1e-9, 'a hand turn turns the key');
+  assert.ok(now.every((q, i) => i === 4 || q.m.every((v, j) => v === was[i].m[j])), 'a hand move moves only its own key; one past the last key is ignored');
+  console.log('ok  keys moved by hand: only their own, along their own frame');
+}
 assert.ok(Math.max(...xs(15)) > Math.max(...xs(0)) + 5, 'splay did not push the columns apart');
 
 // a real STEP, read the way the page reads it, parked behind the top row and half way down the wall

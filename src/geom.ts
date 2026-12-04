@@ -45,6 +45,7 @@ export const DEFAULTS = {
   plate: 3, rim: 0, gap: 1,                             // plate thickness, how deep the keys sit in a well, air between keys and wall
   wall: 2.4, floor: 2, lip: 2, fit: 0.25, cradle: 1, screws: 4, insert: 0, grill: 2, clips: 3,               // the bottom plate, the lip that locates it, the lip's slack per side
   rest: 0, restDrop: 3,                                 // wrist rest: how far it runs in front of the lowest key (0 = none), its top under the lowest cap top
+  edits: [] as number[][],                              // keys moved by hand on the model: [key, across, up (mm, in the key's own frame), turn (deg)]
   hinge: 0, tentLo: 14, tentHi: 22, tentSteps: 3,       // the hinged tenting base and its stand's steps, degrees (under ~14 the stand lies too flat for three seats: hinge.ts)
 };
 export type Params = typeof DEFAULTS;
@@ -121,6 +122,15 @@ const framed = (m: M4, r: number, more: Partial<Key> = {}): Key => ({ x: m[12], 
 /** Right hand, x toward the pinky. Columns fan about their home key and are pushed apart until the caps clear by 1 mm. With bowl / dish
  *  the rows and columns sit on arcs whose centres are above the caps, so the cap tops stay a key apart (the Dactyl construction). */
 export function layout(m: ManifoldToplevel, given: Params): Key[] {
+  const keys = laid(m, given);
+  for (const [i, dx, dy, dr] of given.edits) {                       // a key moved by hand: along its own rows and columns, so up stays up in a bowl
+    const k = keys[i];
+    if (!k) continue;                                                // an edit left from a bigger layout
+    k.m = chain(k.m, move(dx, dy, 0), rz(dr)); k.x = k.m[12]; k.y = k.m[13]; k.r += dr;
+  }
+  return keys;
+}
+function laid(m: ManifoldToplevel, given: Params): Key[] {
   const p = settle(given);
   const capTop = SWITCHES[p.sw].top;
   const arc = (deg: number, turn: (d: number) => M4, flat: M4, on: number) => on > 0.5 ? chain(move(0, 0, p.pitch / 2 / Math.sin(rad(on) / 2) + capTop), turn(deg), move(0, 0, -p.pitch / 2 / Math.sin(rad(on) / 2) - capTop)) : flat;

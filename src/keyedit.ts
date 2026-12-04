@@ -1,0 +1,50 @@
+// Keys moved by hand on the model: pick a cap, nudge it. The moves live in the design (S.p.edits, applied in geom.ts layout()), so they are
+// in the link, in undo and in the print. Both hands move together: the left is the mirror, so a move picked there is mirrored back.
+import * as THREE from 'three';
+import { onBuilt, rebuild } from './build';
+import { onPcb } from './geom';
+import { capAt } from './press';
+import { $, S } from './state';
+import { canvas, caps, draw, onHand, paint, themed } from './view';
+
+const btn = $<HTMLButtonElement>('#editKeys'), hint = $('#editHint'), lit = paint(themed('--accent'));
+let on = false, key: number | undefined, left = false, down = [0, 0];
+
+export function editKeys(now = !on) {
+  on = now && !onPcb(S.p); if (!on) key = undefined;
+  btn.setAttribute('aria-pressed', String(on)); hint.hidden = !on; draw();
+}
+btn.onclick = () => editKeys();
+$('#editReset').onclick = () => { S.p.edits = []; rebuild(); };
+onBuilt.push(() => { btn.disabled = onPcb(S.p); if (on && btn.disabled) editKeys(false); });   // on its own PCB the board puts the keys
+
+canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', e => {
+  if (!on || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;                 // a drag is an orbit
+  const hit = capAt(e);
+  key = hit?.cap.userData.key; left = !!hit?.left; draw();
+});
+
+/** Move the picked key by this much in its own frame (mm, deg). A key back where the layout put it keeps no edit. */
+function nudge(dx: number, dy: number, dr: number) {
+  if (key === undefined) return;
+  const s = left ? -1 : 1, [, x, y, r] = S.p.edits.find(e => e[0] === key) ?? [key, 0, 0, 0], round = (v: number) => Math.round(v * 100) / 100;
+  const next = [key, round(x + s * dx), round(y + dy), round(r + s * dr)];
+  S.p.edits = [...S.p.edits.filter(e => e[0] !== key), ...(next.slice(1).some(v => v) ? [next] : [])];   // a new array: S.p.edits starts as DEFAULTS' own
+  rebuild();
+}
+addEventListener('keydown', e => {
+  if (e.target instanceof Element && e.target.closest('input:not([type=range]), textarea, select')) return;
+  if (e.key === 'e' && !e.metaKey && !e.ctrlKey && !S.picked) { editKeys(); e.preventDefault(); return; }
+  if (!on) return;
+  const step = e.shiftKey ? 5 : 0.5, move = { ArrowLeft: [-step, 0, 0], ArrowRight: [step, 0, 0], ArrowUp: [0, step, 0], ArrowDown: [0, -step, 0], '[': [0, 0, 1], ']': [0, 0, -1] }[e.key];
+  if (e.key === 'Escape') editKeys(false); else if (move) nudge(move[0], move[1], move[2]); else return;
+  e.preventDefault(); e.stopImmediatePropagation();                                            // the view's own keys (viewbar.ts) wait
+}, { capture: true });
+// the picked key lit in the hand it was picked in, every pass: caps are made anew on every build, so this asks nothing of them
+onHand.push(hand => {
+  for (const c of caps.children as THREE.Mesh[]) {
+    c.userData.was ??= c.material;
+    c.material = on && c.userData.key === key && hand === left ? lit : c.userData.was;
+  }
+});

@@ -92,6 +92,7 @@ export function dress() {
       Object.assign(c, { geometry: top(w).geo, material: solid });
       if (font) [inkRight, inkLeft].forEach((ink, hand) => { for (const l of legend(lines[hand][i] ?? '', w, hand === 1)) { const mark = new THREE.Mesh(l.geo, ink); if (turned(k)) mark.rotation.z = -Math.PI / 2; c.add(mark); } });   // the cap turns, its legend stays upright
     }
+    c.userData.key = i;                                                                                // which key: a click on the model edits it (keyedit.ts)
     c.matrixAutoUpdate = false;                                                                        // each cap rides its key's own frame, so it follows a bowl
     c.matrix.fromArray(k.m).multiply(new THREE.Matrix4().makeTranslation(0, 0, real ? seat : 3 + tall / 2)).multiply(new THREE.Matrix4().makeRotationZ(real && turned(k) ? Math.PI / 2 : 0))
       .scale(real ? new THREE.Vector3(1, 1, 1) : new THREE.Vector3(cw - 0.5 + ((k.w ?? 1) - 1) * S.p.pitch, ch - 0.5 + ((k.h ?? 1) - 1) * S.p.pitch, tall));   // a stand-in is the key's own size, 0.5 shy of its cap: the switch's 1u cap plus a pitch per extra key width

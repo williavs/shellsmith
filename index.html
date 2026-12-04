@@ -49,7 +49,7 @@
   input[type=color] { width: 32px; height: 28px; padding: 0; border: 0; background: none; }
   /* a choice among a few: a recessed track, the chosen one raised */
   .seg { display: flex; gap: 6px; padding: 5px; border-radius: 16px; box-shadow: var(--in); margin-top: 6px; }
-  .seg button { flex: 1 1 0; min-width: 0; padding: 4px 10px; line-height: 1.25; min-height: 34px; border-radius: 11px; box-shadow: none; color: var(--dim); font-weight: 500; }
+  .seg button { flex: 1 1 auto; min-width: 0; padding: 4px 10px; line-height: 1.25; min-height: 34px; border-radius: 11px; box-shadow: none; color: var(--dim); font-weight: 500; }
   .seg button[aria-checked=true] { box-shadow: var(--up-sm); color: var(--ink); font-weight: 600; }
   /* a count: − number + */
   .count { display: inline-flex; align-items: center; gap: 6px; padding: 4px; border-radius: 999px; box-shadow: var(--in); }
@@ -184,6 +184,10 @@
       <label class="field"><span>Switches</span><select id="sw" hidden></select></label>
       <p class="locked" hidden><span></span></p>
       <button id="relock" hidden></button>
+      <div class="field" data-only="kb">
+        <button id="editKeys" aria-pressed="false" title="Pick a key on the model and move it (E)">Edit keys on the model</button>
+        <p id="editHint" hidden>Click a key. Arrows move it 0.5 mm (Shift: 5 mm), [ and ] turn it 1°. Both halves move together. Esc to stop. <button id="editReset">Put every key back</button></p>
+      </div>
       <div id="sl-layout" class="field"></div>
     </section>
 

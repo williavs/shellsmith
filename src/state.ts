@@ -31,6 +31,9 @@ export function fromLink(o: Record<string, unknown> = link): Params {
   if (typeof o.shape === 'string' && o.shape in SHAPES) p.shape = o.shape as Params['shape'];
   if (typeof o.lid === 'string' && o.lid in LIDS) p.lid = o.lid as Params['lid'];
   if (typeof o.preset === 'string' && o.preset in PRESETS) p.preset = o.preset;
+  // keys moved by hand: [key, across, up, turn], kept within a key's reach of where the layout put them
+  if (Array.isArray(o.edits)) p.edits = o.edits.filter((e): e is number[] => Array.isArray(e) && e.length === 4 && e.every(Number.isFinite) && Number.isInteger(e[0]) && e[0] >= 0 && e[0] < 200).slice(0, 200)
+    .map(([i, dx, dy, dr]) => [i, Math.max(-40, Math.min(40, dx)), Math.max(-40, Math.min(40, dy)), Math.max(-90, Math.min(90, dr))]);
   return p;
 }
 /** p: the shape. last: the newest build. picked: the part in hand. reframe: aim the camera at the next build (first load, new layout). */

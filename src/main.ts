@@ -18,6 +18,7 @@ import { button, segment } from './ui';
 import { measureHand } from './hand';
 import './viewbar';
 import './press';
+import './keyedit';
 import { qmkInfo } from './wiring';
 import { zip } from './zip';
 import { zmkShield, zmkTransform } from './zmk';
@@ -70,7 +71,7 @@ function choose(v: string, seat = true) {
   const shape = SHAPES[v.slice(6)];
   // a board comes up as built: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. The fitted layout gets its own tent and thumb placing back
   const mine = (({ tent, tilt, thumbX, thumbY, thumbRot }) => ({ tent, tilt, thumbX, thumbY, thumbRot }))(DEFAULTS);
-  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v });
+  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, edits: [] });   // keys moved by hand belong to the old keys
   S.reframe = true;
   sync.forEach(f => f()); rebuild();
   if (seat && (S.p.preset || hasSetup())) reseat();   // a board comes with what it needs to run, seated where the board has it
@@ -82,7 +83,7 @@ preset.onchange = () => { if (!preset.value && S.p.preset) { unlock(); sync.forE
 let from = '';
 function unlock() {
   from = S.p.preset;
-  const { thumbX, thumbY, thumbRot } = DEFAULTS, shape: Partial<Params> = { preset: '', splay: 0, thumbX, thumbY, thumbRot }, built = S.last?.keys ?? [], cols: Key[][] = [];
+  const { thumbX, thumbY, thumbRot } = DEFAULTS, shape: Partial<Params> = { preset: '', edits: [], splay: 0, thumbX, thumbY, thumbRot }, built = S.last?.keys ?? [], cols: Key[][] = [];
   for (const k of built.filter(k => !k.thumb).sort((a, b) => a.x - b.x)) { const c = cols.at(-1); if (c && k.x - c.at(-1)!.x < S.p.pitch / 2) c.push(k); else cols.push([k]); }
   if (cols.length) {                                                 // no build to read yet: only the lock comes off
     const low = cols.map(c => Math.min(...c.map(k => k.y))), mid = Math.min(2, cols.length - 1);
@@ -100,7 +101,8 @@ sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
-const set = (k: keyof Params, v: number) => { if (S.p.preset && HAND.includes(k)) unlock(); (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
+const set = (k: keyof Params, v: number) => { if (S.p.preset && HAND.includes(k)) unlock(); if (k === 'cols' || k === 'rows' || k === 'thumbs') S.p.edits = [];   // the keys are counted anew: a hand move would land on another key
+  (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
 const OPEN = new Set(['Your hand (mm)', 'Keys', 'Case and bottom', 'Enclosure']);
