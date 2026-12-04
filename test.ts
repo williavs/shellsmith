@@ -168,6 +168,11 @@ console.log('ok  the case lifts 60 mm straight off the bottom and the part');
 const ring = new Float32Array([...Array(32)].flatMap((_, i) => [-2.5, 2.5].flatMap(z => [5 * Math.cos(i * Math.PI / 16), 5 * Math.sin(i * Math.PI / 16), z])));
 const light: Part = { id: 2, name: 'light', points: ring, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, top + 20, -3.5, 1], port: 8, loose: true };
 const holed = check('with a sound hole and a light', DEFAULTS, [{ ...part, hull: undefined, port: 2 }, light]);
+{ // a deck stopped at the wall's face only touched it: at 7 screws an ear 15 mm off moved the numbers and the light's pod came off
+  const from = mark();
+  assert.deepEqual(build(m, { ...DEFAULTS, screws: 7 }, [{ ...part, hull: undefined, port: 2 }, light]).warn, [], 'with a light at 7 screws');
+  release(from);
+}
 { // a filament's slot (3.6 wide channel) takes every grill: the holes shrink to fit it, and each grill cuts less than the open slot
   const fil = new Float32Array([-1, 1].flatMap(a => [-1, 1].flatMap(b => [-1, 1].flatMap(d => [a * 20, b * 1.8, d * 1.5])))), at = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, top + 20, -2.5, 1];
   const vol = (port: number) => build(m, DEFAULTS, [{ id: 7, name: 'filament', points: fil, matrix: at, port, loose: true }]).solid.volume();

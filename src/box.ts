@@ -112,5 +112,5 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   parts.forEach((q, i) => { if (hulls[i].boundingBox().min[2] < -0.01) warn.push(`${q.name} is below the floor.`); });
   const bb = body.boundingBox(), I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
-  return { body: mesh(body), bottom: mesh(lid), plate: I, keys: [], warn, screws: fixings.map(f => f.at), ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
+  return { body: mesh(body, warn), bottom: mesh(lid, warn), plate: I, keys: [], warn, screws: fixings.map(f => f.at), ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
 }

@@ -213,7 +213,7 @@ function laid(m: ManifoldToplevel, given: Params): Key[] {
 
 /** A solid's triangles, read back as a slicer or CAD reads them: what that read splits off as a fin (booleans leave them where faces meet
  *  in one plane, a wall sliver with faces back to back, which CAD rejects in a STEP: four faces on one edge) is dropped. */
-export const mesh = (s: Manifold): Mesh => {
+export const mesh = (s: Manifold, warn?: string[]): Mesh => {
   const C = s.constructor as new (m: unknown) => Manifold, junk: Manifold[] = [];
   let g = s.getMesh();
   // a fin, a paper sheet or a needle is a piece under 0.05 mm thick on average (2 x volume over area): nothing that thin prints. The
@@ -221,13 +221,15 @@ export const mesh = (s: Manifold): Mesh => {
   // merge list as any reader does, and hands it out when that read finds no such piece. A re-read is not always a no-op (it can split a
   // needle off what the last read kept whole), so the read that counts is the one of the very triangles handed out. 4 passes at most
   const Mesh = g.constructor as new (o: object) => typeof g;
-  for (let pass = 0; pass < 4; pass++) {
+  let clean = false;
+  for (let pass = 0; pass < 4 && !clean; pass++) {
     const read = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts })), pieces = read.decompose();
     junk.push(read, ...pieces);
     const keep = pieces.filter(p => 2 * p.volume() > 0.05 * p.surfaceArea());
-    if (pass && keep.length === pieces.length) break;
+    if (pass && keep.length === pieces.length) { clean = true; break; }
     g = (keep.length === pieces.length ? read : keep.reduce((a, b) => { const c = a.add(b); junk.push(c); return c; })).getMesh();
   }
+  if (!clean) warn?.push('The case has a sliver no read could drop: a slicer may see it as a part of its own.');
   for (const p of new Set(junk)) p.delete();
   return { pos: g.vertProperties.slice(), idx: g.triVerts.slice() };
 };
@@ -359,7 +361,9 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
   const low = Math.min(...deckW.toPolygons().flat().map(([x, y]) => (at - TOP - n[0] * x - n[1] * y) / n[2]));
   const level = Math.max(p.rim, (p.lip + 1.5 - low) * n[2]);
-  const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(roofW));
+  // into the wall beside it by 0.4 (the wall stands that high there anyway): a deck cut off at the wall's face only touches it, and whether
+  // a touch joins is the arithmetic's luck (a light's pod behind the keys came off when an ear 15 mm away moved the numbers)
+  const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(roofW.subtract(deckW.offset(0.4, 'Round'))));
   // the wall under the skin's edge. Its top FOLLOWS THE SKIN; it only rises to the deck beside a deck, or to the rim when one is asked for
   const beside = deckW.offset(p.wall + 0.2, 'Round');
   const crown = Manifold.union([underTop, under(beside, level), ...(p.rim > 0 ? [under(outerW, p.rim)] : [])]);
@@ -438,7 +442,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (hinged) { bottom = bottom.add(hinged.plate).subtract(hinged.cuts); warn.push(...hinged.warn); }
   const bb = body.boundingBox();
   // (no simplify() here: on this mesh manifold 3.5.5's simplify moved faces and lost 270 mm3 of a Microdox case)
-  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body), bottom: mesh(bottom), plate, keys, warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
+  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body, warn), bottom: mesh(bottom, warn), plate, keys, warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
     ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
 }
 
