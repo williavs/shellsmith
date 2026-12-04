@@ -181,22 +181,28 @@ const across = m.Manifold.cylinder(40, 0.6, 0.6, 12).rotate([0, 90, 0]).transfor
 assert.ok(across.intersect(sided.solid).volume() < 1e-3 && across.intersect(withPart.solid).volume() > 1, 'the open side is blocked, or its rod proves nothing');
 const lit = m.Manifold.cube(1, true).transform(light.matrix as never).transform(holed.plate as never).boundingBox().min;
 assert.ok(m.Manifold.cube([4, 4, lit[2] - 3]).translate([lit[0] - 2, lit[1] - 2, 2.5]).intersect(holed.base).volume() < 1e-3, 'the light got a cradle');
+const stabbed = (id: string) => PRESETS[id].keys.filter(k => k[2] >= 2 && !k[4]).length;     // keys that take stabilizers: such a board is built on MX, the only switch they are cut for
+const picked = (id: string) => ({ ...BOARD, preset: id, sw: stabbed(id) ? 'mx' as const : DEFAULTS.sw });
 for (const id of Object.keys(PRESETS)) for (const bowl of [0, 12]) {
-  const from = mark(), r = build(m, { ...BOARD, preset: id, bowl, dish: bowl / 3 }, []);
+  const from = mark(), r = build(m, { ...picked(id), bowl, dish: bowl / 3 }, []);
   assert.deepEqual(r.warn, [], PRESETS[id].name);
   assert.equal(r.keys.length, PRESETS[id].keys.length);
   assert.ok(r.solid.volume() > 1000, `${PRESETS[id].name}: nothing was built`);
   release(from);
 }
 for (const id of Object.keys(PRESETS)) {                           // lying flat, a cut through the plate shows the outline and one hole per key: no slits, no pinholes
-  const from = mark(), r = build(m, { ...BOARD, preset: id, tent: 0, tilt: 0 }, []), cut = r.solid.slice(r.plate[14] - DEFAULTS.plate / 2).toPolygons().filter(ring => Math.abs(ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0)) > 0.02);   // under 0.01 mm2 is dust, not a hole
+  const from = mark(), r = build(m, { ...picked(id), tent: 0, tilt: 0 }, []), cut = r.solid.slice(r.plate[14] - DEFAULTS.plate / 2).toPolygons().filter(ring => Math.abs(ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0)) > 0.02);   // under 0.01 mm2 is dust, not a hole
   assert.deepEqual(r.warn, [], PRESETS[id].name + ' flat on the desk');
   { const xs = r.screws.map(c => c[0]), ys = r.screws.map(c => c[1]), span = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); assert.ok(r.screws.length === 4 && span > 0.6 * Math.hypot(r.size[0], r.size[1]), `${PRESETS[id].name}: flat, its ${r.screws.length} screws span ${span.toFixed(0)} mm of a ${Math.hypot(r.size[0], r.size[1]).toFixed(0)} mm case`); }
-  assert.ok(cut.length <= r.keys.length + 1, `${PRESETS[id].name}: ${cut.length - 1 - r.keys.length} stray holes through the plate`);   // fewer is two keys whose pockets run together
-  if (cut.length < r.keys.length + 1) console.log(`    ${PRESETS[id].name}: ${r.keys.length + 1 - cut.length} switch pockets run into a neighbour`);
+  assert.ok(cut.length <= r.keys.length + 1 + 2 * stabbed(id), `${PRESETS[id].name}: ${cut.length - 1 - r.keys.length - 2 * stabbed(id)} stray holes through the plate`);   // fewer is two keys whose pockets run together
+  if (cut.length < r.keys.length + 1 + 2 * stabbed(id)) console.log(`    ${PRESETS[id].name}: ${r.keys.length + 1 + 2 * stabbed(id) - cut.length} switch pockets run into a neighbour`);
   release(from);
 }
-console.log(`ok  ${Object.keys(PRESETS).length} presets build clean, flat and as a 12 / 4 bowl`);
+{ // a 60%'s five long keys each get two stabilizer holes through the plate's top, MX only
+  const holes = (sw: 'mx' | 'low') => { const r = build(m, { ...BOARD, preset: 'dz60', sw, tent: 0, tilt: 0 }, []); return [r.solid.slice(r.plate[14] - 0.5).toPolygons().length, r.warn.length]; };
+  assert.deepEqual(holes('mx'), [61 + 1 + 10, 0]); assert.deepEqual(holes('low'), [61 + 1, 1]);
+}
+console.log(`ok  ${Object.keys(PRESETS).length} presets build clean, flat and as a 12 / 4 bowl; a 60% gets its stabilizer holes`);
 for (const id of ['kinesis/kint41', 'zmk/glove80']) assert.deepEqual(build(m, { ...BOARD, preset: id, tent: 0, tilt: 0, bowl: 15, dish: 5 }, []).warn, [], PRESETS[id].name + ' as the page opens it: wells, no tent');
 // wiring: every key gets its own [row, col], and the QMK file carries both halves on separate rows
 for (const p of [DEFAULTS, ...Object.keys(PRESETS).map(preset => ({ ...BOARD, preset }))]) {

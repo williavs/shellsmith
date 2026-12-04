@@ -8,7 +8,7 @@ import { PRESETS } from './boards';
 import { ask, onBuilt, onCoupon, rebuild, settled, undo } from './build';
 import { spot } from './spot';
 import { dress } from './caps';
-import { fillKits, hasSetup, setup } from './kits';
+import { DECK, fillKits, hasSetup, setup } from './kits';
 import './parts';
 import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
@@ -61,7 +61,7 @@ const SHAPES: Record<string, Partial<Params>> = {
 for (const k of Object.keys(SHAPES)) preset.add(new Option(k, 'shape:' + k), 1);
 // what the real board's body does that its flat key map does not say: the sculpted ones get their wells back. ponytail: eyeballed from the Dactyl numbers, not measured off the boards
 const WELL = { bowl: 15, dish: 5 };
-const BODY: Record<string, Partial<Params>> = { 'bastardkb/charybdis/3x5/elitec': { ...WELL, tent: 15 }, 'kinesis/kint41': WELL, 'zmk/glove80': WELL, 'willyv3/typedeck': { rest: 60, hinge: 1, floor: 3 } };   // typedeck as printed: a wrist rest, tented on its hinge
+const BODY: Record<string, Partial<Params>> = { 'bastardkb/charybdis/3x5/elitec': { ...WELL, tent: 15 }, 'kinesis/kint41': WELL, 'zmk/glove80': WELL, 'willyv3/typedeck': { rest: 60, hinge: 1, floor: 3 }, dz60: { sw: 'mx' }, 'shellsmith/deck': { sw: 'mx' } };   // typedeck as printed: a wrist rest, tented on its hinge
 preset.onchange = () => {
   const shape = SHAPES[preset.value.slice(6)];
   // a board comes up as built: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. The fitted layout gets its own tent and thumb placing back
@@ -72,7 +72,7 @@ preset.onchange = () => {
   if (S.p.preset || hasSetup()) reseat();   // a board comes with what it needs to run, seated where the board has it
 };
 const respot = () => parts.forEach(q => spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }));
-function reseat() { setup(whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)'); }
+function reseat() { setup(S.p.preset === 'shellsmith/deck' ? DECK : whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)'); }
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
 
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both

@@ -7,13 +7,15 @@ const BOARDS = {
   'beekeeb/piantor': 'Piantor', 'keebio/iris/rev4': 'Iris', 'redox/rev1/base': 'Redox', 'ergodox_ez/base': 'ErgoDox', 'zsa/moonlander': 'Moonlander', 'zsa/voyager': 'Voyager',
   'hillside/46/0_1': 'Hillside 46', 'gboards/gergo': 'Gergo', 'gboards/gergoplex': 'Gergoplex', 'draculad': 'Draculad', 'boardsource/microdox/v2': 'Microdox',
   'maple_computing/minidox/rev1': 'Minidox', 'ergotravel/rev1': 'ErgoTravel', 'helix/rev3': 'Helix', 'lets_split/rev2': "Let's Split", 'keyboardio/atreus': 'Atreus',
-  'planck/rev6': 'Planck', 'preonic/rev3': 'Preonic',
+  'planck/rev6': 'Planck', 'preonic/rev3': 'Preonic', 'dz60': '60% ANSI',
   'bastardkb/charybdis/3x5/elitec': 'Charybdis 3x5 (flattened)', 
   'kinesis/kint41': 'Kinesis Advantage (flattened)',
   'zmk/glove80': 'Glove80 (flattened)', 'zmk/lotus58': 'Lotus58', 'zmk/jorne': 'Jorne',   // ZMK only: no QMK entry is read for these
 };
 // boards that are one piece, not two halves: every key is kept, none is a thumb key, and the page builds one case with one controller
-const ONE = ['keyboardio/atreus', 'planck/rev6', 'preonic/rev3'];
+const ONE = ['keyboardio/atreus', 'planck/rev6', 'preonic/rev3', 'dz60'];
+// where the fullest layout is not the one wanted (a 60% PCB takes every variant): the layout by name
+const LAYOUT = { dz60: 'LAYOUT_60_ansi' };
 // where that rule falls short, the thumb keys by hand: indexes into the half as written out, read off the key positions (low, off the finger grid, inner side)
 const THUMBS = {
   'gboards/gergoplex': [15, 16, 17], 'gboards/gergo': [13, 21, 22, 23, 24], 'kinesis/kint41': [28, 29, 30, 31, 32, 33],
@@ -43,7 +45,7 @@ for (const [id, name] of Object.entries(BOARDS)) {
   else {
     const res = await fetch(`https://keyboards.qmk.fm/v1/keyboards/${id}/info.json`);
     if (!res.ok) { console.log(`MISSING ${id}`); continue; }
-    const info = (await res.json()).keyboards[id], layout = Object.entries(info.layouts).sort((a, b) => b[1].layout.length - a[1].layout.length)[0];   // the fullest layout
+    const info = (await res.json()).keyboards[id], layout = Object.entries(info.layouts).sort((a, b) => +(b[0] === LAYOUT[id]) - +(a[0] === LAYOUT[id]) || b[1].layout.length - a[1].layout.length)[0];   // the one named, else the fullest
     tag = layout[0];
     all = layout[1].layout.map(k => ({ w: k.w ?? 1, h: k.h ?? 1, x: k.x + (k.w ?? 1) / 2, y: k.y + (k.h ?? 1) / 2, row: k.matrix[0], r: 0 }));
   }

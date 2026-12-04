@@ -1,6 +1,6 @@
 // Where a part goes when it is added: the cheapest place that gives it what it wants (kind.ts says what that is).
 import * as THREE from 'three';
-import { SWITCHES, type Key } from './geom';
+import { SWITCHES, stabsOf, type Key } from './geom';
 import { S, parts, type Spot } from './state';
 
 export const OUT = [-2, -3, -7, -8];                              // openings out through a wall: past the long side's two ends, past the short side's two
@@ -34,8 +34,10 @@ export function underKeys(mesh: THREE.Mesh) {
  *  them is free), what it adds to the height and how far it is from the controller, and the cheapest wins, the furthest back among equals. So on a tented case a board
  *  goes under the keys, where there is height already, and on a flat one beside them. What opens through the top (a display, a light,
  *  a knob) is never under a key or in front of one; what opens through a wall is turned to face the back with nothing behind it. */
-export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem }: Spot) {
-  const box = mesh.geometry.boundingBox!, size = box.getSize(new THREE.Vector3()), keys = S.last!.keys, pitch = S.p.pitch;
+export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind }: Spot) {
+  const box = mesh.geometry.boundingBox!, size = box.getSize(new THREE.Vector3()), pitch = S.p.pitch;
+  // a long key's stabilizer housings hang under the plate like switches: each counts as a key of its own, so nothing is put through one
+  const keys = S.last!.keys.flatMap(k => [k, ...stabsOf(k, S.p.sw).map(d => ({ ...k, x: k.x + d * k.m[0] / Math.hypot(k.m[0], k.m[1]), y: k.y + d * k.m[1] / Math.hypot(k.m[0], k.m[1]), w: 1 }))]);
   const M = new THREE.Matrix4().fromArray(S.last!.plate), v = new THREE.Vector3();
   const body = (SWITCHES[S.p.sw].hole + 2) / 2 + 1, deep = S.p.plate + SWITCHES[S.p.sw].below, edge = pitch / 2 + S.p.gap + 0.6 + S.p.wall;   // edge: from a key's centre to the outside of the wall behind it
   // how high it can hang under some keys: 1 mm under the switches, each as deep as it reaches when it leans in a bowl
@@ -51,6 +53,13 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem }: Spot) {
     const i = parts.findIndex(q => q.mesh === mesh), others = (i < 0 ? parts : parts.slice(0, i)).map(q => boxOf(q.mesh)), turned = Math.abs(Math.sin(face)) > 0.5, w = turned ? size.y : size.x, h = turned ? size.x : size.y;
     mesh.rotation.set(0, 0, face);
     mesh.position.set(others.length ? Math.max(...others.map(o => o.max.x)) + 4 + w / 2 : 0, -h / 2, 2 - box.min.z);
+    return;
+  }
+
+  if (behind !== undefined) {                                       // a deck's parts: one row behind the keys, fronts on a line 2 mm off the caps, long side across; a socket looks out the back
+    const xs = keys.map(k => k.x), lo = Math.min(...xs), h = wall ? long : Math.min(size.x, size.y);
+    mesh.rotation.set(0, 0, wall ? face : size.y > size.x ? Math.PI / 2 : 0);
+    mesh.position.set(lo + behind * (Math.max(...xs) - lo), Math.max(...keys.map(k => k.y)) + pitch / 2 + 2 + h / 2, beside);
     return;
   }
 

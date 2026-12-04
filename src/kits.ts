@@ -7,7 +7,8 @@ import { PRESETS } from './boards';
 import { onPcb } from './geom';
 import { $, S, parts } from './state';
 
-type Kit = { parts: [shelf: string, port?: number, role?: 'mcu' | 'jack'][]; note: string };   // no port: the part's kind decides (kind.ts)
+type Kit = { parts: [shelf: string, port?: number, role?: 'mcu' | 'jack', behind?: number][]; note: string };   // no port: the part's kind decides (kind.ts)
+export const DECK = 'Typing deck (Feather nRF52840, 2.9 in e-ink, 3 AA)';
 const SPLIT = 'Both halves get the same set (the left is the mirror).';
 const KB_KITS: Record<string, Kit> = {
   'Wired, USB-C (KB2040)': {
@@ -25,6 +26,11 @@ const KB_KITS: Record<string, Kit> = {
   'Wireless, bigger battery (Feather nRF52840, 1200 mAh)': {
     parts: [['4062-nRF52830-Feather', -3, 'mcu'], ['258 1200mAh lipo', 0], ['805 slide switch', -8]],
     note: `The battery plugs into the Feather's JST socket and charges whenever its USB is plugged in. The slide switch goes between the EN pin and ground: closed is off. ${SPLIT}`,
+  },
+  [DECK]: {
+    // as the Neo has them: the screen over the middle of the keys, everything in one row behind them (the 4th number: how far across)
+    parts: [['4062-nRF52830-Feather', -3, undefined, 0.93], ['4778 2.9 inch E-Ink Featherwing', undefined, undefined, 0.5], ['5346-MCP23017-Expander', undefined, undefined, 0.76], ['3842 3xAA Battery', 0, undefined, 0.12], ['805 slide switch', -8]],
+    note: 'The screen is a FeatherWing: it plugs onto the Feather, or, laid apart as here, takes 3V, GND, SCK, MOSI, MISO and its ECS and DC pins by wire. 61 keys are 5 rows and 14 columns, more pins than the Feather has left beside the screen, so the columns go on the expander (two wires, SDA and SCL). The AA pack goes through the slide switch and a diode to the Feather\u2019s USB pin, never its battery socket: that one charges, and AA cells must not be charged. The cells change from inside: the bottom plate is the lid.',
   },
   // a controller with no charger of its own gets one: the Feather above charges its battery itself, an ItsyBitsy (or a Pico) does not
   'Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)': {
@@ -65,7 +71,7 @@ async function put(name: string) {
   for (const q of [...parts]) if (q.src && KIT_PARTS.has(q.src)) q.drop();           // a setup replaces the last one: two controllers in one case is never what was meant
   rebuild(); await settled();                                                        // the seats are measured from the keys as they are now
   note.textContent = kit.note + (id ? { pcb: ' The controller and jack sit where this board\u2019s own PCB has them.', usual: ' This board has no open PCB file to measure, so the controller and jack sit in the commonest arrangement: beside the top of the inner column, both out the back.', under: ' This board\u2019s keys sit in wells, so the parts go under them.', one: ' A one-piece board has no inner edge to put it beside: the controller goes behind the top row (under it, where the case is tall enough), USB out the back.' }[seated(id)] : '');
-  for (const [shelf, port, role] of kit.parts) await fromShelf(shelf, { ...(port === undefined ? {} : { port }), to: id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.keys, S.p.pitch, role), role) : undefined });   // one at a time: each finds its spot beside the last
+  for (const [shelf, port, role, behind] of kit.parts) await fromShelf(shelf, { ...(port === undefined ? {} : { port }), behind, to: id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.keys, S.p.pitch, role), role) : undefined });   // one at a time: each finds its spot beside the last
 }
 /** On its own PCB a controller stands 2.5 over the board on low sockets and a jack sits on it: the seat's 4th number (spot.ts). */
 const onBoard = (to: number[] | undefined, role: string) => to && onPcb(S.p) ? [...to, role === 'mcu' ? 2.5 : 0] : to;

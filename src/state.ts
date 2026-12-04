@@ -12,8 +12,8 @@ type Half = { body: Mesh; bottom: Mesh; plate: number[]; warn: string[]; pcb?: M
 /** screws: where they went; reach: how long a screw fits there (screws.ts buy). */
 export type Built = Half & { n: number; error?: string; keys: Key[]; size: number[]; ms: number; left?: Half; lifts?: number[][]; screws: number[][]; reach?: number };
 export type Placed = { id: number; name: string; mesh: THREE.Mesh; points: Float32Array; li: HTMLElement; port: number; loose: boolean; side: number; mount?: number[]; stem?: number; top?: number; src?: string; drop: () => void };
-/** port / loose / side: see Part. top: where its upper face sits. src: its name on the shelf, so the link can bring it back. at: a saved position + quaternion. to: a seat to take, [x, y, quarter turns]. stem: it stands up through the top (a knob, a stick): the height its stem starts at, in its own frame. */
-export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number };
+/** port / loose / side: see Part. top: where its upper face sits. src: its name on the shelf, so the link can bring it back. at: a saved position + quaternion. to: a seat to take, [x, y, quarter turns]. behind: in the row behind the keys, this far across them (0 to 1). stem: it stands up through the top (a knob, a stick): the height its stem starts at, in its own frame. */
+export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number; behind?: number };
 
 export const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 

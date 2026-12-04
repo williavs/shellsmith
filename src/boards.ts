@@ -8,4 +8,6 @@ const TYPEDECK = [
   [3, 0.764], [3, -0.236], [3, -1.236], [3, -2.236], [4, 0.276], [4, -0.724], [4, -1.724],
 ].map(([x, y]) => [x, y, 1, 1, 0, 0]).concat([[-1.104, -3.065, 39.64], [-0.158, -2.474, 24.36], [0.911, -2.152, 9.09], [-0.099, -3.621, 32]].map(([x, y, t]) => [x, y, 1, 1, 1, t]));
 
-export const PRESETS: typeof READ = { ...READ, 'willyv3/typedeck': { name: 'typedeck', keys: TYPEDECK } };
+// a typing deck in the manner of the AlphaSmart Neo 2 (one slab: full-size keys, a wide screen over them, AA cells): the 60% ANSI's keys,
+// run by its own setup (kits.ts DECK). The Neo's own 146 x 38 mm LCD has no catalog part; the widest wide screen on the shelf is 82 mm
+export const PRESETS: Record<string, { name: string; keys: number[][]; one?: boolean; slab?: boolean }> = { ...READ, 'willyv3/typedeck': { name: 'typedeck', keys: TYPEDECK }, 'shellsmith/deck': { name: 'Typing deck (60%, screen, AA cells)', keys: READ.dz60.keys, one: true, slab: true } };

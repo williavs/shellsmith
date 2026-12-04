@@ -46,10 +46,10 @@ async function addStep(file: File, opt: Spot = {}) {
 // (3692: 6.3 thread, 4 long, on an 8 mm body; Adafruit_CAD_Parts, sliced 2026-12-01)
 const MOUNTS: Record<string, number[]> = { '3692 TRS Jack': [6.3, 4] };
 
-function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem }: Spot = {}) {
+function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind }: Spot = {}) {
   const geo = mesh.geometry;
   geo.computeBoundingBox();
-  if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem });
+  if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
   const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,

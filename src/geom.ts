@@ -85,6 +85,8 @@ export function settle(p: Params): Params {
   return { ...p, sw: b.sw, bowl: 0, dish: 0, thumbX: 0, thumbY: 0, thumbRot: 0, tent: 0, tilt: 0, pitch: b.pitch[0], plate: Math.min(DEFAULTS.plate, Math.round((sw.pcb! - 0.5) * 10) / 10) };     // pcbs.ts only names switches that have a pcb depth
 }
 
+/** Where a key's two stabilizer housings sit, along its width from its centre (mm); none for a key that takes none. */
+export const stabsOf = (k: Key, sw: string) => sw !== 'mx' || k.thumb || (k.w ?? 1) < 2 ? [] : [-1, 1].map(s => s * (k.w! >= 7 ? 57.15 : k.w! >= 6 ? 50 : 11.938));
 /** m: the key's own frame in the plate frame (column-major 4x4; z out of the plate). x / y / r: its flat footprint. up / side: the index of the key above it / beside it toward the pinky, when one is close enough to bridge to. */
 export type Key = { x: number; y: number; r: number; m: number[]; thumb?: boolean; w?: number; h?: number; up?: number; side?: number; knob?: boolean };
 /** The sliders a preset replaces. */
@@ -206,6 +208,14 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const size = (k: Key, one: number): [number, number] => [((k.w ?? 1) - 1) * p.pitch + one, ((k.h ?? 1) - 1) * p.pitch + one];
   const cap = (k: Key, grow = 0): [number, number] => k.knob ? [KNOB + grow, KNOB + grow] : size(k, 0).map((v, i) => v + sw.keycap[i] + grow) as [number, number];   // the key's cap footprint
   const box = (k: Key, wide: [number, number], lo: number, hi: number) => Manifold.cube([...wide, hi - lo], true).translate([0, 0, (lo + hi) / 2]).transform(k.m as never);
+  // Cherry plate-mount stabilizers under every key 2u and wider: the two housings' cutout (6.75 x 12.3, 0.62 toward the front) and how far each
+  // sits from the key's centre, off the vendored keyswitch-kicad-library footprints (Stabilizer_Cherry_MX_*.kicad_mod, its plate layer). MX only.
+  // Thumb keys run without, as the split boards that have 2u ones do.
+  // ponytail: 2u to 2.75u, 6.25u and 7u, what a 60% takes; 3u to 6u have their own spacings, add them when a board has one. The housing is
+  // given the switch's own depth under the plate; unproven until printed
+  const stabs = (k: Key) => stabsOf(k, p.sw);
+  const stab = (k: Key, x: number, grow: number, lo: number, hi: number) => Manifold.cube([6.75 + grow, 12.3 + grow, hi - lo], true).translate([x, -0.62, (lo + hi) / 2]).transform(k.m as never);
+  if (p.sw !== 'mx' && keys.some(k => !k.thumb && (k.w ?? 1) >= 2)) warn.push('Keys 2u and wider need stabilizers: their cutouts are made for MX switches only.');
   if (CrossSection.union(keys.map(k => CrossSection.square(cap(k), true).rotate(k.r).translate([k.x, k.y]))).area() < keys.reduce((s, k) => s + cap(k)[0] * cap(k)[1], 0) - 0.5 && !p.bowl && !p.dish) warn.push('Keycaps overlap.');
 
   // ---- plate frame: the switches, and every part as its convex hull and its opening (openings.ts)
@@ -214,7 +224,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const board = onPcb(p) ? new CrossSection([PCBS[p.preset].outline as [number, number][]], 'EvenOdd') : undefined;
   const pcbHi = -(sw.pcb ?? 0), pcbLo = pcbHi - PCB.thick, slab = (cs: CrossSection, lo: number, hi: number) => cs.extrude(hi - lo).translate([0, 0, lo]);
   const pcb = board && slab(board, pcbLo, pcbHi);
-  const bodies = Manifold.union([...keys.map(k => box(k, [sw.hole + 2, sw.hole + 2], -TOP - sw.below, -TOP)), ...(board ? [pcb!, slab(board.offset(-0.5), pcbLo - PCB.under, pcbLo)] : [])]);
+  const bodies = Manifold.union([...keys.flatMap(k => [box(k, [sw.hole + 2, sw.hole + 2], -TOP - sw.below, -TOP), ...stabs(k).map(x => stab(k, x, 2, -TOP - sw.below, -TOP))]), ...(board ? [pcb!, slab(board.offset(-0.5), pcbLo - PCB.under, pcbLo)] : [])]);
   parts.forEach((q, i) => { if (hulls[i].intersect(bodies).volume() > 1) warn.push(`${q.name} is inside the switches.`); });
 
   // ---- world frame: tent and tilt, lifted until the lowest switch or part is 1 mm off the floor. Walls are VERTICAL here, so the case
@@ -254,7 +264,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
 
   // plan: the roof is the skin seen from above, the window is the roof less the wall; round them a flat DECK at plate level covers the parts
   const roofW = skin.project(), windowW = roofW.offset(-p.wall, 'Round');
-  const need = CrossSection.union([windowW, ...shy.map(g => W(g).project()), ...(board ? [W(slab(board.offset(0.5), pcbLo, pcbHi)).project()] : [])]);   // the case goes round the PCB too
+  const round = CrossSection.union([windowW, ...shy.map(g => W(g).project()), ...(board ? [W(slab(board.offset(0.5), pcbLo, pcbHi)).project()] : [])]);   // the case goes round the PCB too
+  const need = PRESETS[p.preset]?.slab ? round.hull() : round;      // a slab (a typing deck): one straight-sided case round keys and parts, no bays between the parts
   // under each nose the wall is left out of the case, from the floor up, and belongs to the bottom plate instead: the case still lifts straight off
   const noses = grown.flatMap((g, i) => {
     if (shy[i] === g) return [];
@@ -329,6 +340,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
     W(Manifold.union(keys.flatMap(k => [
       box(k, [sw.hole, sw.hole], -TOP - 1, 1), box(k, [sw.hole + 2, sw.hole + 2], -TOP - sw.below, -sw.lip),   // the hole, and the pocket under the lip the clips catch
+      ...stabs(k).flatMap(x => [stab(k, x, 0, -TOP - 1, 1), stab(k, x, 2, -TOP - sw.below, -sw.lip)]),          // a stabilizer's hole and pocket, the same way
       box(k, cap(k, 1), 0.01, 40),                                                               // nothing stands where the cap travels
     ]))),
     ...grownW, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(n => n.plan.extrude(n.top)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
