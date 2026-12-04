@@ -15,6 +15,15 @@ export function track(m: ManifoldToplevel) {
   // saw only the statics, and every translate / subtract / extrude stayed on the heap, 7 MB a build
   const own = [m.Manifold.cube([1, 1, 1]), m.CrossSection.square([1, 1])], protos = own.map(o => Object.getPrototypeOf(o));
   own.forEach(o => o.delete());
+  // manifold-3d's own extrude and revolve hand _ToPolygons() to C++ and never delete it: a polygon vector lost per call. These delete it
+  const raw = m as unknown as Record<string, (...a: unknown[]) => Freeable & { translate(v: number[]): Freeable }>, cs = protos[1] as Record<string, unknown>;
+  cs.extrude = function (this: { _ToPolygons(): Freeable }, height: number, nDivisions = 0, twist = 0, scaleTop: number[] = [1, 1], center = false) {
+    const v = this._ToPolygons(), s = raw._Extrude(v, height, nDivisions, twist, { x: scaleTop[0], y: scaleTop[1] });
+    v.delete();
+    if (!center) return s;
+    const r = s.translate([0, 0, -height / 2]); s.delete(); return r;
+  };
+  cs.revolve = function (this: { _ToPolygons(): Freeable }, segments = 0, degrees = 360) { const v = this._ToPolygons(), s = raw._Revolve(v, segments, degrees); v.delete(); return s; };
   for (const [C, P] of [[m.Manifold, protos[0]], [m.CrossSection, protos[1]]] as unknown as Record<string, unknown>[][])
     for (const o of new Set([C, C.prototype as Record<string, unknown>, P]))
       for (const name of Object.getOwnPropertyNames(o)) {
@@ -26,7 +35,9 @@ export function track(m: ManifoldToplevel) {
           return r;
         };
       }
-  // ponytail: `new CrossSection(...)` / `new Manifold(mesh)` are not seen (a constructor cannot be wrapped in place); a build makes a handful
+  // `new CrossSection(...)` / `new Manifold(mesh)`: the classes on m become ones that note what they make (instanceof still holds)
+  const M = m as unknown as Record<string, object>;
+  for (const k of ['Manifold', 'CrossSection']) M[k] = new Proxy(M[k], { construct: (C, a) => { const o = Reflect.construct(C as new (...a: unknown[]) => object, a); made.push(o as Freeable); return o; } });
 }
 
 export const mark = () => made.length;
