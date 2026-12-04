@@ -22,6 +22,8 @@ import { zip } from './src/zip.ts';
 import { mark, release, track } from './src/gc.ts';
 
 const m = await Module(); m.setup(); track(m);
+// what a build makes is freed after it: a static, a method and a constructor are each seen (gc.ts once saw only the statics, and leaked 7 MB a build)
+{ const from = mark(), a = m.Manifold.cube([1, 1, 1]), b = a.translate([1, 0, 0]), c = new m.CrossSection([[[0, 0], [1, 0], [0, 1]]]), d = c.extrude(1); release(from); assert.ok([a, b, c, d].every(o => o.isDeleted()), 'gc frees every solid a build makes'); console.log('ok  gc frees statics, methods and constructors'); }
 const BOARD = { ...DEFAULTS, thumbX: 0, thumbY: 0, thumbRot: 0 };      // a board preset as the page picks it: its thumb cluster where the board has it
 const STEP = process.argv[2] ?? `${process.env.HOME}/projects/cad-lab/circuit_sculpture/catalog/raspberry_pi_pico.step`;
 

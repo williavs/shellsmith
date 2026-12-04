@@ -29,8 +29,7 @@ export function rebuild() {
   if (busy) { stale = true; return; }
   busy = true; stale = false;
   document.body.classList.add('building');
-  if (++n % 300 === 0) { worker.terminate(); worker = spawn(); sent.clear(); }   // ponytail: the worker never frees its solids; a fresh one every 300 builds does. Free them properly if builds get big
-  worker.postMessage({ n, p: S.p, parts: parts.map(q => (q.mesh.updateMatrix(), { id: q.id, name: q.name, port: q.port, loose: q.loose, side: q.side, mount: q.mount, stem: q.stem, matrix: q.mesh.matrix.toArray(), points: sent.has(q.id) ? new Float32Array() : q.points })) });
+  worker.postMessage({ n: ++n, p: S.p, parts: parts.map(q => (q.mesh.updateMatrix(), { id: q.id, name: q.name, port: q.port, loose: q.loose, side: q.side, mount: q.mount, stem: q.stem, matrix: q.mesh.matrix.toArray(), points: sent.has(q.id) ? new Float32Array() : q.points })) });
   parts.forEach(q => sent.add(q.id));
 }
 
