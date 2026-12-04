@@ -56,7 +56,7 @@ export function spread(open: XY[], n: number, gap: number, picked: XY[] = []): X
   const mid: XY = [open.reduce((s, c) => s + c[0], 0) / open.length, open.reduce((s, c) => s + c[1], 0) / open.length];
   while (picked.length < n && open.length) {
     const next = open.reduce((best, c) => far(c, picked.length ? picked : [mid]) > far(best, picked.length ? picked : [mid]) ? c : best);
-    if (picked.length && far(next, picked) < gap) break;             // no room left for another
+    if (picked.length && (far(next, picked) < gap || far(next, picked) === 0)) break;   // no room left for another (0: all taken, as when a PCB has fewer holes than screws asked)
     picked.push(next);
   }
   return picked;

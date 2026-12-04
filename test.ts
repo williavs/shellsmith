@@ -72,6 +72,13 @@ for (const [id, b] of Object.entries(PCBS)) {
   assert.equal(new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: g.pos, triVerts: g.idx })).decompose().length, 1, 'the case mesh carries zero-volume fins');
   console.log('ok  a case mesh is one solid: no zero-volume fins');
 }
+{ // a PCB with fewer holes than screws asked for takes each hole once (screws.ts spread() used to pick the same hole again)
+  for (const [id, holes] of [['lets_split/rev2', 4], ['redox/rev1/base', 4]] as const) {
+    const r = build(m, { ...BOARD, preset: id, wired: 'pcb', screws: 7 }, []), at = new Set(r.screws.map(s => s.join()));
+    assert.equal(r.screws.length, holes, `${PRESETS[id].name}: ${r.screws.length} screws in ${holes} holes`); assert.equal(at.size, holes, `${PRESETS[id].name}: a hole taken twice`); assert.deepEqual(r.warn, [], PRESETS[id].name);
+  }
+  console.log("ok  7 screws asked of a 4-hole PCB (Let's Split, Redox): 4, one a hole");
+}
 // a mounting hole is where its pad is, not its footprint's origin (tools/hardware.py): the Corne's 7th is 10 mm off its origin, the Let's Split's 1.7
 assert.equal(PCBS['crkbd/rev1'].holes.length, 7, 'Corne: a hole read off its footprint origin');
 assert.deepEqual(PCBS['lets_split/rev2'].holes[0].slice(0, 2), [9.5, 9.5], "Let's Split: a hole read off its footprint origin");
@@ -213,7 +220,7 @@ for (const id of Object.keys(PRESETS)) for (const bowl of [0, 12]) {
 for (const id of Object.keys(PRESETS)) {                           // lying flat, a cut through the plate shows the outline and one hole per key: no slits, no pinholes
   const from = mark(), r = build(m, { ...picked(id), tent: 0, tilt: 0 }, []), cut = r.solid.slice(r.plate[14] - DEFAULTS.plate / 2).toPolygons().filter(ring => Math.abs(ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0)) > 0.02);   // under 0.01 mm2 is dust, not a hole
   assert.deepEqual(r.warn, [], PRESETS[id].name + ' flat on the desk');
-  { const xs = r.screws.map(c => c[0]), ys = r.screws.map(c => c[1]), span = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); assert.ok(r.screws.length === 4 && span > 0.6 * Math.hypot(r.size[0], r.size[1]), `${PRESETS[id].name}: flat, its ${r.screws.length} screws span ${span.toFixed(0)} mm of a ${Math.hypot(r.size[0], r.size[1]).toFixed(0)} mm case`); }
+  { const xs = r.screws.map(c => c[0]), ys = r.screws.map(c => c[1]), span = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); assert.ok(r.screws.length === DEFAULTS.screws && span > 0.6 * Math.hypot(r.size[0], r.size[1]), `${PRESETS[id].name}: flat, its ${r.screws.length} screws span ${span.toFixed(0)} mm of a ${Math.hypot(r.size[0], r.size[1]).toFixed(0)} mm case`); }
   assert.ok(cut.length <= r.keys.length + 1 + 2 * stabbed(id), `${PRESETS[id].name}: ${cut.length - 1 - r.keys.length - 2 * stabbed(id)} stray holes through the plate`);   // fewer is two keys whose pockets run together
   if (cut.length < r.keys.length + 1 + 2 * stabbed(id)) console.log(`    ${PRESETS[id].name}: ${r.keys.length + 1 + 2 * stabbed(id) - cut.length} switch pockets run into a neighbour`);
   release(from);
