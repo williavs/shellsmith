@@ -181,12 +181,12 @@ segment($<HTMLSelectElement>('#format'))();
 // the steps: the rail picks one, Back / Next walk them. An enclosure has no layout or hand
 const rail = [...document.querySelectorAll<HTMLButtonElement>('#rail [data-go]')], shown = () => rail.filter(b => getComputedStyle(b).display !== 'none');
 function go(step: string) {
+  if (document.body.dataset.step !== step) $('aside').scrollTop = 0;          // a new step opens at its top; a sync on the same step leaves the scroll alone
   document.body.dataset.step = step;
   for (const b of rail) if (b.dataset.go === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
   const on = shown(), i = on.findIndex(b => b.dataset.go === step), next = on[i + 1];
   $<HTMLButtonElement>('#prev').disabled = i <= 0;
   Object.assign($<HTMLButtonElement>('#next'), { disabled: !next, textContent: next ? `Next: ${next.textContent}` : 'Next' });
-  $('aside').scrollTop = 0;
 }
 for (const b of rail) b.onclick = () => go(b.dataset.go!);
 const walk = (d: number) => { const on = shown(), i = on.findIndex(b => b.dataset.go === document.body.dataset.step); if (on[i + d]) go(on[i + d].dataset.go!); };
