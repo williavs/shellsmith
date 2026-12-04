@@ -16,7 +16,7 @@ const encl = box(m, { ...DEFAULTS, mode: 'box' }, [{ id: 1, name: 'block', point
 const pieces: [string, Mesh, boolean][] = [['kb_case_right', kb.body, false], ['kb_case_left', kb.body, true], ['kb_bottom', kb.bottom, false], ['box_case', encl.body, false], ['box_bottom', encl.bottom, false]];
 // and a spread of the rest: boards flat and bowled, one-piece, with a wrist rest and a hinged base, and each kind of enclosure lid
 const more: [string, Partial<typeof DEFAULTS>][] = [['corne', { preset: 'crkbd/rev1' }], ['lily58', { preset: 'lily58/rev1' }], ['kyria', { preset: 'splitkb/kyria/rev3' }], ['draculad', { preset: 'draculad' }],
-  ['ergodox', { preset: 'ergodox_ez/base' }], ['planck', { preset: 'planck/rev6' }], ['bowled', { bowl: 15, dish: 5 }], ['rest', { rest: 60 }], ['hinged', { hinge: 1 }], ['mx_flat', { sw: 'mx', tent: 0 }]];
+  ['ergodox', { preset: 'ergodox_ez/base' }], ['planck', { preset: 'planck/rev6' }], ['bowled', { bowl: 15, dish: 5 }], ['rest', { rest: 60 }], ['hinged', { hinge: 1 }], ['hinged6', { hinge: 1, screws: 6 }], ['hinged7', { hinge: 1, screws: 7 }], ['mx_flat', { sw: 'mx', tent: 0 }]];
 for (const [name, p] of more) {
   const r = build(m, { ...DEFAULTS, ...p }, []), left = more.findIndex(x => x[0] === name) % 2 === 1;
   pieces.push([`${name}_case`, r.body, left], [`${name}_bottom`, r.bottom, !left]);

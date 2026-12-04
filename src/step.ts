@@ -10,7 +10,7 @@
 import type { Mesh } from './geom';
 
 type V3 = [number, number, number];
-const EPS = 1e-3, FLAT = 1e-4;                             // mm. EPS: the smallest edge, triangle height or clearance inside an outline that is kept (ten times the accuracy the file states). FLAT: how far off its plane a face's corner may be
+const EPS = 1e-3, FLAT = 1e-4, WELD = 1e-6;                             // mm. EPS: the smallest edge, triangle height or clearance inside an outline that is kept (ten times the accuracy the file states). FLAT: how far off its plane a face's corner may be
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const len = (a: V3) => Math.hypot(a[0], a[1], a[2]), unit = (a: V3): V3 => { const l = len(a); return [a[0] / l, a[1] / l, a[2] / l]; };
@@ -37,9 +37,28 @@ function lie(P: (i: number) => V3, c: Tri) {
 /** The piece as corners and triangles, the left hand mirrored (winding flipped, so faces still point out), tidied: an edge under EPS is
  *  collapsed to a point (where that leaves the skin whole), and a needle gives its long side to the triangle across it (the edge between
  *  them is flipped), for as long as that gets anywhere. `tris` is the result, if it is still a closed skin; `raw` what came in. */
-function tidy(m: Mesh, left: boolean) {
-  const P = (i: number): V3 => [m.pos[i * 3] * (left ? -1 : 1), m.pos[i * 3 + 1], m.pos[i * 3 + 2]], raw: Tri[] = [];
+function tidy(m: Mesh, left: boolean, name: string) {
+  const P = (i: number): V3 => [m.pos[i * 3] * (left ? -1 : 1), m.pos[i * 3 + 1], m.pos[i * 3 + 2]];
+  let raw: Tri[] = [];
   for (let t = 0; t < m.idx.length; t += 3) raw.push(left ? [m.idx[t], m.idx[t + 2], m.idx[t + 1]] : [m.idx[t], m.idx[t + 1], m.idx[t + 2]]);
+  // an edge under WELD is a line of no length to CAD (OCC drops the face it bounds). Its ends become one corner, as a reader merges them.
+  // Along edges only: two corners at one spot with no edge between them are a pinch (the skin touching itself) and stay two. A fin that
+  // thin (a hinged base's plate had one 4.4 µm x 0.24 nm x 2 mm) folds into a sheet back to back: those twin triangles go. A clean mesh
+  // skips all this
+  const same = new Map<number, number>(), find = (v: number): number => { const r = same.get(v); return r === undefined || r === v ? v : find(r); };
+  const q = m.pos, short = (a: number, b: number) => (q[a * 3] - q[b * 3]) ** 2 + (q[a * 3 + 1] - q[b * 3 + 1]) ** 2 + (q[a * 3 + 2] - q[b * 3 + 2]) ** 2 < WELD * WELD;
+  for (let t = 0; t < m.idx.length; t += 3) for (let k = 0; k < 3; k++) { const a = m.idx[t + k], b = m.idx[t + (k + 1) % 3]; if (short(a, b)) same.set(find(a), find(b)); }
+  if (same.size) {
+    const turn = (c: Tri) => { const k = c.indexOf(Math.min(...c)); return [c[k], c[(k + 1) % 3], c[(k + 2) % 3]].join(); };
+    const at = new Map<string, number>(), gone = new Set<number>();
+    raw = raw.map(c => c.map(find)).filter(c => c[0] !== c[1] && c[1] !== c[2] && c[0] !== c[2]);
+    raw.forEach((c, t) => { const twin = at.get(turn([c[0], c[2], c[1]])); if (twin !== undefined && !gone.has(twin)) gone.add(twin).add(t); else at.set(turn(c), t); });
+    raw = raw.filter((_, t) => !gone.has(t));
+    const use = new Map<string, number>();
+    for (const c of raw) for (let k = 0; k < 3; k++) { const e = `${c[k]},${c[(k + 1) % 3]}`; use.set(e, (use.get(e) ?? 0) + 1); }
+    const bad = [...use].find(([e, n]) => n !== 1 || use.get(e.split(',').reverse().join()) !== 1);
+    if (bad) throw new Error(`STEP ${name}: welding edges under ${WELD} mm left edge ${bad[0].split(',').map(v => P(+v).map(x => x.toFixed(4)).join(' ')).join(' to ')} used ${bad[1] + (use.get(bad[0].split(',').reverse().join()) ?? 0)} times, not twice`);
+  }
   const whole = (tris: Tri[]) => { const of = edges(tris); return of && [...of.keys()].every(e => of.has(e.split(',').reverse().join())) ? of : undefined; };
   let tris = raw;
   for (let pass = 0, busy = true; busy && pass < 12; pass++) {
@@ -129,7 +148,7 @@ function faces(P: (i: number) => V3, tris: Tri[]) {
 
 /** A STEP file (ISO 10303-21, AP214) holding the piece as one solid per separate lump. */
 export function step(m: Mesh, left: boolean, name: string) {
-  const { P, raw, tris } = tidy(m, left), lines: string[] = [];
+  const { P, raw, tris } = tidy(m, left, name), lines: string[] = [];
   let id = 0;
   const add = (s: string) => { lines.push(`#${++id}=${s};`); return `#${id}`; };
   const pt = (p: V3) => add(`CARTESIAN_POINT('',(${p.map(v => real(v)).join(',')}))`), dir = (d: V3) => add(`DIRECTION('',(${d.map(v => real(v, 12)).join(',')}))`);

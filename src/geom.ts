@@ -44,7 +44,7 @@ export const DEFAULTS = {
                            // tent 14 / tilt 0: Rempel 2007
   thumbX: -6, thumbY: -3, thumbRot: 10, thumbFan: 12, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0,
   plate: 3, rim: 0, gap: 1,                             // plate thickness, how deep the keys sit in a well, air between keys and wall
-  wall: 2.4, floor: 2, lip: 2, fit: 0.25, cradle: 1, screws: 4, insert: 0, grill: 2, clips: 3,               // the bottom plate, the lip that locates it, the lip's slack per side
+  wall: 2.4, floor: 2, lip: 2, fit: 0.25, cradle: 1, screws: 7, insert: 0, grill: 2, clips: 3,               // the bottom plate, the lip that locates it, the lip's slack per side
   rest: 0, restDrop: 3,                                 // wrist rest: how far it runs in front of the lowest key (0 = none), its top under the lowest cap top
   edits: [] as number[][],                              // keys moved by hand on the model: [key, across, up (mm, in the key's own frame), turn (deg)]
   from: '',                                             // the board a fitted layout was started from (main.ts unlock), for its way back
