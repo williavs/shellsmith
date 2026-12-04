@@ -206,8 +206,15 @@
 
     <section data-step="parts">
       <h2>Parts inside</h2>
-      <p>Start with a power setup: it puts in everything the board needs to run. Picking another replaces it.</p>
-      <select id="power" aria-label="Add a power setup"><option>Add a power setup…</option></select>
+      <div data-only="kb" class="field">
+        <p>How the board talks to the computer. Everything it needs to run goes in where the board has room for it.</p>
+        <label class="field"><span>Connection</span><select id="conn" hidden><option value="none">None</option><option value="wired">Wired</option><option value="wireless">Wireless</option></select></label>
+        <label class="field" id="batteryBox"><span>Battery</span><select id="battery" hidden><option value="500">500 mAh</option><option value="1200">1200 mAh</option></select></label>
+        <details class="more"><summary>Other controllers</summary>
+          <div class="row"><button id="kitItsy" title="ItsyBitsy nRF52840 with a USB-C charger board and a 500 mAh battery: for when you want the smaller controller">ItsyBitsy + charger</button><button id="kitOwn" title="A USB-C charger, a 500 mAh battery and a switch, for a controller you drop in yourself as a STEP file">Battery for my own controller</button></div>
+        </details>
+      </div>
+      <select id="power" data-only="box" aria-label="Add power"><option>Add power…</option></select>
       <p id="powerNote"></p>
       <details class="more"><summary>Add other parts</summary>
         <div class="field">

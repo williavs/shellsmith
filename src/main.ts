@@ -14,6 +14,7 @@ import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
 import { draw, showBuilt } from './view';
+import { button, segment } from './ui';
 import { measureHand } from './hand';
 import './viewbar';
 import './press';
@@ -100,7 +101,6 @@ sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
 const set = (k: keyof Params, v: number) => { if (S.p.preset && HAND.includes(k)) unlock(); (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
-const button = (text: string, cls: string, title = '') => Object.assign(document.createElement('button'), { textContent: text, className: cls, title });
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
 const OPEN = new Set(['Your hand (mm)', 'Keys', 'Case and bottom', 'Enclosure']);
@@ -164,18 +164,6 @@ sync.push(() => {
   $('#relock').hidden = !was; $('#relock').textContent = `Back to the ${was}`;
 });
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs
-const segment = (sel: HTMLSelectElement) => {
-  const row = Object.assign(document.createElement('div'), { className: 'seg' });
-  row.setAttribute('role', 'radiogroup'); row.setAttribute('aria-label', sel.previousElementSibling?.textContent ?? '');
-  const buttons = [...sel.options].map(o => {                                   // the options are fixed once the page has started
-    const b = button(o.text.replace(/ \(.*\)| screws$/, ''), '', o.text);     // the short name; the whole one on hover
-    b.setAttribute('role', 'radio');
-    b.onclick = e => { e.preventDefault(); if (sel.value !== o.value) { sel.value = o.value; sel.dispatchEvent(new Event('change')); } show(); };
-    return b;
-  });
-  const show = () => buttons.forEach((b, i) => { b.setAttribute('aria-checked', String(sel.options[i].value === sel.value)); b.disabled = sel.disabled; });
-  row.append(...buttons); sel.after(row); return show;
-};
 sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw'].map(id => segment($<HTMLSelectElement>(id)))));
 segment($<HTMLSelectElement>('#format'))();
 

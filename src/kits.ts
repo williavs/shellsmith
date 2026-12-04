@@ -1,11 +1,12 @@
 // Power setups: the parts a keyboard needs to run, picked off the shelf and put in place together, with what plugs into what.
 // Every part is Adafruit's own CAD file. The openings are which end of THAT file the socket is on (looked at, not guessed).
-import { rebuild, settled } from './build';
+import { onBuilt, rebuild, settled } from './build';
 import { seat, seated } from './hardware';
-import { fromShelf } from './parts';
+import { fromShelf, select } from './parts';
 import { PRESETS } from './boards';
 import { onPcb } from './geom';
-import { $, S, parts } from './state';
+import { $, S, parts, whole } from './state';
+import { segment } from './ui';
 
 type Kit = { parts: [shelf: string, port?: number, role?: 'mcu' | 'jack', behind?: number][]; note: string };   // no port: the part's kind decides (kind.ts)
 export const DECK = 'Typing deck (Feather nRF52840, 2.9 in e-ink, 3 AA)';
@@ -59,12 +60,13 @@ const kits = () => S.p.mode === 'box' ? BOX_KITS : KB_KITS;
 const KIT_PARTS = new Set([...Object.values(KB_KITS), ...Object.values(BOX_KITS)].flatMap(k => k.parts.map(p => p[0])));
 const pick = $<HTMLSelectElement>('#power'), note = $('#powerNote');
 /** The setups on offer: a keyboard's or an enclosure's. */
-export function fillKits() { pick.replaceChildren(new Option(S.p.mode === 'box' ? 'Add power…' : 'Add a power setup…'), ...Object.keys(kits()).map(k => new Option(k))); note.textContent = ''; }
+export function fillKits() { pick.replaceChildren(new Option('Add power…'), ...Object.keys(BOX_KITS).map(k => new Option(k))); note.textContent = ''; }
 /** Put a setup in, in place of the last one. On a board, the controller and jack take the board's own seats; everything else finds room.
  *  Setups queue: one asked for while another is still fetching its parts runs after it (and replaces it), so they never interleave. */
 let queue = Promise.resolve();
 // a setup that fails says so and the queue goes on: chained onto a rejection, every later pick would silently do nothing
-export const setup = (name: string) => (queue = queue.then(() => put(name)).catch(e => { note.textContent = `Could not put in ${name}: ${e}`; console.error(e); }));
+export const setup = (name: string) => (queue = queue.then(() => put(name)).then(() => select()).catch(   // a setup is put in whole: nothing left in hand
+  e => { note.textContent = `Could not put in ${name}: ${e}`; console.error(e); }));
 async function put(name: string) {
   const kit = kits()[name], id = S.p.mode === 'box' ? '' : S.p.preset;
   if (!kit) return;                                                                  // asked for in the other mode (a keyboard's reseat, queued, then switched to an enclosure): stale
@@ -76,4 +78,24 @@ async function put(name: string) {
 /** On its own PCB a controller stands 2.5 over the board on low sockets and a jack sits on it: the seat's 4th number (spot.ts). */
 const onBoard = (to: number[] | undefined, role: string) => to && onPcb(S.p) ? [...to, role === 'mcu' ? 2.5 : 0] : to;
 export const hasSetup = () => parts.some(q => q.src && KIT_PARTS.has(q.src));
-pick.onchange = () => { const name = pick.value; pick.selectedIndex = 0; setup(name); };
+/** Take the setup out, queued behind any still going in. */
+const clear = () => (queue = queue.then(() => { for (const q of [...parts]) if (q.src && KIT_PARTS.has(q.src)) q.drop(); note.textContent = ''; rebuild(); }));
+
+// a keyboard's power is two questions, not a list: wired or wireless, and for wireless the battery. Split or one piece the board already
+// says (a split gets the jack between its halves); the typing deck's own setup comes with that board (main.ts reseat)
+const conn = $<HTMLSelectElement>('#conn'), battery = $<HTMLSelectElement>('#battery'), FEATHER = '4062-nRF52830-Feather';
+const WIRELESS: Record<string, string> = { 500: 'Wireless (Feather nRF52840, 500 mAh)', 1200: 'Wireless, bigger battery (Feather nRF52840, 1200 mAh)' };
+const has = (shelf: string) => parts.some(q => q.src === shelf);
+conn.onchange = () => { if (conn.value === 'none') clear(); else setup(conn.value === 'wired' ? whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)' : WIRELESS[battery.value]); };
+battery.onchange = () => setup(WIRELESS[battery.value]);
+$('#kitItsy').onclick = () => setup('Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)');
+$('#kitOwn').onclick = () => setup('Battery power for your own controller (USB-C charger, 500 mAh)');
+const shows = [segment(conn), segment(battery)];
+// what is in, read off the parts themselves, so a link reopened shows its own setup: after every build, as parts come and go
+onBuilt.push(() => {
+  conn.value = has('5302 KB2040') ? 'wired' : hasSetup() ? 'wireless' : 'none';
+  battery.value = has('258 1200mAh lipo') ? '1200' : '500';
+  $('#batteryBox').hidden = !(has(FEATHER) && !has('3842 3xAA Battery'));       // the Feather's own battery: the deck runs on AAs
+  shows.forEach(f => f());
+});
+pick.onchange = () => { const name = pick.value; pick.selectedIndex = 0; setup(name); };   // an enclosure's: each a different source, so a list

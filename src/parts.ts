@@ -94,7 +94,8 @@ const light = async (name: string, at?: number[], side = 0) => {
   place(name, new THREE.Mesh(geo, glow), { port: hole ?? -1, loose: true, top: -1, src: name, at, side });
 };
 lights.onchange = () => { light(lights.value); lights.selectedIndex = 0; };
-function select(q?: Placed) {
+/** Hold a part (the case turns to glass, the handle shows), or let go with none. */
+export function select(q?: Placed) {
   S.picked = q;
   list.querySelectorAll('.on').forEach(e => e.classList.remove('on'));
   q?.li.classList.add('on');
