@@ -43,6 +43,10 @@ const m = await Module(); m.setup(); track(m);
   const inCorner = ([x, y]: number[]) => Math.min(x - min[0], max[0] - x) < reach && Math.min(y - min[1], max[1] - y) < reach;
   assert.ok(r.screws.length === 4 && r.screws.every(inCorner) && new Set(r.screws.map(([x, y]) => `${x > 0}${y > 0}`)).size === 4, `a box's screws are not in its four corners: ${JSON.stringify(r.screws)}`);
   console.log('ok  a box puts its screws in its four corners'); }
+// a keyboard's case is built once: no screw spot that gets an ear and then finds no wall (a tented Corne struck two and was built 3 times)
+{ const r = build(m, { ...DEFAULTS, thumbX: 0, thumbY: 0, thumbRot: 0, preset: 'crkbd/rev1', tent: 14 }, []);
+  assert.ok(r.passes === 1 && r.screws.length === 7, `a tented Corne was built ${r.passes} times, ${r.screws.length} screws`);
+  console.log('ok  a tented Corne is built in one pass, all 7 screws'); }
 const BOARD = { ...DEFAULTS, thumbX: 0, thumbY: 0, thumbRot: 0 };      // a board preset as the page picks it: its thumb cluster where the board has it
 const STEP = process.argv[2] ?? `${process.env.HOME}/projects/cad-lab/circuit_sculpture/catalog/raspberry_pi_pico.step`;
 
