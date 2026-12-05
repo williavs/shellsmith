@@ -7,10 +7,9 @@ import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
 import { PRESETS } from './boards';
 import { ask, onBuilt, onCoupon, rebuild, settled, undo } from './build';
-import { spot } from './spot';
 import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
-import { TACT_NAMES, button as tactile, source } from './parts';
+import { TACT_NAMES, button as tactile, select, source } from './parts';
 import { bom, check, csv, mirror, threeMf, type Check } from './pack';
 import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
@@ -42,17 +41,24 @@ const pickers: [string, Record<string, string>, 'mode' | 'shape' | 'lid' | 'scre
 for (const [id, options, key] of pickers) {
   const el = $<HTMLSelectElement>(id);
   for (const [k, v] of Object.entries(options)) el.add(new Option(v, k));
-  el.onchange = () => {
+  el.onchange = async () => {
+    // a keyboard and an enclosure are different projects: switching with parts in starts a new one, after asking (and offering the zip)
+    if (key === 'mode' && parts.length) {
+      const to = el.value, choice = await fresh(to as 'kb' | 'box');
+      if (choice === 'keep') { el.value = S.p.mode; sync.forEach(f => f()); return; }
+      if (choice === 'save') { el.value = S.p.mode; await downloadAll(); el.value = to; }
+      select();
+      for (const q of [...parts]) q.drop();
+    }
     (S.p[key] as string) = el.value;
     if (key === 'mode') {
-      S.reframe = true; if (S.p.mode === 'box') respot();
+      S.reframe = true;
       // each its own number of screws: 7 hold a keyboard's long walls, 4 a box's corners. Swapped only while it is the other's default
       const [now, was] = S.p.mode === 'box' ? [BOX_SCREWS, DEFAULTS.screws] : [DEFAULTS.screws, BOX_SCREWS];
       if (S.p.screws === was) S.p.screws = now;
     }   // a keyboard's parts sat round its keys (some under the plate, below an enclosure's floor): laid out again in a row
     sync.forEach(f => f()); rebuild();
     if (key === 'wired' && (S.p.preset || hasSetup())) reseat();                                  // the controller and jack move onto (or off) the PCB
-    if (key === 'mode' && S.p.mode !== 'box') settled().then(() => { respot(); rebuild(); if (S.p.preset || hasSetup()) reseat(); });   // and back round the keys, once there are keys
   };
   sync.push(() => { el.value = S.p[key]; });
 }
@@ -99,7 +105,6 @@ function unlock() {
 if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // a link from before the counts followed the board
 $('#relock').onclick = () => choose(S.p.from);
 $('#handOpen').onclick = () => measureHand(S.p, f => { if (lockable()) unlock(); Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild(); });
-const respot = () => parts.forEach(q => spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }));
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
 
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
@@ -271,7 +276,7 @@ async function assembly() {
 $('#glb').onclick = async () => save(await assembly(), 'assembly.glb');
 // everything for this design as one zip, what the switches keep: STL, a 3MF of every piece, STEP; an enclosure's GLB and bill of materials;
 // a keyboard's QMK wiring map and ZMK shield; the checks; the link that reopens it
-$('#all').onclick = async () => {
+async function downloadAll() {
   if (!S.last) return;
   const want = (k: string) => document.querySelector<HTMLInputElement>(`[data-pack="${k}"]`)!.checked, ps = pieces(), one = whole(), box = S.p.mode === 'box';
   const lines = (id: string) => $<HTMLTextAreaElement>(id).value.split('\n'), kb = parts.some(q => q.name.includes('KB2040'));
@@ -293,7 +298,17 @@ $('#all').onclick = async () => {
     { name: 'README.md', data: text(readme) }, { name: 'checks.txt', data: text(report + '\n') }, { name: 'hardware.txt', data: text(hardware() + '\n') }, { name: 'design_link.txt', data: text(location.href + '\n') },
   ];
   save(zip(files).buffer as ArrayBuffer, box ? 'enclosure.zip' : 'shellsmith.zip');
-};
+}
+$('#all').onclick = downloadAll;
+// switching between a keyboard and an enclosure with parts in: keep working, download this one first, or start the new one
+const freshDlg = $<HTMLDialogElement>('#freshDlg');
+function fresh(to: 'kb' | 'box'): Promise<'keep' | 'save' | 'go'> {
+  $('#freshTitle').textContent = `Start a new ${to === 'box' ? 'enclosure' : 'keyboard'}?`;
+  $('#freshText').textContent = `${parts.length === 1 ? 'The part' : `The ${parts.length} parts`} in this ${S.p.mode === 'box' ? 'enclosure' : 'keyboard'} ${parts.length === 1 ? 'comes' : 'come'} out. Download it first to keep it: the zip has its link, which opens it again.`;
+  freshDlg.returnValue = ''; freshDlg.showModal();
+  return new Promise(done => { freshDlg.onclose = () => done((freshDlg.returnValue || 'keep') as 'keep' | 'save' | 'go'); });
+}
+for (const [id, v] of [['#freshKeep', 'keep'], ['#freshSave', 'save'], ['#freshGo', 'go']]) $(id).onclick = () => freshDlg.close(v);
 
 // a first visit with no design in its link opens on a board people know, not a blank fitted layout (no parts: they are fetched only when asked for)
 if (location.hash.length < 2) choose('crkbd/rev1', false); else rebuild();

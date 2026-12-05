@@ -142,6 +142,9 @@
   /* the hand measure: the whole screen at true size */
   #handDlg { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--base); color: var(--ink); }
   #handDlg::backdrop { background: var(--base); }
+  .ask { border: 0; border-radius: 24px; padding: 24px; max-width: min(460px, calc(100% - 32px)); background: var(--base); color: var(--ink); box-shadow: var(--up); }
+  .ask::backdrop { background: rgb(61 68 81 / 0.35); }
+  .ask h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; } .ask p { margin: 0 0 18px; line-height: 1.5; } .ask .row { flex-wrap: wrap; } .ask .primary { width: auto; padding: 0 22px; }
   #handDlg .bar { position: absolute; z-index: 1; left: 50%; top: 20px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); box-sizing: border-box; display: grid; gap: 12px; padding: 18px 20px; border-radius: 24px; box-shadow: var(--up); background: var(--base); }
   #handDlg h2 { margin: 0; font-size: 20px; font-weight: 600; } #handDlg .row button { flex: 0 1 auto; } #handDlg .row .primary { width: auto; padding: 0 22px; margin-left: auto; }
   #handDlg .full { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--dim); } #handDlg .full button { min-height: 32px; font-size: 13px; }
@@ -388,6 +391,11 @@
   <div id="stat"></div>
   <div id="building" role="status">Building the case…</div>
 </main>
+<dialog id="freshDlg" class="ask" aria-labelledby="freshTitle" aria-describedby="freshText">
+  <h2 id="freshTitle"></h2>
+  <p id="freshText"></p>
+  <div class="row"><button id="freshKeep">Keep working on this one</button><button id="freshSave">Download it, then start</button><button id="freshGo" class="primary">Start new</button></div>
+</dialog>
 <dialog id="shelfDlg" aria-labelledby="shelfTitle">
   <div class="shelf">
     <header><h2 id="shelfTitle">The parts shelf</h2><button class="cancel" aria-label="Close">×</button></header>
