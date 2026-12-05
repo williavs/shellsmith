@@ -50,6 +50,14 @@ const m = await Module(); m.setup(); track(m);
 // a case too small for a wire clip has none: the room left is empty, and its bounds (±1.8e308) once walked a loop that never ended
 assert.deepEqual(clipSpots(m.CrossSection.square([6, 6], true), m.CrossSection.square([1, 1]).translate([50, 50]), 3), [], 'a case with no room for a clip got one');
 console.log('ok  a case too small for a wire clip gets none, and is built');
+// a socket's wall on the plate is only what stands on the floor. These 6 points are the RAK19003 board's hull cut down to what still split
+// its plate, lifted off the floor, USB out an end: the wall under it reached the floor by a sliver along its edge, which the fit trims, and the
+// piece above floated ("The bottom plate came out as 2 pieces"). ponytail: float-exact, rounding them to 0.01 mm hides it
+{ const r = box(m, { ...DEFAULTS, shape: 'box' }, [{ id: 1, name: 'end', port: -3, matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 10.225, 12.45, 1],
+    points: new Float32Array([-16.89394760131836, -14.623456001281738, -2.309802293777466, -17.08708953857422, -14.222554206848145, -2.309802293777466, -17.887771606445312, -0.05325031280517578, -1.238644003868103,
+      -10.31231689453125, -14.9002103805542, 3.200000047683716, -16.112228393554688, 14.999937057495117, -2.309802293777466, 14.88779067993164, 15.000062942504883, -0.5000004768371582]) }]);
+  assert.deepEqual(r.warn, []);   // the plate keeps its biggest piece whatever happens: the warning is what says it split
+  console.log('ok  the wall under a socket on the plate stands on the floor: one bottom plate'); }
 // a button too short to push is said, by how far a finger reaches into its hole: a 4.3 mm switch's 3.5 mm plunger ends under a 2.4 mm top, an 8 mm one stands over it
 { const box3 = (w: number, z0: number, z1: number) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [z0, z1].flatMap(z => [x * w / 2, y * w / 2, z])));
   const sw = (tall: number): Part => ({ id: 1, name: `switch ${tall}`, points: new Float32Array([...box3(6, 0, 3.5), ...box3(3.5, 3.5, tall)]), stem: 3.5, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] });
