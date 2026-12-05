@@ -1,5 +1,6 @@
 // Power setups: the parts a keyboard needs to run, picked off the shelf and put in place together, with what plugs into what.
 // Every part is Adafruit's own CAD file. The openings are which end of THAT file the socket is on (looked at, not guessed).
+import * as THREE from 'three';
 import { onBuilt, rebuild, settled } from './build';
 import { seat, seated } from './hardware';
 import { fromShelf, pcbJack, PCB_JACK, select } from './parts';
@@ -117,9 +118,10 @@ onBuilt.push(() => {
 pick.onchange = () => { const name = pick.value; pick.selectedIndex = 0; setup(name); };   // an enclosure's: each a different source, so a list
 
 // Builds: a whole device people make, put in at once and arranged. Each part: [shelf name, opening (none: its kind decides), the part it
-// stacks on (an index into this list), the gap from that part's top]. ponytail: stack gaps are the usual headers less the part below's tallest
+// stacks on (an index into this list), the gap from that part's top, flush: its edge at the end of the part under it that has the socket (a ring
+// over a QT Py: the ring reaches back, the USB still meets the wall)]. ponytail: stack gaps are the usual headers less the part below's tallest
 // socket (a Feather's USB stands 3.3 over its board, its female headers 8.5), not read off any one build
-type Build = { parts: [shelf: string, port?: number, on?: number, gap?: number][]; note: string };
+type Build = { parts: [shelf: string, port?: number, on?: number, gap?: number, flush?: boolean][]; note: string };
 const BUILDS: Record<string, Build> = {
   'ESP32 Marauder OG, on a battery': { parts: [['258 1200mAh lipo', 0], ['ESP32 Marauder OG', undefined, 0, 1], ['2090 2.8in TFT Cap Touch', -1, 1, 3], ['4410 Micro Lipo USBC'], ['805 slide switch', -8]],
     note: 'A 1200 mAh battery taped under the Marauder board; on it, a 2.8in ILI9341 touch screen on its header, the screen through the top. The battery plugs into the USB-C charger; the charger’s BAT pad, through the slide switch, to the Marauder’s power-in pad (check your revision’s silkscreen).' },
@@ -129,7 +131,7 @@ const BUILDS: Record<string, Build> = {
     note: 'A stack on stacking headers, a 400 mAh battery taped under it: the Feather, the GPS wing, the OLED wing with its screen and buttons through the top. The battery plugs into the Feather, which charges it over its USB. The radio needs an antenna: a 78 mm wire for 915 MHz (82 mm for 868), or a uFL to SMA pigtail out through a hole.' },
   'E-ink weather display (ESP32 Feather V2, 2.9in e-ink wing, BME280)': { parts: [['3898 400mAh Battery', 0], ['5400 ESP32 Feather V2', undefined, 0, 1], ['4778 2.9 inch E-Ink Featherwing', -1, 1, 5], ['Adafruit BME280', 2]],
     note: 'A 400 mAh battery taped under the Feather; the Feather plugs into the back of the e-ink wing; the screen shows through the top. The BME280 sits under a 2 mm hole so it reads the room, not the case. The battery plugs into the Feather, which charges it over its USB.' },
-  'NeoPixel lamp (QT Py ESP32-S3, 24 NeoPixel ring)': { parts: [['5426 QT Py ESP32-S3'], ['24x NeoPixel Ring 1586', -9]],
+  'NeoPixel lamp (QT Py ESP32-S3, 24 NeoPixel ring)': { parts: [['5426 QT Py ESP32-S3', -2], ['24x NeoPixel Ring 1586', -9, 0, 2, true]],
     note: 'The ring shines up through a window with a clear pane (print it in clear or white, or set a frosted pane in). The QT Py’s USB-C powers both: the ring’s 5V to the QT Py’s 5V, GND to GND, DIN to a data pin.' },
 };
 const builds = $<HTMLSelectElement>('#build');
@@ -141,7 +143,7 @@ async function putBuild(name: string) {
   for (const q of [...parts]) q.drop();
   rebuild(); await settled();
   const made: (typeof parts)[number][] = [];
-  for (const [shelf, port, on, gap = 0] of b.parts) {
+  for (const [shelf, port, on, gap = 0, flush] of b.parts) {
     const n = parts.length;
     await fromShelf(shelf, port === undefined ? {} : { port });
     if (parts.length === n) throw new Error(`${shelf} did not load`);                // fail loud: a build missing a part is not that build
@@ -150,6 +152,14 @@ async function putBuild(name: string) {
       const long = (m: typeof q.mesh) => { const b = m.geometry.boundingBox!; return b.max.x - b.min.x > b.max.y - b.min.y; };
       q.mesh.rotation.z = under.mesh.rotation.z + (long(q.mesh) === long(under.mesh) ? 0 : Math.PI / 2);   // long side over long side: each file has its own axes
       q.mesh.position.set(under.mesh.position.x, under.mesh.position.y, under.mesh.position.z + under.mesh.geometry.boundingBox!.max.z + gap - q.mesh.geometry.boundingBox!.min.z);
+      if (flush) {
+        // the socket's end of the part under it: along its long side, + for end A (-2), - for end B (-3) (spot.ts facing)
+        if (under.port !== -2 && under.port !== -3) throw new Error(`${shelf} is flush with a part with no socket at an end`);
+        const b = under.mesh.geometry.boundingBox!, s = under.port === -2 ? 1 : -1;
+        const dir = new THREE.Vector3(...(b.max.x - b.min.x > b.max.y - b.min.y ? [s, 0, 0] : [0, s, 0]) as [number, number, number]).applyEuler(under.mesh.rotation).round();
+        const reach = (m: THREE.Mesh) => { m.updateMatrix(); const box = m.geometry.boundingBox!.clone().applyMatrix4(m.matrix); return dir.dot(dir.x + dir.y > 0 ? box.max : box.min); };   // how far it reaches that way, in the plate's frame
+        q.mesh.position.addScaledVector(dir, reach(under.mesh) - reach(q.mesh));
+      }
     }
     made.push(q);
   }
