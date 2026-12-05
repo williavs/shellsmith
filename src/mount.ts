@@ -11,7 +11,7 @@ import { CLEAR, faceUp, hullOf } from './openings.ts';
 const RIM = { wide: 1.2, deep: 1.5 }, PILLAR = 1.6, GAP = 0.1, UNDER = 1;   // rim; pillar radius; air a holder leaves; air between a hanging part and what stands under it
 
 /** The box of its points at or over z (its own frame): a button's body, without the legs under it */
-function bounds(p: Float32Array, z: number) {
+export function bounds(p: Float32Array, z: number) {
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < p.length; i += 3) if (p[i + 2] >= z - 0.01) for (let a = 0; a < 3; a++) { min[a] = Math.min(min[a], p[i + a]); max[a] = Math.max(max[a], p[i + a]); }
   return { min, max };

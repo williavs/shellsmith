@@ -10,7 +10,9 @@ export const CLIP = { long: 6, wide: 5, tall: 5 };
 /** Up to n places on the floor for a clip: well inside the wall (inner), clear of everything that hangs low or stands on the plate (taken). */
 export function clipSpots(inner: CrossSection, taken: CrossSection, n: number): XY[] {
   if (!n) return [];
-  const room = inner.offset(-7, 'Round'), { min, max } = room.bounds(), ok = room.toPolygons() as XY[][], no = taken.offset(5, 'Round').toPolygons() as XY[][], open: XY[] = [];
+  const room = inner.offset(-7, 'Round');
+  if (room.isEmpty()) return [];                                              // no room: its bounds are not finite, and the walk below would never end
+  const { min, max } = room.bounds(), ok = room.toPolygons() as XY[][], no = taken.offset(5, 'Round').toPolygons() as XY[][], open: XY[] = [];
   for (let x = min[0]; x <= max[0]; x += 5) for (let y = min[1]; y <= max[1]; y += 5) if (within(ok, x, y) && !within(no, x, y)) open.push([x, y]);
   return open.length ? spread(open, n, 25) : [];
 }

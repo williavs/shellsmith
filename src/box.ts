@@ -6,7 +6,7 @@ import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import { mesh, type Params, type Part } from './geom.ts';
 import { fit } from './fit.ts';
 import { faceUp, openings } from './openings.ts';
-import { ceiling, hang, hangs, holders } from './mount.ts';
+import { bounds, ceiling, hang, hangs, holders } from './mount.ts';
 import { clip, clipSpots } from './clips.ts';
 import { SCREWS, into, screw, screwSpots } from './screws.ts';
 import { seat } from './seats.ts';
@@ -20,11 +20,13 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
   const H = given.length ? ceiling(m, given, p.headroom) : EMPTY[2], parts = hang(m, given, H);
   const { hulls, grown, ports, shy, rod, threaded, none, tall } = openings(m, parts, p);
-  // a knob or button stands up through the top: one whose top ends under the outside (a 4.3 mm tactile switch under a 2.4 mm top) cannot be pushed
+  // a knob or button stands up through the top. A fingertip (8 mm round) dips w²/64 into a hole w wide: 0.25 mm into a 4 mm plunger's, 2 mm into
+  // a 12 mm cap's. A top further under the outside than that (a 4.3 mm tactile switch under a 2.4 mm top) cannot be pushed
   parts.forEach((q, i) => {
     if (q.stem === undefined || !hangs(q)) return;
-    const proud = hulls[i].boundingBox().max[2] - H - p.wall;
-    if (proud < 0.5) warn.push(`${q.name} ends ${proud < 0 ? `${(-proud).toFixed(1)} mm under` : `${proud.toFixed(1)} mm over`} the top: too short to push. Use a taller one, put a cap on it, or make the wall thinner.`);
+    const s = bounds(q.points, q.stem + 0.1), w = Math.min(s.max[0] - s.min[0], s.max[1] - s.min[1]);
+    const under = H + p.wall - hulls[i].boundingBox().max[2];
+    if (under > w * w / 64) warn.push(`${q.name} ends ${under.toFixed(1)} mm under the top, too deep for a finger in a ${w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`);
   });
   // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
   const need = parts.length ? CS.union(shy.map(g => g.project())) : CS.square(EMPTY.slice(0, 2) as [number, number], true);

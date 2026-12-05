@@ -24,6 +24,7 @@ import { bom, check as checkFile, csv, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
 import { CLEAR, hullOf, openings } from './src/openings.ts';
 import { holders } from './src/mount.ts';
+import { clipSpots } from './src/clips.ts';
 
 const m = await Module(); m.setup(); track(m);
 // what a build makes is freed after it: a static, a method and a constructor are each seen (gc.ts once saw only the statics, and leaked 7 MB a build)
@@ -46,6 +47,15 @@ const m = await Module(); m.setup(); track(m);
   assert.ok(Math.abs(pb.max[2] - 5.9) < 0.01 && Math.abs(pb.min[0] + pb.max[0]) < 0.01, `the post ends at ${pb.max[2]}, centred at ${(pb.min[0] + pb.max[0]) / 2}: not under the body's middle at 5.9`);
   assert.ok(Math.abs(rb.min[2] - 9) < 0.01 && rb.max[0] < 5.9, `the collar runs ${rb.min[2]} to the ceiling, out to ${rb.max[0]}: not 3 mm deep round the body (round the legs it reaches 6.15)`);
   console.log('ok  a button is held by its body: one post under it, a collar round it'); }
+// a case too small for a wire clip has none: the room left is empty, and its bounds (±1.8e308) once walked a loop that never ended
+assert.deepEqual(clipSpots(m.CrossSection.square([6, 6], true), m.CrossSection.square([1, 1]).translate([50, 50]), 3), [], 'a case with no room for a clip got one');
+console.log('ok  a case too small for a wire clip gets none, and is built');
+// a button too short to push is said, by how far a finger reaches into its hole: a 4.3 mm switch's 3.5 mm plunger ends under a 2.4 mm top, an 8 mm one stands over it
+{ const box3 = (w: number, z0: number, z1: number) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [z0, z1].flatMap(z => [x * w / 2, y * w / 2, z])));
+  const sw = (tall: number): Part => ({ id: 1, name: `switch ${tall}`, points: new Float32Array([...box3(6, 0, 3.5), ...box3(3.5, 3.5, tall)]), stem: 3.5, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] });
+  const said = (tall: number) => box(m, { ...DEFAULTS, mode: 'box' }, [sw(tall)]).warn.some(w => /too deep for a finger/.test(w));
+  assert.ok(said(4.3) && !said(8), `a 4.3 mm switch said: ${said(4.3)}, an 8 mm one: ${said(8)}`);
+  console.log('ok  a button too short to push is said, a tall one is not'); }
 // a box's screws go in its corners when the corners are free: a board that fills the box pushes the bosses out into ears along its sides,
 // the box takes the ears in, and that leaves its corners free (they once stayed mid-wall)
 { const corners = (w: number, l: number, h: number) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [0, h].flatMap(z => [x * w / 2, y * l / 2, z])));
