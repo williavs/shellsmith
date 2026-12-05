@@ -10,7 +10,7 @@ import { ask, onBuilt, onCoupon, rebuild, settled, undo } from './build';
 import { spot } from './spot';
 import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
-import { source } from './parts';
+import { TACT_NAMES, button as tactile, source } from './parts';
 import { bom, check, csv, mirror, threeMf, type Check } from './pack';
 import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
@@ -173,7 +173,11 @@ sync.push(() => {
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs
 sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw'].map(id => segment($<HTMLSelectElement>(id)))));
 // every other select: its own soft chrome over it, the same way
-sync.push(...(['#lid', '#preset', '#build', '#power', '#profile', '#fontPick', '#pose', '#dMode', '#dLight', '#dBackdrop'].map(id => dropdown($<HTMLSelectElement>(id)))));
+// a tactile button straight in, the sizes the assortment kits carry: one per pick, standing up through the top like any knob
+const tact = $<HTMLSelectElement>('#tact');
+tact.replaceChildren(new Option('Add a tactile button…'), ...TACT_NAMES.map(n => new Option(n.replace('Tactile switch ', ''), n)));
+tact.onchange = () => { const n = tact.value; tact.selectedIndex = 0; if (TACT_NAMES.includes(n)) tactile(n); };
+sync.push(...(['#lid', '#preset', '#build', '#tact', '#power', '#profile', '#fontPick', '#pose', '#dMode', '#dLight', '#dBackdrop'].map(id => dropdown($<HTMLSelectElement>(id)))));
 segment($<HTMLSelectElement>('#format'))();
 
 // the steps: the rail picks one, Back / Next walk them. An enclosure has no layout or hand

@@ -88,7 +88,12 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   hole.onchange = () => { const was = q.port; q.port = +hole.value; if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem }); rebuild(); draw(); };
   // the name gets a line to itself (minus the shelf's product number), the controls the line under it
   const size = geo.boundingBox!.getSize(new THREE.Vector3()).toArray().map(v => v.toFixed(0)).join(' × ');
-  li.append(Object.assign(document.createElement('span'), { textContent: name.replace(/^\d+[-\s]+/, ''), title: `${name}, ${size} mm` }), x, hole, where);
+  // turn and flip right on its row: a part is turned where it is listed, not by first picking it and finding the buttons below
+  const tool = (text: string, label: string, key: string) => Object.assign(document.createElement('button'), { textContent: text, title: label, ariaLabel: `${label}: ${name}`, onclick: (e: Event) => { e.stopPropagation(); select(q); nudge(key); } });
+  const tools = document.createElement('div');
+  tools.className = 'tools';
+  tools.append(tool('↻', 'Turn a quarter (R)', 'r'), tool('⇅', 'Flip over (F)', 'f'), x);
+  li.append(Object.assign(document.createElement('span'), { textContent: name.replace(/^\d+[-\s]+/, ''), title: `${name}, ${size} mm` }), tools, hole, where);
   dropdown(hole); dropdown(where);
   li.onclick = () => select(q);
   x.onclick = e => { e.stopPropagation(); q.drop(); };
@@ -111,10 +116,31 @@ const STAND_IN_LINKS: Record<string, string> = { 'Raspberry Pi Zero 2 W (stand-i
 export const STAND_INS: Record<string, number[]> = { 'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5] };
 const standIn = (name: string) => new THREE.BoxGeometry(...STAND_INS[name] as [number, number, number]);
 /** A part made here, not read from a file (a light, a stand-in box): its shape, or nothing */
-export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : name in STAND_INS ? standIn(name) : undefined;
+export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : name in STAND_INS ? standIn(name) : name in TACTS ? tactGeo(name) : undefined;
 export const light = async (name: string, at?: number[], side = 0) => {
   await first;
   place(name, new THREE.Mesh(lightGeo(name), glow), { port: LIGHTS[name][1] ?? -1, loose: true, top: -1, src: name, at, side });
+};
+// tactile switches, the sizes an assortment kit carries: made here, not read from a file. [body width, body length, body height, overall
+// height, plunger diameter, leg pitch across, leg pitch along]. ponytail: nominal kit sizes (the 6 x 6 bodies are 3.5 tall, their plungers 3.5
+// across, legs on 6.5 x 4.5), not one maker's datasheet; a 12 x 12's square stem and cap are taken as its round 6.8 plunger
+const TACT = (w: number, l: number, body: number, legs: number[]) => (h: number, d: number) => [w, l, body, h, d, ...legs];
+const six = TACT(6, 6, 3.5, [6.5, 4.5]), TACTS: Record<string, number[]> = {
+  ...Object.fromEntries([4.3, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(h => [`Tactile switch 6 × 6 mm, ${h} mm tall`, six(h, 3.5)])),
+  'Tactile switch 12 × 12 mm, 7.3 mm tall': TACT(12, 12, 3.8, [12.5, 5])(7.3, 6.8),
+  'Tactile switch 3 × 6 mm, 4.3 mm tall': TACT(6, 3.5, 2.5, [4.5, 0])(4.3, 1.8),
+  'Tactile switch 3 × 6 mm, 5 mm tall': TACT(6, 3.5, 2.5, [4.5, 0])(5, 1.8),
+};
+export const TACT_NAMES = Object.keys(TACTS);
+const tactGeo = (name: string) => {
+  const [w, l, body, h, d, across, along] = TACTS[name], legs = [[-1, -1], [1, -1], [1, 1], [-1, 1]].filter(([, y]) => along || y > 0).map(([x, y]) => new THREE.BoxGeometry(0.7, 0.4, 3.5).translate(x * across / 2, along ? y * along / 2 : 0, -1.75));
+  return mergeGeometries([new THREE.BoxGeometry(w, l, body).translate(0, 0, body / 2), new THREE.CylinderGeometry(d / 2, d / 2, h - body, 24).rotateX(Math.PI / 2).translate(0, 0, (h + body) / 2), ...legs]);
+};
+const tactPaint = paint(0x2b2f36);
+/** A tactile switch, standing up through the top: its plunger is its stem, from the top of its body */
+export const button = async (name: string, at?: number[], side = 0) => {
+  await first;
+  place(name, new THREE.Mesh(tactGeo(name), tactPaint), { stem: TACTS[name][2], src: name, at, side });
 };
 // the TRRS jack a board's own PCB carries, which no shelf has a file for. Sized off the Corne's MJ-4PP-9 (its silkscreen, 5.8 x 11.75, 5 tall
 // and a 5 mm mouth); ponytail: every board gets that size, the PJ-320A others use is about the same and not measured. Centred on its pads, as hardware.py measures a seat: the body runs
@@ -126,16 +152,18 @@ export async function pcbJack(opt: Spot = {}) {
   place(PCB_JACK, new THREE.Mesh(geo, paint(themed('--print'))), { port: -2, ...opt, src: PCB_JACK });
 }
 /** Hold a part (the case turns to glass, the handle shows), or let go with none. */
+const held = ['#mode', '#quarter', '#flip'].map(id => $<HTMLButtonElement>(id));
 export function select(q?: Placed) {
   S.picked = q;
   list.querySelectorAll('.on').forEach(e => e.classList.remove('on'));
   q?.li.classList.add('on');
   q ? gizmo.attach(q.mesh) : gizmo.detach();
+  for (const b of held) b.disabled = !q;                                        // they act on the held part: none held, nothing to do
   glass(); draw();
 }
 $('#arrange').onclick = () => { select(); arrange(); S.reframe = true; rebuild(); draw(); };
 const mode = $('#mode'), file = $<HTMLInputElement>('#file'), main = $('main');
-mode.onclick = () => { gizmo.setMode(gizmo.mode === 'translate' ? 'rotate' : 'translate'); mode.textContent = gizmo.mode === 'translate' ? 'Move' : 'Turn'; draw(); };
+mode.onclick = () => { gizmo.setMode(gizmo.mode === 'translate' ? 'rotate' : 'translate'); mode.textContent = gizmo.mode === 'translate' ? 'Handle: move' : 'Handle: turn'; draw(); };
 file.onchange = () => { [...file.files!].forEach(f => addStep(f.name, read(f))); file.value = ''; };
 main.ondragover = e => { e.preventDefault(); main.classList.add('drop'); };
 main.ondragleave = () => main.classList.remove('drop');
@@ -197,7 +225,7 @@ export async function source(src = ''): Promise<{ from: string; link?: string }>
   const it = (await stock()).find(i => i.name === src), dev = DEVICES.find(d => d[0] === src);
   if (dev) return { from: dev[3], link: 'https://github.com/' + dev[1].slice(R.length).split('/').slice(0, 2).join('/') };
   if (src in STAND_INS) return { from: 'Not modelled: a box at its size', link: STAND_IN_LINKS[src] };
-  return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : src === PCB_JACK ? 'On the PCB' : 'Your own STEP file') };
+  return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : Object.hasOwn(TACTS, src) ? 'Tactile switch (any of its size: assortment kits carry these)' : src === PCB_JACK ? 'On the PCB' : 'Your own STEP file') };
 }
 /** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
 export function reading(name: string): Promise<Read> {
@@ -214,7 +242,7 @@ export async function fromShelf(name: string, opt: Spot = {}) {
   stat.textContent = `Fetching ${name}…`;
   await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
-for (const [src, port, ...at] of saved) Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] });   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
+for (const [src, port, ...at] of saved) Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : Object.hasOwn(TACTS, src) ? button(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] });   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
 
 // click a part in the view to pick it up (a drag is an orbit, not a click)
 const ray = new THREE.Raycaster();

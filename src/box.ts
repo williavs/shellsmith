@@ -20,6 +20,12 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
   const H = given.length ? ceiling(m, given, p.headroom) : EMPTY[2], parts = hang(m, given, H);
   const { hulls, grown, ports, shy, rod, threaded, none, tall } = openings(m, parts, p);
+  // a knob or button stands up through the top: one whose top ends under the outside (a 4.3 mm tactile switch under a 2.4 mm top) cannot be pushed
+  parts.forEach((q, i) => {
+    if (q.stem === undefined || !hangs(q)) return;
+    const proud = hulls[i].boundingBox().max[2] - H - p.wall;
+    if (proud < 0.5) warn.push(`${q.name} ends ${proud < 0 ? `${(-proud).toFixed(1)} mm under` : `${proud.toFixed(1)} mm over`} the top: too short to push. Use a taller one, put a cap on it, or make the wall thinner.`);
+  });
   // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
   const need = parts.length ? CS.union(shy.map(g => g.project())) : CS.square(EMPTY.slice(0, 2) as [number, number], true);
   const b = need.bounds(), r = Math.max(0.5, p.radius - p.wall);

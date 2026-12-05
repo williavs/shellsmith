@@ -100,7 +100,7 @@
   button.add { text-align: left; color: var(--dim); }
   #parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; } #parts:empty { display: none; }
   #parts li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 16px; box-shadow: var(--up-sm); cursor: pointer; }
-  #parts li span { grid-column: 1 / 3; font-weight: 600; overflow-wrap: anywhere; } #parts li button { min-height: 32px; padding: 0 10px; } #parts li .dd { min-width: 0; min-height: 34px; }
+  #parts li span { grid-column: 1 / 3; font-weight: 600; overflow-wrap: anywhere; } #parts li .tools { display: flex; gap: 6px; } #parts li .tools button { min-width: 32px; padding: 0 8px; } #parts li button { min-height: 32px; padding: 0 10px; } #parts li .dd { min-width: 0; min-height: 34px; }
   #parts li .dd:last-child { grid-column: 2 / 4; } .one #parts li .dd:not(.side) { grid-column: 1 / 4; }
   .dd span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #parts li.on { box-shadow: var(--in); }
@@ -279,13 +279,14 @@
         </details>
       </div>
       <select id="build" data-only="box" aria-label="Start from a build"></select>
+      <select id="tact" aria-label="Add a tactile button"></select>
       <select id="power" data-only="box" aria-label="Add power"><option>Add power…</option></select>
       <p id="powerNote"></p>
       <button id="shelfOpen" class="shelf-open" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><span>Add a part<small>Browse the shelf: controllers, displays, knobs, power, lights</small></span></button>
       <input id="file" type="file" accept=".step,.stp" multiple hidden>
       <ul id="parts"></ul>
       <button id="arrange" data-only="box" title="Pack every part as small as it goes: sockets along the back and front walls, looking out, the rest in rows between. Undo puts them back">Arrange the parts for me</button>
-      <div class="row"><button id="mode" title="Switch the handle between move and turn">Move</button><button id="quarter" title="Turn the held part a quarter (R)">Turn 90°</button><button id="flip" title="Flip the held part over (F)">Flip</button></div>
+      <div class="row"><button id="mode" title="Switch the handle on the picked part between moving and turning it (drag the rings to turn to any angle)" disabled>Handle: move</button><button id="quarter" title="Turn the picked part a quarter (R)" disabled>Turn 90°</button><button id="flip" title="Flip the picked part over (F)" disabled>Flip</button></div>
       <details class="more"><summary>Moving a part</summary><p>Click it in the list or on the model to hold it: the case turns to glass. Drag the handle or use the arrow keys (1 mm). R turns it, F flips it, Delete removes it.</p></details>
       <div id="warn" role="status"></div>
       <details class="group" data-only="kb"><summary>Keycaps and legends</summary>

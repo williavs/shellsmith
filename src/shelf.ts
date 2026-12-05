@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { $ } from './state';
-import { LIGHT_NAMES, fromShelf, light, madeGeo, reading, stock, toGeo, type Item } from './parts';
+import { LIGHT_NAMES, TACT_NAMES, button, fromShelf, light, madeGeo, reading, stock, toGeo, type Item } from './parts';
 import { themed } from './view';
 
 // ponytail: a part's kind guessed from its name, first match wins (a TFT FeatherWing is a display, not a controller). Tag the index if it annoys
@@ -16,6 +16,7 @@ const KINDS: [string, RegExp][] = [
   ['Connectors', /connector|jack|usb|terminal|header|hdmi|micro ?sd|rj45|relay/i],
   ['Controllers', /kb2040|pico|feather|itsybitsy|qt ?py|trinke|esp32|esp8266|rp2040|rp2350|nrf52|metro|teensy|huzzah|xiao|pro micro|arduino|rf.module|wroom|module/i],
 ];
+const TACT_FROM = 'Made here: the sizes tactile switch kits carry';
 const kind = (name: string) => KINDS.find(([, re]) => re.test(name))?.[0] ?? 'Other';
 const CHIPS = ['All', ...KINDS.map(([k]) => k), 'Other'];
 
@@ -103,7 +104,7 @@ async function add() {
   const it = shown[active];
   if (!it) return;
   dlg.close();
-  if (it.from === 'Light') light(it.name); else fromShelf(it.name);
+  if (it.from === 'Light') light(it.name); else if (it.from === TACT_FROM) button(it.name); else fromShelf(it.name);
 }
 
 chips.replaceChildren(...CHIPS.map(k => {
@@ -128,7 +129,7 @@ $('#shelfOpen').onclick = async () => {
   cancelAnimationFrame(frame); loop();
   if (!items.length) {
     state.textContent = 'Opening the shelf…';
-    items = [...LIGHT_NAMES.map(name => ({ name, size: '', from: 'Light' })), ...await stock()].map(it => ({ ...it, kind: it.from === 'Light' ? 'Lights' : kind(it.name), low: it.name.toLowerCase() }));
+    items = [...TACT_NAMES.map(name => ({ name, size: '', from: TACT_FROM })), ...LIGHT_NAMES.map(name => ({ name, size: '', from: 'Light' })), ...await stock()].map(it => ({ ...it, kind: it.from === 'Light' ? 'Lights' : kind(it.name), low: it.name.toLowerCase() }));
     q.placeholder = `Search ${items.length} parts`;
   }
   asked = ''; render();
