@@ -36,16 +36,20 @@ const m = await Module(); m.setup(); track(m);
   const xor = grown.subtract(whole).volume() + whole.subtract(grown).volume();
   assert.ok(xor < 1e-6 && Math.abs(grown.volume() - whole.volume()) < 1e-6, `a stemmed part grown piece by piece is not the part grown whole: xor ${xor}`);
   console.log('ok  a stemmed part grown piece by piece is the part grown whole'); }
+// KiCad's SW_PUSH_6mm_H*mm (Button_Switch_THT, CC BY-SA 4.0), cut down to the corners of its pieces as read off the file: a 6 x 6 body
+// from 0 to 3.6, its cover narrowing to 5 x 5 at 4.1 (its stem), the 3.5 plunger (square here) to the switch's height, and four legs at
+// x 3.0-3.59, y 1.9-2.6 down to 3.5 under, their shoulders out to 3.3 up to 1.5
+const cube = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+const tact6 = (tall: number) => new Float32Array([...cube(-3, 3, -3, 3, 0, 3.6), ...cube(-2.5, 2.5, -2.5, 2.5, 4.1, 4.1), ...cube(-1.75, 1.75, -1.75, 1.75, 4.1, tall),
+  ...[-1, 1].flatMap(x => [-1, 1].flatMap(y => [...cube(x * 3, x * 3.59, y * 1.9, y * 2.6, -3.5, -0.46), ...cube(x * 3, x * 3.3, y * 1.9, y * 2.6, -0.46, 1.5)]))]);
 // a button is held by its body, not its legs: one post up to its underside between the legs, a collar round the body. A post at each
 // corner once ran up the hull to the leg tips, and a press pushed the switch down on its pins
-{ const box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
-  const legs = [-1, 1].flatMap(x => [-1, 1].flatMap(y => box(x * 3.4 - 0.2, x * 3.4 + 0.2, y * 2.2 - 0.2, y * 2.2 + 0.2, -3.5, 0)));
-  const q: Part = { id: 1, name: 'tactile', points: new Float32Array([...box(-3, 3, -3, 3, 0, 3.5), ...box(-1.75, 1.75, -1.75, 1.75, 3.5, 8), ...legs]), stem: 3.5, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 6, 1] };
+{ const q: Part = { id: 1, name: 'tactile', points: tact6(5), stem: 4.1, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 6, 1] };
   const { pillars, rims } = holders(m, [q], 12, 0.2, true, m.Manifold.cube([100, 100, 100], true), m.Manifold.cube([0.01, 0.01, 0.01]).translate([90, 90, 90]));
   assert.equal(pillars.length, 1, `a button got ${pillars.length} posts`);
   const pb = pillars[0].boundingBox(), rb = m.Manifold.union(rims).boundingBox();
   assert.ok(Math.abs(pb.max[2] - 5.9) < 0.01 && Math.abs(pb.min[0] + pb.max[0]) < 0.01, `the post ends at ${pb.max[2]}, centred at ${(pb.min[0] + pb.max[0]) / 2}: not under the body's middle at 5.9`);
-  assert.ok(Math.abs(rb.min[2] - 9) < 0.01 && rb.max[0] < 5.9, `the collar runs ${rb.min[2]} to the ceiling, out to ${rb.max[0]}: not 3 mm deep round the body (round the legs it reaches 6.15)`);
+  assert.ok(Math.abs(rb.min[2] - 9) < 0.01 && rb.max[0] < 5.4, `the collar runs ${rb.min[2]} to the ceiling, out to ${rb.max[0]}: not 3 mm deep round the body (5.25 round its leg shoulders; round the leg tips it reaches 5.54)`);
   console.log('ok  a button is held by its body: one post under it, a collar round it'); }
 // a case too small for a wire clip has none: the room left is empty, and its bounds (±1.8e308) once walked a loop that never ended
 assert.deepEqual(clipSpots(m.CrossSection.square([6, 6], true), m.CrossSection.square([1, 1]).translate([50, 50]), 3), [], 'a case with no room for a clip got one');
@@ -58,9 +62,8 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
       -10.31231689453125, -14.9002103805542, 3.200000047683716, -16.112228393554688, 14.999937057495117, -2.309802293777466, 14.88779067993164, 15.000062942504883, -0.5000004768371582]) }]);
   assert.deepEqual(r.warn, []);   // the plate keeps its biggest piece whatever happens: the warning is what says it split
   console.log('ok  the wall under a socket on the plate stands on the floor: one bottom plate'); }
-// a button too short to push is said, by how far a finger reaches into its hole: a 4.3 mm switch's 3.5 mm plunger ends under a 2.4 mm top, an 8 mm one stands over it
-{ const box3 = (w: number, z0: number, z1: number) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [z0, z1].flatMap(z => [x * w / 2, y * w / 2, z])));
-  const sw = (tall: number): Part => ({ id: 1, name: `switch ${tall}`, points: new Float32Array([...box3(6, 0, 3.5), ...box3(3.5, 3.5, tall)]), stem: 3.5, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] });
+// a button too short to push is said, by how far a finger reaches into its hole: a 4.3 mm switch's plunger ends under a 2.4 mm top, an 8 mm one stands over it
+{ const sw = (tall: number): Part => ({ id: 1, name: `switch ${tall}`, points: tact6(tall), stem: 4.1, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] });
   const said = (tall: number) => box(m, { ...DEFAULTS, mode: 'box' }, [sw(tall)]).warn.some(w => /too deep for a finger/.test(w));
   assert.ok(said(4.3) && !said(8), `a 4.3 mm switch said: ${said(4.3)}, an 8 mm one: ${said(8)}`);
   console.log('ok  a button too short to push is said, a tall one is not'); }

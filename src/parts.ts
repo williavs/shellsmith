@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SWITCHES, label } from './geom';
 import { onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, type Placed, type Spot } from './state';
-import { glassOf, wants } from './kind';
+import { glassOf, run, wants } from './kind';
 import { OUT, arrange, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
@@ -40,11 +40,12 @@ const read = async (file: File) => {
 };
 
 /** A read part as it is placed: centred, lying flat (thinnest way up). A copy each time: centring and turning change it */
-export function toGeo(res: NonNullable<Read>) {
+export function toGeo(res: NonNullable<Read>, lie = true) {
   const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(res.pos.slice(), 3))
     .setAttribute('color', new THREE.BufferAttribute(res.color, 3)).setIndex(new THREE.BufferAttribute(res.idx, 1));
   geo.center().computeBoundingBox();
   const size = geo.boundingBox!.getSize(new THREE.Vector3());
+  if (!lie) return geo;
   if (size.x < size.y && size.x < size.z) geo.rotateY(Math.PI / 2); else if (size.y < size.z) geo.rotateX(Math.PI / 2);
   return geo.computeBoundingBox(), geo;
 }
@@ -141,31 +142,37 @@ function underside(geo: THREE.BufferGeometry) {
   return upRay.intersectObject(m, false)[0]?.point.z;
 }
 /** A part made here, not read from a file (a light, a stand-in box): its shape, or nothing */
-export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : name in STAND_INS ? standIn(name) : name in TACTS ? tactGeo(name) : undefined;
+export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : name in STAND_INS ? standIn(name) : undefined;
 export const light = async (name: string, at?: number[], side = 0) => {
   await first;
   place(name, new THREE.Mesh(lightGeo(name), glow), { port: LIGHTS[name][1] ?? -1, loose: true, top: -1, src: name, at, side });
 };
-// tactile switches, the sizes an assortment kit carries: made here, not read from a file. [body width, body length, body height, overall
-// height, plunger diameter, leg pitch across, leg pitch along]. ponytail: nominal kit sizes (the 6 x 6 bodies are 3.5 tall, their plungers 3.5
-// across, legs on 6.5 x 4.5), not one maker's datasheet; a 12 x 12's square stem and cap are taken as its round 6.8 plunger
-const TACT = (w: number, l: number, body: number, legs: number[]) => (h: number, d: number) => [w, l, body, h, d, ...legs];
-const six = TACT(6, 6, 3.5, [6.5, 4.5]), TACTS: Record<string, number[]> = {
-  ...Object.fromEntries([4.3, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(h => [`Tactile switch 6 × 6 mm, ${h} mm tall`, six(h, 3.5)])),
-  'Tactile switch 12 × 12 mm, 7.3 mm tall': TACT(12, 12, 3.8, [12.5, 5])(7.3, 6.8),
-  'Tactile switch 3 × 6 mm, 4.3 mm tall': TACT(6, 3.5, 2.5, [4.5, 0])(4.3, 1.8),
-  'Tactile switch 3 × 6 mm, 5 mm tall': TACT(6, 3.5, 2.5, [4.5, 0])(5, 1.8),
+// tactile switches: KiCad's own models (Button_Switch_THT, CC BY-SA 4.0), fetched like the rest of its shelf. Each is drawn standing,
+// its legs 3.5 under the PCB at z 0, so it is placed as drawn, not laid flat. Its stem (the top of its body, where the plunger starts) is
+// measured off it: the narrow run down from its top (kind.ts run, as stand() reads a knob). Its underside is measured as any part's (place)
+const TACTS: Record<string, string> = {
+  ...Object.fromEntries(['4.3', '5', '7.3', '8', '9.5', '13'].map(h => [`Tactile switch 6 × 6 mm, ${h} mm tall`, `SW_PUSH_6mm_H${h}mm`])),
+  'Tactile switch 12 × 12 mm, 8.5 mm tall': 'SW_PUSH-12mm_Wuerth-430476085716',
+  'Tactile switch 6 × 3.5 mm, 4.3 mm tall': 'SW_PUSH_1P1T_6x3.5mm_H4.3_APEM_MJTP1243',
+  'Tactile switch 6 × 3.5 mm, 5 mm tall': 'SW_PUSH_1P1T_6x3.5mm_H5.0_APEM_MJTP1250',
 };
 export const TACT_NAMES = Object.keys(TACTS);
-const tactGeo = (name: string) => {
-  const [w, l, body, h, d, across, along] = TACTS[name], legs = [[-1, -1], [1, -1], [1, 1], [-1, 1]].filter(([, y]) => along || y > 0).map(([x, y]) => new THREE.BoxGeometry(0.7, 0.4, 3.5).translate(x * across / 2, along ? y * along / 2 : 0, -1.75));
-  return mergeGeometries([new THREE.BoxGeometry(w, l, body).translate(0, 0, body / 2), new THREE.CylinderGeometry(d / 2, d / 2, h - body, 24).rotateX(Math.PI / 2).translate(0, 0, (h + body) / 2), ...legs]);
+// a link from before, naming a size no model is drawn at: the nearest real one of its footprint (the case still says if it is too short to push)
+const near = (h: number) => [4.3, 5, 7.3, 8, 9.5, 13].reduce((a, b) => Math.abs(b - h) < Math.abs(a - h) ? b : a);
+const WAS: Record<string, string> = {
+  ...Object.fromEntries([6, 7, 9, 10, 11, 12].map(h => [`Tactile switch 6 × 6 mm, ${h} mm tall`, `Tactile switch 6 × 6 mm, ${near(h)} mm tall`])),
+  'Tactile switch 12 × 12 mm, 7.3 mm tall': 'Tactile switch 12 × 12 mm, 8.5 mm tall',
+  'Tactile switch 3 × 6 mm, 4.3 mm tall': 'Tactile switch 6 × 3.5 mm, 4.3 mm tall', 'Tactile switch 3 × 6 mm, 5 mm tall': 'Tactile switch 6 × 3.5 mm, 5 mm tall',
 };
-const tactPaint = paint(0x2b2f36);
 /** A tactile switch, standing up through the top: its plunger is its stem, from the top of its body */
 export const button = async (name: string, at?: number[], side = 0) => {
+  await stock();
+  stat.textContent = `Fetching ${name}…`;
+  const res = await reading(name);
+  if (!res) { warn.textContent = `${name} did not read as a STEP file.`; return; }
+  const geo = toGeo(res, false);
   await first;
-  place(name, new THREE.Mesh(tactGeo(name), tactPaint), { stem: TACTS[name][2], src: name, at, side });
+  place(name, new THREE.Mesh(geo, partPaint), { stem: geo.boundingBox!.max.z - run(geo, 2, 1, ([u, w]) => u * w < 1 / 3), src: name, at, side });
 };
 // the TRRS jack a board's own PCB carries, which no shelf has a file for. Sized off the Corne's MJ-4PP-9 (its silkscreen, 5.8 x 11.75, 5 tall
 // and a 5 mm mouth); ponytail: every board gets that size, the PJ-320A others use is about the same and not measured. Centred on its pads, as hardware.py measures a seat: the body runs
@@ -271,7 +278,7 @@ let stocked: Promise<Item[]> | undefined;
 export const stock = () => stocked ??= (async () => {
   const lists = await Promise.all(SOURCES.map(async ([file, url, named]) =>
     ((await fetch(import.meta.env.BASE_URL + file).then(r => r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : [], () => [])) as (string | [string, ...number[]])[]).map(row => [row].flat() as [string, ...number[]]).map(([path, ...size]) => [named(path), url(path), size.join(' × ')] as const)));
-  for (const [name, url] of [...lists.flat(), ...DEVICES]) shelf.set(name, url);
+  for (const [name, url] of [...lists.flat(), ...DEVICES, ...Object.entries(TACTS).map(([name, f]) => [name, SOURCES[2][1](`Button_Switch_THT.3dshapes/${f}.step`)])]) shelf.set(name, url);
   return [...lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] }))), ...DEVICES.map(([name, , size, from]) => ({ name, size, from })),
     ...Object.entries(STAND_INS).map(([name, size]) => ({ name, size: size.join(' × '), from: 'Stand-in: a plain box at the board\'s size' }))];   // the index carries each part's size (tools/shelf.py)
 })();
@@ -280,7 +287,7 @@ export async function source(src = ''): Promise<{ from: string; link?: string }>
   const it = (await stock()).find(i => i.name === src), dev = DEVICES.find(d => d[0] === src);
   if (dev) return { from: dev[3], link: 'https://github.com/' + dev[1].replace(/^https:\/\/[^/]+\/(media\/)?/, '').split('/').slice(0, 2).join('/') };
   if (src in STAND_INS) return { from: 'Not modelled: a box at its size', link: STAND_IN_LINKS[src] };
-  return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : Object.hasOwn(TACTS, src) ? 'Tactile switch (any of its size: assortment kits carry these)' : src === PCB_JACK ? 'On the PCB' : 'Your own STEP file') };
+  return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : Object.hasOwn(TACTS, src) ? FROM[2] : src === PCB_JACK ? 'On the PCB' : 'Your own STEP file') };
 }
 /** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
 export function reading(name: string): Promise<Read> {
@@ -298,7 +305,7 @@ export async function fromShelf(name: string, opt: Spot = {}) {
   stat.textContent = `Fetching ${name}…`;
   await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
-for (const [src, port, ...at] of saved) Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : Object.hasOwn(TACTS, src) ? button(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] });   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
+for (const [was, port, ...at] of saved) { const src = WAS[was] ?? was; Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : Object.hasOwn(TACTS, src) ? button(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] }); }   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
 
 // click a part in the view to pick it up (a drag is an orbit, not a click)
 const ray = new THREE.Raycaster();

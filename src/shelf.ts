@@ -19,7 +19,7 @@ const KINDS: [string, RegExp][] = [
   ['Motors', /motor|servo|stepper|uln2003|\bfan\b/i],
   ['Sensors', /sensor|hc-sr04|ultrasonic|\bdht|am2302|bme\d|bmp\d|accel|gyro|\bimu\b|humidity|thermo/i],
 ];
-const TACT_FROM = 'Made here: the sizes tactile switch kits carry';
+const TACT_FROM = 'KiCad 3D library (CC BY-SA 4.0): stands up through the top';
 const kind = (name: string) => KINDS.find(([, re]) => re.test(name))?.[0] ?? 'Other';
 const CHIPS = ['All', ...KINDS.map(([k]) => k), 'Other'];
 
@@ -73,7 +73,7 @@ function look() {
     const res = await reading(it.name).catch(() => undefined);
     if (asked !== it.name) return;                                           // the highlight moved on while this one read
     state.textContent = res ? '' : 'This file did not read. It can still be added, and the case will say so.';
-    if (res) show(toGeo(res));
+    if (res) show(toGeo(res, it.from !== TACT_FROM));   // a tactile switch as it will stand
   }, 220);
 }
 

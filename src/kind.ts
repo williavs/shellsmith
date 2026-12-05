@@ -64,7 +64,7 @@ export function glassOf(geo: THREE.BufferGeometry) {
 }
 /** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
  *  everything from that end down to there spans (as shares, lower axis first). */
-function run(geo: THREE.BufferGeometry, axis: number, sign: number, narrow: (shares: number[]) => boolean) {
+export function run(geo: THREE.BufferGeometry, axis: number, sign: number, narrow: (shares: number[]) => boolean) {
   const p = geo.attributes.position, b = geo.boundingBox!, size = b.getSize(new THREE.Vector3()), edge = (sign > 0 ? b.max : b.min).getComponent(axis);
   const sides = [0, 1, 2].filter(a => a !== axis), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
   for (const i of Array.from({ length: p.count }, (_, i) => i).sort((i, j) => sign * (p.getComponent(j, axis) - p.getComponent(i, axis)))) {
