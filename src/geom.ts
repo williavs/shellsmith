@@ -243,7 +243,7 @@ export function build(m: ManifoldToplevel, given: Params, parts: Part[]) {
   const p = settle(given), off: [number, number][] = [];
   for (let tries = 0; ; tries++) {
     const r = once(m, p, parts, off);
-    if (!r.lost.length || tries === 2) return r;
+    if (!r.lost.length || tries === 2) return { ...r, passes: tries + 1 };   // passes: how many times the case was built (a test holds it to one)
     off.push(...r.lost);
   }
 }
