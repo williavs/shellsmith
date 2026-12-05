@@ -68,7 +68,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, glass: geo.index ? glassOf(geo) : undefined, li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
+  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, glass: geo.index ? glassOf(geo) : undefined, under: underside(geo), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
     drop: () => { select(); plate.remove(mesh); geo.dispose(); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
@@ -115,6 +115,15 @@ export const lightGeo = (name: string) => { const [size, hole] = LIGHTS[name]; r
 const STAND_IN_LINKS: Record<string, string> = { 'Raspberry Pi Zero 2 W (stand-in box)': 'https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/' };
 export const STAND_INS: Record<string, number[]> = { 'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5] };
 const standIn = (name: string) => new THREE.BoxGeometry(...STAND_INS[name] as [number, number, number]);
+/** Its real underside at its middle, in its own frame: a ray up from below. Its hull's is lower wherever legs or pins hang under it (a tactile
+ *  switch's hull runs between its four leg tips), and a post up to that would end on a pin, not under the body (mount.ts) */
+const upRay = new THREE.Raycaster();
+function underside(geo: THREE.BufferGeometry) {
+  const b = geo.boundingBox!, c = b.getCenter(new THREE.Vector3());
+  upRay.set(new THREE.Vector3(c.x, c.y, b.min.z - 1), new THREE.Vector3(0, 0, 1));
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  return upRay.intersectObject(m, false)[0]?.point.z;
+}
 /** A part made here, not read from a file (a light, a stand-in box): its shape, or nothing */
 export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : name in STAND_INS ? standIn(name) : name in TACTS ? tactGeo(name) : undefined;
 export const light = async (name: string, at?: number[], side = 0) => {

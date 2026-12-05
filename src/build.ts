@@ -29,7 +29,7 @@ export function rebuild() {
   if (busy) { stale = true; return; }
   busy = true; stale = false;
   document.body.classList.add('building');
-  worker.postMessage({ n: ++n, p: S.p, parts: parts.map(q => (q.mesh.updateMatrix(), { id: q.id, name: q.name, port: q.port, loose: q.loose, side: q.side, mount: q.mount, stem: q.stem, matrix: q.mesh.matrix.toArray(), ...(sent.has(q.id) ? { points: new Float32Array() } : { points: q.points, glass: q.glass }) })) });
+  worker.postMessage({ n: ++n, p: S.p, parts: parts.map(q => (q.mesh.updateMatrix(), { id: q.id, name: q.name, port: q.port, loose: q.loose, side: q.side, mount: q.mount, stem: q.stem, under: q.under, matrix: q.mesh.matrix.toArray(), ...(sent.has(q.id) ? { points: new Float32Array() } : { points: q.points, glass: q.glass }) })) });
   parts.forEach(q => sent.add(q.id));
 }
 

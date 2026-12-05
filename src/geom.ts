@@ -100,7 +100,7 @@ export const HAND: string[] = ['index', 'middle', 'ring', 'pinky', 'cols', 'rows
  *  -4 / -5 / -6: that window as a grill of slots / round holes / honeycomb (a speaker, a fan, a vent); a part flipped face down opens through the bottom plate.
  *  -2 / -3: out past one end or the other of its long side, -7 / -8: past one side or the other; the part's own outline seen from there
  *  plus 1.5, so a plug's body gets in (a USB socket, a jack, a switch lever). loose: no seat. mount: a panel-mount part's [thread diameter, thread length to its shoulder], so its wall hole is the thread's and the nut has wall to clamp. side: 1 = the right half only, 2 = the left only (the worker's business: build() takes the parts it is given). */
-export type Part = { id: number; name: string; points: Float32Array; glass?: Float32Array; matrix: number[]; port?: number; loose?: boolean; side?: number; mount?: number[]; stem?: number; hull?: Manifold };
+export type Part = { id: number; name: string; points: Float32Array; glass?: Float32Array; matrix: number[]; port?: number; loose?: boolean; side?: number; mount?: number[]; stem?: number; under?: number; hull?: Manifold };
 export type Mesh = { pos: Float32Array; idx: Uint32Array };
 
 /** Which finger works each column of the fitted layout, inner column first. */

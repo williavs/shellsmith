@@ -10,6 +10,12 @@ import { CLEAR, faceUp, hullOf } from './openings.ts';
 
 const RIM = { wide: 1.2, deep: 1.5 }, PILLAR = 1.6, GAP = 0.1, UNDER = 1;   // rim; pillar radius; air a holder leaves; air between a hanging part and what stands under it
 
+/** The box of its points at or over z (its own frame): a button's body, without the legs under it */
+function bounds(p: Float32Array, z: number) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3) if (p[i + 2] >= z - 0.01) for (let a = 0; a < 3; a++) { min[a] = Math.min(min[a], p[i + a]); max[a] = Math.max(max[a], p[i + a]); }
+  return { min, max };
+}
 /** Does it hang from the ceiling? Upright (turned about z only) and opening upward, or a knob. */
 export const hangs = (q: Part) => q.matrix[10] > 0.999 && (faceUp(q.port) || q.stem !== undefined);
 /** Its body's bottom and top in its own frame: a knob's stem is not body. */
@@ -35,12 +41,22 @@ export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: numb
   const { Manifold: M, CrossSection: CS } = m, out: { rims: Manifold[]; pillars: Manifold[] } = { rims: [], pillars: [] };
   const whole = (s: Manifold) => { const kept = s.intersect(room).subtract(off); return kept.volume() > 0.97 * s.volume() ? [kept] : []; };
   for (const q of parts.filter(hangs)) {
-    const b = hullOf(m, q).boundingBox(), hull = hullOf(m, q).transform(q.matrix as never), f = fit('snug', tol);
+    const hull = hullOf(m, q).transform(q.matrix as never), f = fit('snug', tol);
+    // a button or knob is held by its body: a collar round it as deep as the body (to 3 mm), and one post up to its real underside in the
+    // middle (between its legs), so a press cannot push it back in. Its body is what stands over that underside, not its legs
+    const button = q.stem !== undefined && q.under !== undefined, b = button ? bounds(q.points, q.under!) : hullOf(m, q).boundingBox();
+    const deep = button ? Math.min(3, q.stem! - q.under!) : RIM.deep;
     if (rims) {
       const foot = CS.square([b.max[0] - b.min[0] + 2 * (CLEAR + f), b.max[1] - b.min[1] + 2 * (CLEAR + f)], true).translate([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]);
-      const ring = foot.offset(RIM.wide, 'Miter').subtract(foot).extrude(RIM.deep + 0.5).transform(q.matrix as never);
+      const ring = foot.offset(RIM.wide, 'Miter').subtract(foot).extrude(deep + 0.5).transform(q.matrix as never);
       // ponytail: the rim's sides are kept wherever they fit (a wall may stand in for one); its depth is from the ceiling down
-      out.rims.push(...ring.translate([0, 0, H - RIM.deep - ring.boundingBox().min[2]]).intersect(room).subtract(off).decompose().filter(r => r.volume() > 2));
+      out.rims.push(...ring.translate([0, 0, H - deep - ring.boundingBox().min[2]]).intersect(room).subtract(off).decompose().filter(r => r.volume() > 2));
+    }
+    if (button) {
+      const [cx, cy] = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2], w = [q.matrix[0] * cx + q.matrix[4] * cy + q.matrix[12], q.matrix[1] * cx + q.matrix[5] * cy + q.matrix[13]];
+      const tall = q.matrix[14] + q.under! - GAP, r = Math.min(PILLAR, (Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1]) - 1) / 2);
+      if (tall > 1) out.pillars.push(...whole(M.cylinder(tall + 0.5, r, r, 24).translate([w[0], w[1], -0.5])));
+      continue;
     }
     // a pillar under each corner, 2 mm in, up to the part's underside right there (a header's pins hang lower than its board's corner)
     for (const [x, y] of [[b.min[0] + 2, b.min[1] + 2], [b.max[0] - 2, b.min[1] + 2], [b.max[0] - 2, b.max[1] - 2], [b.min[0] + 2, b.max[1] - 2]]) {

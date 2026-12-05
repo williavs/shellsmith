@@ -23,6 +23,7 @@ import { stl } from './src/stl.ts';
 import { bom, check as checkFile, csv, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
 import { CLEAR, hullOf, openings } from './src/openings.ts';
+import { holders } from './src/mount.ts';
 
 const m = await Module(); m.setup(); track(m);
 // what a build makes is freed after it: a static, a method and a constructor are each seen (gc.ts once saw only the statics, and leaked 7 MB a build)
@@ -34,6 +35,17 @@ const m = await Module(); m.setup(); track(m);
   const xor = grown.subtract(whole).volume() + whole.subtract(grown).volume();
   assert.ok(xor < 1e-6 && Math.abs(grown.volume() - whole.volume()) < 1e-6, `a stemmed part grown piece by piece is not the part grown whole: xor ${xor}`);
   console.log('ok  a stemmed part grown piece by piece is the part grown whole'); }
+// a button is held by its body, not its legs: one post up to its underside between the legs, a collar round the body. A post at each
+// corner once ran up the hull to the leg tips, and a press pushed the switch down on its pins
+{ const box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const legs = [-1, 1].flatMap(x => [-1, 1].flatMap(y => box(x * 3.4 - 0.2, x * 3.4 + 0.2, y * 2.2 - 0.2, y * 2.2 + 0.2, -3.5, 0)));
+  const q: Part = { id: 1, name: 'tactile', points: new Float32Array([...box(-3, 3, -3, 3, 0, 3.5), ...box(-1.75, 1.75, -1.75, 1.75, 3.5, 8), ...legs]), stem: 3.5, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 6, 1] };
+  const { pillars, rims } = holders(m, [q], 12, 0.2, true, m.Manifold.cube([100, 100, 100], true), m.Manifold.cube([0.01, 0.01, 0.01]).translate([90, 90, 90]));
+  assert.equal(pillars.length, 1, `a button got ${pillars.length} posts`);
+  const pb = pillars[0].boundingBox(), rb = m.Manifold.union(rims).boundingBox();
+  assert.ok(Math.abs(pb.max[2] - 5.9) < 0.01 && Math.abs(pb.min[0] + pb.max[0]) < 0.01, `the post ends at ${pb.max[2]}, centred at ${(pb.min[0] + pb.max[0]) / 2}: not under the body's middle at 5.9`);
+  assert.ok(Math.abs(rb.min[2] - 9) < 0.01 && rb.max[0] < 5.9, `the collar runs ${rb.min[2]} to the ceiling, out to ${rb.max[0]}: not 3 mm deep round the body (round the legs it reaches 6.15)`);
+  console.log('ok  a button is held by its body: one post under it, a collar round it'); }
 // a box's screws go in its corners when the corners are free: a board that fills the box pushes the bosses out into ears along its sides,
 // the box takes the ears in, and that leaves its corners free (they once stayed mid-wall)
 { const corners = (w: number, l: number, h: number) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [0, h].flatMap(z => [x * w / 2, y * l / 2, z])));
