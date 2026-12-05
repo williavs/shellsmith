@@ -107,7 +107,8 @@ export const LIGHT_NAMES = Object.keys(LIGHTS);
 export const lightGeo = (name: string) => { const [size, hole] = LIGHTS[name]; return hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3); };
 // a board no one publishes a usable model of: a plain box at its size, so the case is right round it. ponytail: the Pi Zero's 65 x 30 is its
 // mechanical drawing's; 5 mm high counts its sockets over the board
-export const STAND_INS: Record<string, number[]> = { 'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5] };
+// the BlackBerry Q10 keyboard: measured off arturo182/BBQ10KBD's KiCad model, which carries no licence, so only its size is used here
+export const STAND_INS: Record<string, number[]> = { 'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5], 'BlackBerry Q10 keyboard (stand-in box)': [64.5, 34.7, 6.7] };
 const standIn = (name: string) => new THREE.BoxGeometry(...STAND_INS[name] as [number, number, number]);
 /** A part made here, not read from a file (a light, a stand-in box): its shape, or nothing */
 export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : name in STAND_INS ? standIn(name) : undefined;
@@ -180,6 +181,9 @@ const DEVICES: [string, string, string, string][] = [
   ['ESP32 Marauder OG', R + 'justcallmekoko/ESP32Marauder/master/mechanical/OG-Marauder/3D_ESP32%20Marauder%203.8%20OG%20PCB_2023-01-06.step', '48.2 × 108.1 × 5.2', 'justcallmekoko/ESP32Marauder (MIT)'],
   ['PiSugar Whisplay HAT', R + 'PiSugar/suit-cases/HEAD/shared/whisplay-joy.step', '65 × 31.4 × 7.9', 'PiSugar/suit-cases (GPL-3.0)'],
   ['PiSugar 3 battery board', R + 'PiSugar/PiSugar/HEAD/model3/step/pisugar3Board.STEP', '65 × 30.4 × 6', 'PiSugar/PiSugar (GPL-3.0)'],
+  // too long for the shelf's index (tools/shelf.py FITS): a panel is the front of its own case
+  ['5036 RGB Matrix 64x32, 2.5 mm pitch', R + 'adafruit/Adafruit_CAD_Parts/main/5036%20RGB%20Matrix%202.5mm/5036%20RGB%20Matrix.step', '160 × 80 × 17.5', 'Adafruit CAD Parts (MIT)'],
+  ['RAK19003 + RAK4631 WisBlock (Meshtastic)', R + 'meshtastic/enclosures/HEAD/RAK-Wisblock/RAK19003/RAK19003%20with%204631%20Core.step', '35.8 × 30 × 9.4', 'meshtastic/enclosures contributors (CC BY 4.0)'],
 ];
 const shelf = new Map<string, string>(), FROM = ['Yours', 'Adafruit CAD Parts (MIT)', 'KiCad 3D library (CC BY-SA 4.0)'];
 let stocked: Promise<Item[]> | undefined;
