@@ -14,7 +14,7 @@ const KINDS: [string, RegExp][] = [
   ['Switches & knobs', /button|switch|encoder|rotary|potentiometer|joystick|thumbstick|toggle|tactile|slider|trackball|keypad|trellis/i],
   ['Power', /batter|mah\b|lipo|charger|converter|fuse|boost|buck|barreljack|power/i],
   ['Connectors', /connector|jack|usb|terminal|header|hdmi|micro ?sd|rj45|relay/i],
-  ['Controllers', /kb2040|pico|feather|itsybitsy|qt ?py|trinke|esp32|esp8266|rp2040|rp2350|nrf52|metro|teensy|huzzah|xiao|pro micro|arduino|rf.module|wroom|module/i],
+  ['Controllers', /raspberry pi|kb2040|pico|feather|itsybitsy|qt ?py|trinke|esp32|esp8266|rp2040|rp2350|nrf52|metro|teensy|huzzah|xiao|pro micro|arduino|rf.module|wroom|module/i],
 ];
 const TACT_FROM = 'Made here: the sizes tactile switch kits carry';
 const kind = (name: string) => KINDS.find(([, re]) => re.test(name))?.[0] ?? 'Other';
