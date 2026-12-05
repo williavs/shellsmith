@@ -37,10 +37,20 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
   // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
   const low = CS.union(grown.map(g => g.project())), s = SCREWS[p.screw];
-  const spots = p.lid === 'screws' ? screwSpots(round, low, p.screws, s, p.wall, 2 * s.r + 1) : [];   // an ear reaches far enough for a boss to clear a part that fills the case
-  const ear = (at: [number, number]) => CS.hull([CS.circle(into(s, p.wall), 32).translate(at), round.intersect(CS.circle(3 * s.r, 32).translate(at))]);
-  const eared = CS.union([round, ...spots.map(ear)]);
-  const inner = p.shape === 'box' && spots.length ? rect(eared.bounds()).add(eared) : eared, outer = inner.offset(p.wall, 'Round');   // a box takes its ears in: still a box
+  const place = (round: CrossSection) => {
+    // a box's corners: where its wall line comes nearest each corner of its bounds, so the boss sits in the rounded corner
+    const line = (round.offset(-into(s, p.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = round.bounds();
+    const corners = p.shape === 'box' ? [[min[0], min[1]], [max[0], max[1]], [max[0], min[1]], [min[0], max[1]]].map(c => line.reduce((a, v) => Math.hypot(v[0] - c[0], v[1] - c[1]) < Math.hypot(a[0] - c[0], a[1] - c[1]) ? v : a)) : [];
+    const spots = p.lid === 'screws' ? screwSpots(round, low, p.screws, s, p.wall, 2 * s.r + 1, corners) : [];   // an ear reaches far enough for a boss to clear a part that fills the case
+    const ear = (at: [number, number]) => CS.hull([CS.circle(into(s, p.wall), 32).translate(at), round.intersect(CS.circle(3 * s.r, 32).translate(at))]);
+    const eared = CS.union([round, ...spots.map(ear)]);
+    return { spots, inner: p.shape === 'box' && spots.length ? rect(eared.bounds()).add(eared) : eared };   // a box takes its ears in: still a box
+  };
+  // a box that took ears in along its sides is wider there, and its corners may now be free: the screws are placed again in that box,
+  // and moved there when they all still fit and the box grows no further (0.1: an ear's arc rounds a few hundredths either way)
+  const first = place(round), again = p.shape === 'box' && first.spots.length ? place(first.inner) : first, wide = (c: CrossSection) => { const { min, max } = c.bounds(); return [...min, ...max]; };
+  const { spots, inner } = again.spots.length >= first.spots.length && wide(again.inner).every((v, i) => Math.abs(v - wide(first.inner)[i]) < 0.1) ? again : first;
+  const outer = inner.offset(p.wall, 'Round');
   if (spots.length < p.screws && p.lid === 'screws') warn.push(`Only ${spots.length} of ${p.screws} screws found room.`);
   if (slide && p.shape !== 'box') warn.push('A sliding lid needs straight walls: the case is a rounded box.');
 

@@ -5,7 +5,7 @@ import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import { PRESETS } from './boards.ts';
 import { CLIP, clip, clipSpots } from './clips.ts';
 import { seat } from './seats.ts';
-import { SCREWS, into, screw, screwSpots, spread, throughPcb } from './screws.ts';
+import { SCREWS, into, screw, screwSpots, spread, throughPcb, within } from './screws.ts';
 import { rest } from './rest.ts';
 import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
@@ -341,12 +341,26 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // screws through the PCB's own holes (as many as asked for, as far apart as they go, less any struck off), or along the wall
   const pcbHoles = board ? PCBS[p.preset].holes.map(([x, y]): [number, number] => [x, y]) : [];
   const holed = pcbHoles.length ? spread(pcbHoles.filter(h => !off.some(o => Math.hypot(o[0] - h[0], o[1] - h[1]) < 0.01)), p.screws, 0) : undefined;
-  const spots = holed ? [] : screwSpots(close(need), CrossSection.union([...(hung.isEmpty() ? [] : [hung.project()]), ...grownW.map(g => g.project()), ...off.map(at => CrossSection.circle(SCREWS[p.screw].r, 16).translate(at)),
+  const pick = () => holed ? [] : screwSpots(close(need), CrossSection.union([...(hung.isEmpty() ? [] : [hung.project()]), ...grownW.map(g => g.project()), ...off.map(at => CrossSection.circle(SCREWS[p.screw].r, 16).translate(at)),
     ...(board ? [W(pcb!).project()] : [])]), p.screws, SCREWS[p.screw], p.wall, board ? SCREWS[p.screw].r + 0.6 : undefined);   // a holeless PCB's bosses stand in ears; under a PCB is room at any height (a boss keeps its radius + 0.6 off it: clear of the 0.5 cut round it)
   // an ear is the hull of the boss's ring and the outline round it, so it squares the corner out instead of standing on it as a lump
   const ear = (at: [number, number]) => CrossSection.hull([CrossSection.circle(into(SCREWS[p.screw], p.wall), 32).translate(at), need.intersect(CrossSection.circle(3 * SCREWS[p.screw].r, 32).translate(at))]);
-  const ears = CrossSection.union(spots.map(at => ear(at).offset(p.wall + 1, 'Round')));
-  let innerW = close(CrossSection.union([need, ...spots.map(ear)]));
+  // only a boss that stands out of the outline gets one: an ear on a boss already in from the wall (an outside corner's) grew the outline
+  // over it, and it was struck for want of wall, and the case built again
+  const deep = close(need).offset(0.01 - into(SCREWS[p.screw], p.wall), 'Round').toPolygons() as [number, number][][], eared = ([x, y]: [number, number]) => !within(deep, x, y);
+  // and an ear in a notch closes round its own boss (the outline on both sides of it is in the hull): under 0.15 of the boss left out of
+  // it, the most a wall could hold, it is struck here, in plan, instead of after a whole case is built round it. ponytail: the held check
+  // below still has the last word; this only spares it the cases the plan already decides
+  const boss = (at: [number, number]) => CrossSection.circle(SCREWS[p.screw].r, 32).translate(at);
+  let spots = pick();
+  for (let k = 0; k < 2; k++) {
+    const shut = spots.filter(at => eared(at) && boss(at).subtract(need.add(ear(at))).area() < 0.15 * boss(at).area());
+    if (!shut.length) break;
+    off.push(...shut); spots = pick();
+  }
+  const out = spots.filter(eared);
+  const ears = CrossSection.union(out.map(at => ear(at).offset(p.wall + 1, 'Round')));
+  let innerW = close(CrossSection.union([need, ...out.map(ear)]));
   // the deck: only where the outline runs past the roof (round parts, across notches). It sits at the rim's level, raised if need be so
   // its underside clears the bottom plate's lip at its own lowest point
   // crumbs of deck under 1.6 mm wide (the closing rounds the roof's inside corners) are dropped, outline and all: each one stood a fin of wall up to deck level

@@ -29,7 +29,8 @@ export const within = (rings: XY[][], x: number, y: number) => {           // ev
 /** Up to n places for a boss: against the inside of the wall (inner), clear of everything that hangs low (low), as far apart as they go.
  *  A case lying flat has switches right up to the wall and no such place: then a boss may stand just OUTSIDE the outline, and the caller grows an ear round it. */
 /** ear: how far out past the inside face an ear may stand (a PCB with no holes of its own fills its case: its bosses all stand in ears). */
-export function screwSpots(inner: CrossSection, low: CrossSection, n: number, s: Screw, wall: number, ear = into(s, wall)): XY[] {
+/** first: spots taken before any other, when clear of what hangs low (a box's four corners). */
+export function screwSpots(inner: CrossSection, low: CrossSection, n: number, s: Screw, wall: number, ear = into(s, wall), first: XY[] = []): XY[] {
   if (!n) return [];
   const keepOff = low.offset(s.r + 0.6, 'Round'), blocked = keepOff.toPolygons() as XY[][], line = inner.offset(-into(s, wall), 'Round').toPolygons() as XY[][];
   const walk = (rings: XY[][], ok: (x: number, y: number) => boolean) => rings.flatMap(ring => ring.flatMap((a, i) => {        // a point every 2 mm along these lines
@@ -47,7 +48,7 @@ export function screwSpots(inner: CrossSection, low: CrossSection, n: number, s:
   const corners = open.filter(([x, y]) => within(rings, x, y) && RING.filter(([dx, dy]) => within(rings, x + dx, y + dy)).length < 0.4 * RING.length);
   // corners stand a quarter of the case's diagonal apart: a thumb cluster's run of small corners takes one screw, not all of them
   const b = inner.bounds(), gap = 4 * s.r, apart = Math.max(gap, Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1]) / 4);
-  return spread(open, n, gap, spread(corners, n, apart, spread(corners.filter(([x, y]) => within(clean, x, y)), n, apart)));
+  return spread(open, n, gap, spread(corners, n, apart, spread(corners.filter(([x, y]) => within(clean, x, y)), n, apart, first.filter(([x, y]) => !within(blocked, x, y)).slice(0, n))));
 }
 
 /** Up to n of these places, as far apart as they go and never closer than gap: the first is the one farthest from the middle, each next the one farthest from those taken. */

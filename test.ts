@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
 import { build, DEFAULTS, keycaps, layout, nearest, settle, SWITCHES, type Part } from './src/geom.ts';
 import { box } from './src/box.ts';
-import { SCREWS, buy } from './src/screws.ts';
+import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
@@ -34,6 +34,15 @@ const m = await Module(); m.setup(); track(m);
   const xor = grown.subtract(whole).volume() + whole.subtract(grown).volume();
   assert.ok(xor < 1e-6 && Math.abs(grown.volume() - whole.volume()) < 1e-6, `a stemmed part grown piece by piece is not the part grown whole: xor ${xor}`);
   console.log('ok  a stemmed part grown piece by piece is the part grown whole'); }
+// a box's screws go in its corners when the corners are free: a board that fills the box pushes the bosses out into ears along its sides,
+// the box takes the ears in, and that leaves its corners free (they once stayed mid-wall)
+{ const corners = (w: number, l: number, h: number) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [0, h].flatMap(z => [x * w / 2, y * l / 2, z])));
+  const p = { ...DEFAULTS, mode: 'box', shape: 'box', lid: 'screws', screws: 4 } as typeof DEFAULTS;
+  const r = box(m, p, [{ id: 1, name: 'board', points: new Float32Array(corners(30, 60, 8)), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] }]);
+  const { min, max } = r.solid.boundingBox(), reach = p.wall + into(SCREWS[p.screw], p.wall) + 0.5;
+  const inCorner = ([x, y]: number[]) => Math.min(x - min[0], max[0] - x) < reach && Math.min(y - min[1], max[1] - y) < reach;
+  assert.ok(r.screws.length === 4 && r.screws.every(inCorner) && new Set(r.screws.map(([x, y]) => `${x > 0}${y > 0}`)).size === 4, `a box's screws are not in its four corners: ${JSON.stringify(r.screws)}`);
+  console.log('ok  a box puts its screws in its four corners'); }
 const BOARD = { ...DEFAULTS, thumbX: 0, thumbY: 0, thumbRot: 0 };      // a board preset as the page picks it: its thumb cluster where the board has it
 const STEP = process.argv[2] ?? `${process.env.HOME}/projects/cad-lab/circuit_sculpture/catalog/raspberry_pi_pico.step`;
 
