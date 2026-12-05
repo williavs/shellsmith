@@ -110,26 +110,25 @@ const LIGHTS: Record<string, number[]> = { 'LED 3 mm': [4.2, 3.2], 'LED 5 mm': [
 const glow = paint(0xffd9a0, { emissive: 0xffb040, emissiveIntensity: 0.6 });
 export const LIGHT_NAMES = Object.keys(LIGHTS);
 export const lightGeo = (name: string) => { const [size, hole] = LIGHTS[name]; return hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3); };
-// a board no one publishes a usable model of: a plain box at its size, so the case is right round it. ponytail: the Pi Zero's 65 x 30 is its
+// a board no one publishes a usable model of (Raspberry Pi gives only drawings for these, and its CM4 file is personal use): a plain box at its size, so the case is right round it. ponytail: the Pi Zero's 65 x 30 is its
 // mechanical drawing's; 5 mm high counts its sockets over the board
 const STAND_IN_LINKS: Record<string, string> = {
   'Raspberry Pi Zero 2 W (stand-in box)': 'https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/',
   'Raspberry Pi 3 Model B+ (stand-in box)': 'https://pip.raspberrypi.com/documents/RP-008337-DS',
   'Raspberry Pi 3 Model A+ (stand-in box)': 'https://pip.raspberrypi.com/documents/RP-008330-DS',
-  'Raspberry Pi 4 Model B (stand-in box)': 'https://pip.raspberrypi.com/documents/RP-008343-DS',
   'Raspberry Pi Compute Module 4 (stand-in box)': 'https://datasheets.raspberrypi.com/cm4/cm4-datasheet.pdf',
-  'Raspberry Pi Compute Module 5 (stand-in box)': 'https://datasheets.raspberrypi.com/cm5/cm5-datasheet.pdf',
-  'DHT22 / AM2302 temperature and humidity sensor (stand-in box)': 'https://cdn-shop.adafruit.com/datasheets/Digital+humidity+and+temperature+sensor+AM2302.pdf',
 };
-// the BlackBerry Q10 keyboard: measured off arturo182/BBQ10KBD's KiCad model, which carries no licence, so only its size is used here
 // Each size off its maker's drawing or datasheet (the links above). A Pi's height is the tallest Z-Height its drawing marks (the USB stack
 // on a 3B+ / 4B, the GPIO header on a 3A+); ponytail: the drawings do not say whether Z counts the board itself, so a case may want
 // a mm more headroom over one. A Compute Module is its datasheet's module depth; the DHT22 is its standard body, legs left out
 export const STAND_INS: Record<string, number[]> = {
-  'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5], 'BlackBerry Q10 keyboard (stand-in box)': [64.5, 34.7, 6.7],
-  'Raspberry Pi 3 Model B+ (stand-in box)': [85, 56, 16], 'Raspberry Pi 3 Model A+ (stand-in box)': [65, 56, 8.5], 'Raspberry Pi 4 Model B (stand-in box)': [85, 56, 16],
-  'Raspberry Pi Compute Module 4 (stand-in box)': [55, 40, 4.7], 'Raspberry Pi Compute Module 5 (stand-in box)': [55, 40, 4.6],
-  'DHT22 / AM2302 temperature and humidity sensor (stand-in box)': [15.1, 25.1, 7.7],
+  'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5],
+  'Raspberry Pi 3 Model B+ (stand-in box)': [85, 56, 16], 'Raspberry Pi 3 Model A+ (stand-in box)': [65, 56, 8.5], 'Raspberry Pi Compute Module 4 (stand-in box)': [55, 40, 4.7],
+};
+/** A stand-in that has a real model now: an old link's box comes back as the real part */
+const RENAMED: Record<string, string> = {
+  'Raspberry Pi 4 Model B (stand-in box)': 'Raspberry Pi 4 Model B', 'Raspberry Pi Compute Module 5 (stand-in box)': 'Raspberry Pi Compute Module 5',
+  'DHT22 / AM2302 temperature and humidity sensor (stand-in box)': 'DHT22 / AM2302 temperature and humidity sensor', 'BlackBerry Q10 keyboard (stand-in box)': 'BlackBerry Q10 keyboard',
 };
 const standIn = (name: string) => new THREE.BoxGeometry(...STAND_INS[name] as [number, number, number]);
 /** Its real underside at its middle, in its own frame: a ray up from below. Its hull's is lower wherever legs or pins hang under it (a tactile
@@ -230,7 +229,7 @@ const SOURCES: [string, (path: string) => string, (path: string) => string][] = 
 ];
 export type Item = { name: string; size: string; from: string };
 // whole devices people build into a case, fetched from their makers' own repos like the rest (never kept here). Sizes measured off the files
-const R = 'https://raw.githubusercontent.com/';
+const R = 'https://raw.githubusercontent.com/', M = 'https://media.githubusercontent.com/media/';
 const DEVICES: [string, string, string, string][] = [
   ['ESP32 Marauder OG', R + 'justcallmekoko/ESP32Marauder/master/mechanical/OG-Marauder/3D_ESP32%20Marauder%203.8%20OG%20PCB_2023-01-06.step', '48.2 × 108.1 × 5.2', 'justcallmekoko/ESP32Marauder (MIT)'],
   ['PiSugar Whisplay HAT', R + 'PiSugar/suit-cases/HEAD/shared/whisplay-joy.step', '65 × 31.4 × 7.9', 'PiSugar/suit-cases (GPL-3.0)'],
@@ -253,6 +252,17 @@ const DEVICES: [string, string, string, string][] = [
   ['40 mm fan', R + 'FreeCAD/FreeCAD-library/master/Electrical%20Parts/fans/fan-40x40mm.step', '40 × 40 × 10', 'FreeCAD-library, by obijuan (CC BY 3.0)'],
   ['HC-SR04 ultrasonic sensor', R + 'FreeCAD/FreeCAD-library/master/Sensors/Ultrasonic%20Sensors/HC-SR04.step', '45 × 26 × 16.5', 'FreeCAD-library, by Javier Castellanos (CC BY 3.0)'],
   ['Potentiometer (RV09-style)', R + 'FreeCAD/FreeCAD-library/master/Electronics%20Parts/Potentiometer/Potentiometer.step', '9.5 × 12.7 × 28', 'FreeCAD-library, by movilujo (CC BY 3.0)'],   // not confirmed an RV09
+  // real models where a stand-in box stood. step.parts keeps its files in Git LFS: media.githubusercontent.com serves the file, raw only its pointer
+  ['Raspberry Pi 5', M + 'earthtojake/step.parts/main/catalog/step/raspberry_pi_5.step', '90 × 19.8 × 57.7', 'Raspberry Pi Ltd (MIT), via earthtojake/step.parts'],
+  ['Raspberry Pi 4 Model B', R + 'FreeCAD/FreeCAD-library/master/Computing/SingleBoardComputers/Raspberry/Raspberry%20Pi%204B/Raspberry%20Pi%204B.step', '92.9 × 19.9 × 58.5', 'FreeCAD-library, by Charles Fox (CC BY 3.0)'],   // 52 MB: slow to read
+  ['Raspberry Pi Compute Module 5', M + 'earthtojake/step.parts/main/catalog/step/raspberry_pi_compute_module_5.step', '55 × 40 × 4.6', 'earthtojake/step.parts (MIT; its maker not named)'],
+  ['BlackBerry Q10 keyboard', R + 'arturo182/pmod_bbq10_keyboard/master/modules/packages3D/Keyboard.3dshapes/BBQ10.step', '64.5 × 6.7 × 34.7', 'arturo182/pmod_bbq10_keyboard (CERN-OHL v1.2)'],
+  ['DHT22 / AM2302 temperature and humidity sensor', R + 'phonght32/Kicad-Lib/master/3D/Sensor/DHT22.stp', '15.1 × 30.4 × 9.7', 'phonght32/Kicad-Lib (MIT), drawn by Oleg (2016)'],
+  ['KY-040 rotary encoder module', R + 'disenoUDP/dis8645-2026-2-procesos-2/main/00-proyecto-2/grupo-01/carcasa/piezas/encoder-ky-040.step', '18.6 × 19.1 × 26.2', 'disenoUDP/dis8645-2026-2-procesos-2 (MIT; its maker not named)'],
+  ['TP4056 USB charger module', R + 'FeruzTopalov/eleph/master/Hardware/KiCad/packages3d/TP4056.step', '26 × 17 × 4.5', 'FeruzTopalov/eleph (GPL-3.0)'],
+  ['Seeed XIAO (SAMD21, RP2040, nRF52840, ESP32-C3 / S3 outline)', R + 'GEIGEIGEIST/TOTEM/main/PCB/totem_0-3/TOTEM3D/xiao-ble-tht.step', '17.8 × 4.3 × 22.5', 'GEIGEIGEIST/TOTEM (CERN-OHL-P v2)'],
+  ['Seeed XIAO ESP32S3 Plus', M + 'Lambosaurus/KicadLib/main/Step/assembly/XIAO_ESP32S3_Plus.step', '22.6 × 4.4 × 17.8', 'Lambosaurus/KicadLib (MIT)'],
+  ['ESP32-C6-DevKitC-1', M + 'Lambosaurus/KicadLib/main/Step/assembly/ESP32-C6-DEVKITC-1-N8.step', '25.4 × 18.5 × 58.2', 'Lambosaurus/KicadLib (MIT)'],
   ['Rotary encoder (EC11-style)', R + 'FreeCAD/FreeCAD-library/master/Electronics%20Parts/Rotatory%20encoders/rotatory-encoder.step', '15 × 12.2 × 20.3', 'FreeCAD-library, by obijuan (CC BY 3.0)'],
 ];
 const shelf = new Map<string, string>(), FROM = ['Yours', 'Adafruit CAD Parts (MIT)', 'KiCad 3D library (CC BY-SA 4.0)'];
@@ -268,7 +278,7 @@ export const stock = () => stocked ??= (async () => {
 /** Where a placed part comes from, for the bill of materials: its shelf entry's source, and a page to get it (a device's repo, a stand-in's maker) */
 export async function source(src = ''): Promise<{ from: string; link?: string }> {
   const it = (await stock()).find(i => i.name === src), dev = DEVICES.find(d => d[0] === src);
-  if (dev) return { from: dev[3], link: 'https://github.com/' + dev[1].slice(R.length).split('/').slice(0, 2).join('/') };
+  if (dev) return { from: dev[3], link: 'https://github.com/' + dev[1].replace(/^https:\/\/[^/]+\/(media\/)?/, '').split('/').slice(0, 2).join('/') };
   if (src in STAND_INS) return { from: 'Not modelled: a box at its size', link: STAND_IN_LINKS[src] };
   return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : Object.hasOwn(TACTS, src) ? 'Tactile switch (any of its size: assortment kits carry these)' : src === PCB_JACK ? 'On the PCB' : 'Your own STEP file') };
 }
@@ -281,9 +291,10 @@ export function reading(name: string): Promise<Read> {
 }
 export async function fromShelf(name: string, opt: Spot = {}) {
   await stock();
+  name = RENAMED[name] ?? name;
   if (name in STAND_INS) { await first; const geo = standIn(name); geo.computeBoundingBox(); return place(name, new THREE.Mesh(geo, boxPaint), { ...opt, src: name }); }
   const url = shelf.get(name);
-  if (!url) return;
+  if (!url) { stat.textContent = `${label(name)} is not on the shelf any more, so it was left out.`; return; }   // an old link naming a part since taken off (or one of your own, on another machine): say so
   stat.textContent = `Fetching ${name}…`;
   await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
