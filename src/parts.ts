@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SWITCHES } from './geom';
 import { onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, type Placed, type Spot } from './state';
-import { wants } from './kind';
+import { glassOf, wants } from './kind';
 import { OUT, arrange, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
@@ -68,7 +68,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
+  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, glass: geo.index ? glassOf(geo) : undefined, li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
     drop: () => { select(); plate.remove(mesh); geo.dispose(); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
@@ -186,7 +186,7 @@ let stocked: Promise<Item[]> | undefined;
 /** Every part on the shelf, read from the indexes once */
 export const stock = () => stocked ??= (async () => {
   const lists = await Promise.all(SOURCES.map(async ([file, url, named]) =>
-    ((await fetch(import.meta.env.BASE_URL + file).then(r => r.ok ? r.json() : [], () => [])) as (string | [string, ...number[]])[]).map(row => [row].flat() as [string, ...number[]]).map(([path, ...size]) => [named(path), url(path), size.join(' × ')] as const)));
+    ((await fetch(import.meta.env.BASE_URL + file).then(r => r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : [], () => [])) as (string | [string, ...number[]])[]).map(row => [row].flat() as [string, ...number[]]).map(([path, ...size]) => [named(path), url(path), size.join(' × ')] as const)));
   for (const [name, url] of [...lists.flat(), ...DEVICES]) shelf.set(name, url);
   return [...lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] }))), ...DEVICES.map(([name, , size, from]) => ({ name, size, from })),
     ...Object.entries(STAND_INS).map(([name, size]) => ({ name, size: size.join(' × '), from: 'Stand-in: a plain box at the board\'s size' }))];   // the index carries each part's size (tools/shelf.py)

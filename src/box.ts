@@ -26,13 +26,15 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   // hugging: closed wider until the parts make one outline (then their hull), so two parts apart still get one case
   const hug = () => [6, 10, 16, 24, 40].map(c => need.offset(c, 'Round').offset(-c, 'Round')).find(c => c.decompose().length === 1) ?? need.hull();
   // its corners rounded, but never into what a part needs: a rounded corner under a part's corner is wall the case catches on as it lifts off
-  const round = (slide || p.shape === 'box' ? CS.square([b.max[0] - b.min[0], b.max[1] - b.min[1]]).translate([b.min[0], b.min[1]]) : hug()).offset(-r, 'Round').offset(r, 'Round').add(need);
+  const rect = (b: { min: number[]; max: number[] }) => CS.square([b.max[0] - b.min[0], b.max[1] - b.min[1]]).translate([b.min[0], b.min[1]]).offset(-r, 'Round').offset(r, 'Round');
+  const round = (slide || p.shape === 'box' ? rect(b) : hug().offset(-r, 'Round').offset(r, 'Round')).add(need);
   // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
   // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
   const low = CS.union(grown.map(g => g.project())), s = SCREWS[p.screw];
   const spots = p.lid === 'screws' ? screwSpots(round, low, p.screws, s, p.wall, 2 * s.r + 1) : [];   // an ear reaches far enough for a boss to clear a part that fills the case
   const ear = (at: [number, number]) => CS.hull([CS.circle(into(s, p.wall), 32).translate(at), round.intersect(CS.circle(3 * s.r, 32).translate(at))]);
-  const inner = CS.union([round, ...spots.map(ear)]), outer = inner.offset(p.wall, 'Round');
+  const eared = CS.union([round, ...spots.map(ear)]);
+  const inner = p.shape === 'box' && spots.length ? rect(eared.bounds()).add(eared) : eared, outer = inner.offset(p.wall, 'Round');   // a box takes its ears in: still a box
   if (spots.length < p.screws && p.lid === 'screws') warn.push(`Only ${spots.length} of ${p.screws} screws found room.`);
   if (slide && p.shape !== 'box') warn.push('A sliding lid needs straight walls: the case is a rounded box.');
 

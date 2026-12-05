@@ -76,7 +76,9 @@ function look() {
 function render() {
   const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   shown = items.filter(it => (chip === 'All' || it.kind === chip) && words.every(w => it.low.includes(w)));
-  if (words.length) shown.sort((a, b) => +!a.low.startsWith(words[0]) - +!b.low.startsWith(words[0]));   // names that start with it first
+  // a whole word first (sma: an SMA connector), then a word's start (small), then inside a word
+  const rank = (low: string) => { const t = low.split(/[^a-z0-9.]+/); return words.reduce((s, w) => s + (t.includes(w) ? 0 : t.some(x => x.startsWith(w)) ? 1 : 2), 0); };
+  if (words.length) { const r = new Map(shown.map(it => [it, rank(it.low)])); shown.sort((a, b) => r.get(a)! - r.get(b)!); }
   const cap = 150;                                                           // ponytail: the first 150 drawn; typing narrows it. Virtualise if the shelf grows past a few thousand
   list.replaceChildren(...shown.slice(0, cap).map((it, i) => {
     const li = document.createElement('li');

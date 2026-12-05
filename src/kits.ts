@@ -121,14 +121,14 @@ pick.onchange = () => { const name = pick.value; pick.selectedIndex = 0; setup(n
 // socket (a Feather's USB stands 3.3 over its board, its female headers 8.5), not read off any one build
 type Build = { parts: [shelf: string, port?: number, on?: number, gap?: number][]; note: string };
 const BUILDS: Record<string, Build> = {
-  'ESP32 Marauder OG, on a battery': { parts: [['ESP32 Marauder OG'], ['2090 2.8in TFT Cap Touch', -1, 0, 3], ['258 1200mAh lipo', 0], ['4410 Micro Lipo USBC'], ['805 slide switch', -8]],
-    note: 'The Marauder board with a 2.8in ILI9341 touch screen on its header, the screen through the top. The battery plugs into the USB-C charger; the charger’s BAT pad, through the slide switch, to the Marauder’s power-in pad (check your revision’s silkscreen).' },
-  'Pocket voice assistant (Whisplay HAT, Pi Zero 2 W, PiSugar 3)': { parts: [['PiSugar 3 battery board'], ['Raspberry Pi Zero 2 W (stand-in box)', 0, 0, 0.5], ['PiSugar Whisplay HAT', -1, 1, 5], ['258 1200mAh lipo', 0]],
-    note: 'Bottom to top: the PiSugar 3 (its pogo pins on the Pi’s pads), the Pi Zero 2 W, the Whisplay HAT on the 40-pin header, its screen and buttons through the top. The battery plugs into the PiSugar; charge through its USB-C. The Pi is a plain box at its size: no model of it is published to fetch.' },
-  'LoRa GPS tracker (Feather M0 RFM95, GPS and OLED FeatherWings)': { parts: [['3178 Feather M0 RFM95'], ['3133 Adafruit Ultimate GPS FeatherWing', 0, 0, 5], ['4650 OLED FeatherWing', -1, 1, 5], ['258 1200mAh lipo', 0]],
-    note: 'A stack on stacking headers: the Feather, the GPS wing, the OLED wing with its screen and buttons through the top. The battery plugs into the Feather, which charges it over its USB. The radio needs an antenna: a 78 mm wire for 915 MHz (82 mm for 868), or a uFL to SMA pigtail out through a hole.' },
-  'E-ink weather display (ESP32 Feather V2, 2.9in e-ink wing, BME280)': { parts: [['5400 ESP32 Feather V2'], ['4778 2.9 inch E-Ink Featherwing', -1, 0, 5], ['Adafruit BME280', 2], ['258 1200mAh lipo', 0]],
-    note: 'The Feather plugs into the back of the e-ink wing; the screen shows through the top. The BME280 sits under a 2 mm hole so it reads the room, not the case. The battery plugs into the Feather, which charges it over its USB.' },
+  'ESP32 Marauder OG, on a battery': { parts: [['258 1200mAh lipo', 0], ['ESP32 Marauder OG', undefined, 0, 1], ['2090 2.8in TFT Cap Touch', -1, 1, 3], ['4410 Micro Lipo USBC'], ['805 slide switch', -8]],
+    note: 'A 1200 mAh battery taped under the Marauder board; on it, a 2.8in ILI9341 touch screen on its header, the screen through the top. The battery plugs into the USB-C charger; the charger’s BAT pad, through the slide switch, to the Marauder’s power-in pad (check your revision’s silkscreen).' },
+  'Pocket voice assistant (Whisplay HAT, Pi Zero 2 W, PiSugar 3)': { parts: [['258 1200mAh lipo', 0], ['PiSugar 3 battery board', -3, 0, 1], ['Raspberry Pi Zero 2 W (stand-in box)', 0, 1, 0.5], ['PiSugar Whisplay HAT', -1, 2, 5]],
+    note: 'Bottom to top: the 1200 mAh battery (taped to the floor), the PiSugar 3 (its pogo pins on the Pi’s pads), the Pi Zero 2 W, the Whisplay HAT on the 40-pin header, its screen and buttons through the top. The battery plugs into the PiSugar; charge through its USB-C. The Pi is a plain box at its size: no model of it is published to fetch.' },
+  'LoRa GPS tracker (Feather M0 RFM95, GPS and OLED FeatherWings)': { parts: [['3898 400mAh Battery', 0], ['3178 Feather M0 RFM95', undefined, 0, 1], ['3133 Adafruit Ultimate GPS FeatherWing', 0, 1, 5], ['4650 OLED FeatherWing', -1, 2, 5]],
+    note: 'A stack on stacking headers, a 400 mAh battery taped under it: the Feather, the GPS wing, the OLED wing with its screen and buttons through the top. The battery plugs into the Feather, which charges it over its USB. The radio needs an antenna: a 78 mm wire for 915 MHz (82 mm for 868), or a uFL to SMA pigtail out through a hole.' },
+  'E-ink weather display (ESP32 Feather V2, 2.9in e-ink wing, BME280)': { parts: [['3898 400mAh Battery', 0], ['5400 ESP32 Feather V2', undefined, 0, 1], ['4778 2.9 inch E-Ink Featherwing', -1, 1, 5], ['Adafruit BME280', 2]],
+    note: 'A 400 mAh battery taped under the Feather; the Feather plugs into the back of the e-ink wing; the screen shows through the top. The BME280 sits under a 2 mm hole so it reads the room, not the case. The battery plugs into the Feather, which charges it over its USB.' },
   'NeoPixel lamp (QT Py ESP32-S3, 24 NeoPixel ring)': { parts: [['5426 QT Py ESP32-S3'], ['24x NeoPixel Ring 1586', -9]],
     note: 'The ring shines up through a window with a clear pane (print it in clear or white, or set a frosted pane in). The QT Py’s USB-C powers both: the ring’s 5V to the QT Py’s 5V, GND to GND, DIN to a data pin.' },
 };
@@ -147,12 +147,15 @@ async function putBuild(name: string) {
     if (parts.length === n) throw new Error(`${shelf} did not load`);                // fail loud: a build missing a part is not that build
     const q = parts.at(-1)!, under = on === undefined ? undefined : made[on];
     if (under) {
-      q.mesh.rotation.z = under.mesh.rotation.z;
+      const long = (m: typeof q.mesh) => { const b = m.geometry.boundingBox!; return b.max.x - b.min.x > b.max.y - b.min.y; };
+      q.mesh.rotation.z = under.mesh.rotation.z + (long(q.mesh) === long(under.mesh) ? 0 : Math.PI / 2);   // long side over long side: each file has its own axes
       q.mesh.position.set(under.mesh.position.x, under.mesh.position.y, under.mesh.position.z + under.mesh.geometry.boundingBox!.max.z + gap - q.mesh.geometry.boundingBox!.min.z);
     }
     made.push(q);
   }
   arrange();
+  const shape = $<HTMLSelectElement>('#shape');                                    // a device reads as a box, not a case hugging each board
+  if (S.p.shape !== 'box') { shape.value = 'box'; shape.dispatchEvent(new Event('change')); }
   S.reframe = true; rebuild();
   note.textContent = b.note;
 }

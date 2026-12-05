@@ -22,8 +22,15 @@ const ENDS: Record<string, number> = { '3692 TRS Jack': -2, '805 slide switch': 
  *  shape; a knob is also turned stem up, whichever way its file was drawn. */
 export function wants(name: string, geo: THREE.BufferGeometry): Spot {
   const w = WANTS.find(([re]) => re.test(name))?.[1] ?? {};
-  if (w.port === -1) screenUp(geo);
+  if (w.port === -1) (/neopixel|neoring|jewel|dotstar/i.test(name) ? lightsUp : screenUp)(geo);
   return w.port === -3 ? { port: ENDS[name] ?? nose(geo) } : w.stem === 0 ? { stem: stand(geo) } : w;
+}
+/** Turn an LED board LEDs side up: its flattest side is the bare back, so the side with more to it (the LEDs, the most vertices) goes up */
+function lightsUp(geo: THREE.BufferGeometry) {
+  const p = geo.attributes.position, mid = (geo.boundingBox!.min.z + geo.boundingBox!.max.z) / 2;
+  let up = 0;
+  for (let i = 0; i < p.count; i++) up += p.getZ(i) > mid ? 1 : -1;
+  if (up < 0) { geo.rotateX(Math.PI); geo.computeBoundingBox(); }
 }
 /** Turn a display glass side up. Its glass is one big flat face at its outermost surface; the other side's outermost is pin tips and
  *  connector tops, small flat bits. So: the flat area facing out within 1.2 mm of each side's extreme, and the bigger side goes up. */
@@ -39,6 +46,18 @@ function screenUp(geo: THREE.BufferGeometry) {
     else if (area && n.z / (2 * area) < -0.98 && z < b.min.z + 1.2) down += area;
   }
   if (down > up) { geo.rotateX(Math.PI); geo.computeBoundingBox(); }
+}
+/** Its top faces seen from above, as 2D triangles (x, y three times each): the faces looking up within 1.2 mm of its top. A display's glass is
+ *  one island of them, a button's cap another, so a window can open over each and not over the board between (openings.ts) */
+export function glassOf(geo: THREE.BufferGeometry) {
+  const p = geo.attributes.position, idx = geo.index!, top = geo.boundingBox!.max.z - 1.2, out: number[] = [];
+  const a = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3();
+  for (let t = 0; t < idx.count; t += 3) {
+    a.fromBufferAttribute(p, idx.getX(t)); c.fromBufferAttribute(p, idx.getX(t + 1)); d.fromBufferAttribute(p, idx.getX(t + 2));
+    const z = (c.x - a.x) * (d.y - a.y) - (c.y - a.y) * (d.x - a.x);               // twice its area seen from above, + when it looks up
+    if (z > 1e-6 && a.z > top && c.z > top && d.z > top) out.push(a.x, a.y, c.x, c.y, d.x, d.y);
+  }
+  return new Float32Array(out);
 }
 /** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
  *  everything from that end down to there spans (as shares, lower axis first). */
