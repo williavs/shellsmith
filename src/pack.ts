@@ -1,6 +1,6 @@
 // What goes out with a design besides the printed pieces: a check of each file as written, a 3MF of the pieces, the bill of materials.
 // No DOM, so test.ts can check it.
-import type { Mesh } from './geom.ts';
+import { label, type Mesh } from './geom.ts';
 import { zip } from './zip.ts';
 
 export type Check = { name: string; ok: boolean; tris: number; size: number[]; volume: number; issues: string[] };
@@ -64,7 +64,7 @@ export function bom(parts: { name: string; from: string; link?: string }[], hard
   const lines = new Map<string, Line>();
   for (const p of parts) {
     const n = p.name.match(/^(\d{3,5})\b/)?.[1], link = p.link ?? (n && /adafruit/i.test(p.from) ? `https://www.adafruit.com/product/${n}` : '');
-    const l = lines.get(p.name) ?? { qty: 0, part: p.name, source: p.from, link };
+    const l = lines.get(p.name) ?? { qty: 0, part: label(p.name), source: p.from, link };
     l.qty++; lines.set(p.name, l);
   }
   return [...lines.values(), ...(hardware && hardware !== 'No screws.' ? [{ qty: +(hardware.match(/^(\d+)/)?.[1] ?? 1), part: hardware.replace(/^\d+ × /, ''), source: 'Hardware', link: '' }] : [])];

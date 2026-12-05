@@ -2,7 +2,7 @@
 // The STEP reader (7 MB) loads on the first part.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SWITCHES } from './geom';
+import { SWITCHES, label } from './geom';
 import { onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, type Placed, type Spot } from './state';
 import { glassOf, wants } from './kind';
@@ -93,7 +93,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   const tools = document.createElement('div');
   tools.className = 'tools';
   tools.append(tool('↻', 'Turn a quarter (R)', 'r'), tool('⇅', 'Flip over (F)', 'f'), x);
-  li.append(Object.assign(document.createElement('span'), { textContent: name.replace(/^\d+[-\s]+/, ''), title: `${name}, ${size} mm` }), tools, hole, where);
+  li.append(Object.assign(document.createElement('span'), { textContent: label(name), title: `${name}, ${size} mm` }), tools, hole, where);
   dropdown(hole); dropdown(where);
   li.onclick = () => select(q);
   x.onclick = e => { e.stopPropagation(); q.drop(); };

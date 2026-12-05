@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { $ } from './state';
 import { LIGHT_NAMES, TACT_NAMES, button, fromShelf, light, madeGeo, reading, stock, toGeo, type Item } from './parts';
 import { themed } from './view';
+import { label } from './geom';
 
 // ponytail: a part's kind guessed from its name, first match wins (a TFT FeatherWing is a display, not a controller). Tag the index if it annoys
 const KINDS: [string, RegExp][] = [
@@ -60,7 +61,7 @@ let wait = 0, asked = '';
 function look() {
   const it = shown[active];
   addBtn.disabled = !it;
-  title.textContent = it?.name ?? '';
+  title.textContent = it ? label(it.name) : '';
   meta.textContent = it ? [it.size && `${it.size} mm`, it.kind, it.from].filter(Boolean).join('\n') : '';
   clearTimeout(wait);
   if (!it || it.name === asked) return;
@@ -86,7 +87,7 @@ function render() {
   list.replaceChildren(...shown.slice(0, cap).map((it, i) => {
     const li = document.createElement('li');
     li.id = `shelf-${i}`; li.setAttribute('role', 'option');
-    li.append(Object.assign(document.createElement('span'), { textContent: it.name }), Object.assign(document.createElement('small'), { textContent: it.size ? `${it.size} mm` : it.kind }));
+    li.append(Object.assign(document.createElement('span'), { textContent: label(it.name), title: it.name }), Object.assign(document.createElement('small'), { textContent: it.size ? `${it.size} mm` : it.kind }));
     li.onpointermove = () => { if (active !== i) mark(i); };
     li.onclick = () => mark(i);
     li.ondblclick = add;

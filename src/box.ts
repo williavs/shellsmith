@@ -3,7 +3,7 @@
 // or a wall. How it closes is the lid: a bottom plate held by screws, snapped in or pressed in, or a lid that slides into grooves along
 // the top. Every clearance between two printed parts comes from fit.ts. Pure, like geom.ts.
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
-import { mesh, type Params, type Part } from './geom.ts';
+import { label, mesh, type Params, type Part } from './geom.ts';
 import { fit } from './fit.ts';
 import { faceUp, openings } from './openings.ts';
 import { bounds, ceiling, hang, hangs, holders } from './mount.ts';
@@ -26,7 +26,7 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
     if (q.stem === undefined || !hangs(q)) return;
     const s = bounds(q.points, q.stem + 0.1), w = Math.min(s.max[0] - s.min[0], s.max[1] - s.min[1]);
     const under = H + p.wall - hulls[i].boundingBox().max[2];
-    if (under > w * w / 64) warn.push(`${q.name} ends ${under.toFixed(1)} mm under the top, too deep for a finger in a ${w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`);
+    if (under > w * w / 64) warn.push(`${label(q.name)} ends ${under.toFixed(1)} mm under the top, too deep for a finger in a ${w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`);
   });
   // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
   const need = parts.length ? CS.union(shy.map(g => g.project())) : CS.square(EMPTY.slice(0, 2) as [number, number], true);
@@ -135,7 +135,7 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
     return lumps[0];
   };
   body = one(body, 'case'); lid = one(lid, slide ? 'lid' : 'bottom plate');
-  parts.forEach((q, i) => { if (hulls[i].boundingBox().min[2] < -0.01) warn.push(`${q.name} is below the floor.`); });
+  parts.forEach((q, i) => { if (hulls[i].boundingBox().min[2] < -0.01) warn.push(`${label(q.name)} is below the floor.`); });
   const bb = body.boundingBox(), I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
   return { body: mesh(body, warn), bottom: mesh(lid, warn), plate: I, keys: [], warn, screws: fixings.map(f => f.at), ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };

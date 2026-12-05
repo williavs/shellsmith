@@ -29,6 +29,8 @@ export const SWITCHES: Record<'low' | 'mx' | 'choc', Switch> = {
 /** A board built on its own PCB (pcbs.ts) is 1.6 thick, its top the switch's `pcb` under the plate's top; hot-swap sockets and switch pins
  *  reach `under` it. Its screws go through its own mounting holes (screws.ts throughPcb). */
 export const PCB = { thick: 1.6, under: 2 };
+/** A part's name as people read it: no shop number in front ("5666 Iot Button NeoPixel BFF" is "Iot Button NeoPixel BFF"), a capital first. The name itself stays the key (kits, links, the BOM's product link) */
+export const label = (name: string) => { const s = name.replace(/^\d{3,5}[-\s]+/, ''); return s[0].toUpperCase() + s.slice(1); };
 
 export const DEFAULTS = {
   mode: 'kb' as 'kb' | 'box',                           // a keyboard, or an enclosure round parts (box.ts)
@@ -271,7 +273,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const pcbHi = -(sw.pcb ?? 0), pcbLo = pcbHi - PCB.thick, slab = (cs: CrossSection, lo: number, hi: number) => cs.extrude(hi - lo).translate([0, 0, lo]);
   const pcb = board && slab(board, pcbLo, pcbHi);
   const bodies = Manifold.union([...keys.flatMap(k => [box(k, [sw.hole + 2, sw.hole + 2], -TOP - sw.below, -TOP), ...stabs(k).map(x => stab(k, x, 2, -TOP - sw.below, -TOP))]), ...(board ? [pcb!, slab(board.offset(-0.5), pcbLo - PCB.under, pcbLo)] : [])]);
-  parts.forEach((q, i) => { if (hulls[i].intersect(bodies).volume() > 1) warn.push(`${q.name} is inside the switches.`); });
+  parts.forEach((q, i) => { if (hulls[i].intersect(bodies).volume() > 1) warn.push(`${label(q.name)} is inside the switches.`); });
 
   // ---- world frame: tent and tilt, lifted until the lowest switch or part is 1 mm off the floor. Walls are VERTICAL here, so the case
   // lowers straight over the parts and the bottom plate.
@@ -398,7 +400,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     if (through) warn.push(`${opening[i].name}: its opening would go through the key plate, so it is not cut. Move it clear of the keys.`);
     return !through;
   });
-  parts.forEach((q, i) => { if (grownW[i].intersect(keyPlate).volume() > 1) warn.push(`${q.name} sits in the key plate: move it clear of the keys.`); });
+  parts.forEach((q, i) => { if (grownW[i].intersect(keyPlate).volume() > 1) warn.push(`${label(q.name)} sits in the key plate: move it clear of the keys.`); });
   // a part that rises over the plate's top and asks for no opening up through it (a controller standing on its PCB's sockets) gets a cover:
   // its footprint grown by a wall, up to a wall over its top. Under the cover its room is open all the way down, as the case lifts straight
   // off over it (a floor under it would also seal it in, and a sealed cavity's skin comes apart from the case). A socket's way out still cuts its side

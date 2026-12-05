@@ -364,9 +364,9 @@ console.log('ok  zip: unzip reads both files back');
   execFileSync('unzip', ['-q', '-o', join(dir, 'p.3mf'), '-d', join(dir, '3mf')]);
   const model = readFileSync(join(dir, '3mf', '3D', '3dmodel.model'), 'utf8');
   assert.equal(model.match(/<object /g)?.length, 2); assert.equal(model.match(/<triangle /g)?.length, (e.body.idx.length + e.bottom.idx.length) / 3);
-  const b = bom([{ name: '3178 Feather M0 RFM95', from: 'Adafruit CAD parts' }, { name: '3178 Feather M0 RFM95', from: 'Adafruit CAD parts' }, { name: 'x, "y"', from: 'KiCad' }], '4 × M2 × 6 mm screws');
-  assert.deepEqual(b.map(l => l.qty), [2, 1, 4]); assert.equal(b[0].link, 'https://www.adafruit.com/product/3178');
-  assert.ok(csv(b).includes('"x, ""y"""'), 'a comma in a part name breaks the CSV');
+  const b = bom([{ name: '3178 Feather M0 RFM95', from: 'Adafruit CAD parts' }, { name: '3178 Feather M0 RFM95', from: 'Adafruit CAD parts' }, { name: 'X, "y"', from: 'KiCad' }], '4 × M2 × 6 mm screws');
+  assert.deepEqual(b.map(l => l.qty), [2, 1, 4]); assert.equal(b[0].link, 'https://www.adafruit.com/product/3178'); assert.equal(b[0].part, 'Feather M0 RFM95', 'the BOM still shows the shop number in front');
+  assert.ok(csv(b).includes('"X, ""y"""'), 'a comma in a part name breaks the CSV');
   console.log(`ok  export: every piece read back is watertight and outward (${fine.map(c => c.tris).join(' + ')} faces), a hole is caught, the 3MF and BOM hold every piece and part`); }
 // a board's controller and jack: every flat board has a seat for both; one that is NOT under the keys on purpose stands clear of every switch
 for (const id of Object.keys(PRESETS)) {
