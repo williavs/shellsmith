@@ -18,11 +18,14 @@ const WANTS: [RegExp, Spot][] = [
 ];
 // bare connectors, whose solder lugs and pins fool the shape test: the end looked at in the file
 const ENDS: Record<string, number> = { '3692 TRS Jack': -2, '805 slide switch': -8 };
+// whose shape test reads them upside down, looked at: the PyGamer's back carries more flat area than its screen
+const UPSIDE = new Set(['Adafruit PyGamer']);
 /** What a part wants by its kind: its opening, or that it stands up through the top. A socket's end and a knob's stem are read off its
  *  shape; a knob is also turned stem up, whichever way its file was drawn. */
 export function wants(name: string, geo: THREE.BufferGeometry): Spot {
   const w = WANTS.find(([re]) => re.test(name))?.[1] ?? {};
   if (w.port === -1) (/neopixel|neoring|jewel|dotstar/i.test(name) ? lightsUp : screenUp)(geo);
+  if (UPSIDE.has(name)) geo.rotateX(Math.PI);
   return w.port === -3 ? { port: ENDS[name] ?? nose(geo) } : w.stem === 0 ? { stem: stand(geo) } : w;
 }
 /** Turn an LED board LEDs side up: its flattest side is the bare back, so the side with more to it (the LEDs, the most vertices) goes up */
