@@ -10,7 +10,7 @@ import { themed } from './view';
 const KINDS: [string, RegExp][] = [
   ['Displays', /tft|oled|e-?ink|epaper|display|segment|lcd|8x8|matrix/i],
   ['Lights', /^(led|cob) |neopixel|dotstar|\bled\b|neoring|jewel/i],
-  ['Sound', /speaker|buzzer|beeper|\bmic|audio|amp\b/i],
+  ['Sound', /speaker|buzzer|beeper|\bmic(rophone)?s?\b|audio|amp\b/i],   // a mic, not a micro USB / micro SD / micro switch
   ['Switches & knobs', /button|switch|encoder|rotary|potentiometer|joystick|thumbstick|toggle|tactile|slider|trackball|keypad|trellis/i],
   ['Power', /batter|mah\b|lipo|charger|converter|fuse|boost|buck|barreljack|power/i],
   ['Connectors', /connector|jack|usb|terminal|header|hdmi|micro ?sd|rj45|relay/i],

@@ -112,9 +112,25 @@ export const LIGHT_NAMES = Object.keys(LIGHTS);
 export const lightGeo = (name: string) => { const [size, hole] = LIGHTS[name]; return hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3); };
 // a board no one publishes a usable model of: a plain box at its size, so the case is right round it. ponytail: the Pi Zero's 65 x 30 is its
 // mechanical drawing's; 5 mm high counts its sockets over the board
-const STAND_IN_LINKS: Record<string, string> = { 'Raspberry Pi Zero 2 W (stand-in box)': 'https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/' };
+const STAND_IN_LINKS: Record<string, string> = {
+  'Raspberry Pi Zero 2 W (stand-in box)': 'https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/',
+  'Raspberry Pi 3 Model B+ (stand-in box)': 'https://pip.raspberrypi.com/documents/RP-008337-DS',
+  'Raspberry Pi 3 Model A+ (stand-in box)': 'https://pip.raspberrypi.com/documents/RP-008330-DS',
+  'Raspberry Pi 4 Model B (stand-in box)': 'https://pip.raspberrypi.com/documents/RP-008343-DS',
+  'Raspberry Pi Compute Module 4 (stand-in box)': 'https://datasheets.raspberrypi.com/cm4/cm4-datasheet.pdf',
+  'Raspberry Pi Compute Module 5 (stand-in box)': 'https://datasheets.raspberrypi.com/cm5/cm5-datasheet.pdf',
+  'DHT22 / AM2302 temperature and humidity sensor (stand-in box)': 'https://cdn-shop.adafruit.com/datasheets/Digital+humidity+and+temperature+sensor+AM2302.pdf',
+};
 // the BlackBerry Q10 keyboard: measured off arturo182/BBQ10KBD's KiCad model, which carries no licence, so only its size is used here
-export const STAND_INS: Record<string, number[]> = { 'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5], 'BlackBerry Q10 keyboard (stand-in box)': [64.5, 34.7, 6.7] };
+// Each size off its maker's drawing or datasheet (the links above). A Pi's height is the tallest Z-Height its drawing marks (the USB stack
+// on a 3B+ / 4B, the GPIO header on a 3A+); ponytail: the drawings do not say whether Z counts the board itself, so a case may want
+// a mm more headroom over one. A Compute Module is its datasheet's module depth; the DHT22 is its standard body, legs left out
+export const STAND_INS: Record<string, number[]> = {
+  'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5], 'BlackBerry Q10 keyboard (stand-in box)': [64.5, 34.7, 6.7],
+  'Raspberry Pi 3 Model B+ (stand-in box)': [85, 56, 16], 'Raspberry Pi 3 Model A+ (stand-in box)': [65, 56, 8.5], 'Raspberry Pi 4 Model B (stand-in box)': [85, 56, 16],
+  'Raspberry Pi Compute Module 4 (stand-in box)': [55, 40, 4.7], 'Raspberry Pi Compute Module 5 (stand-in box)': [55, 40, 4.6],
+  'DHT22 / AM2302 temperature and humidity sensor (stand-in box)': [15.1, 25.1, 7.7],
+};
 const standIn = (name: string) => new THREE.BoxGeometry(...STAND_INS[name] as [number, number, number]);
 /** Its real underside at its middle, in its own frame: a ray up from below. Its hull's is lower wherever legs or pins hang under it (a tactile
  *  switch's hull runs between its four leg tips), and a post up to that would end on a pin, not under the body (mount.ts) */
@@ -222,6 +238,22 @@ const DEVICES: [string, string, string, string][] = [
   // too long for the shelf's index (tools/shelf.py FITS): a panel is the front of its own case
   ['5036 RGB Matrix 64x32, 2.5 mm pitch', R + 'adafruit/Adafruit_CAD_Parts/main/5036%20RGB%20Matrix%202.5mm/5036%20RGB%20Matrix.step', '160 × 80 × 17.5', 'Adafruit CAD Parts (MIT)'],
   ['RAK19003 + RAK4631 WisBlock (Meshtastic)', R + 'meshtastic/enclosures/HEAD/RAK-Wisblock/RAK19003/RAK19003%20with%204631%20Core.step', '35.8 × 30 × 9.4', 'meshtastic/enclosures contributors (CC BY 4.0)'],
+  // maker basics. FreeCAD-library is CC BY 3.0 per file: each credits whoever first added the file (git log --follow), not who last moved it
+  ['Arduino Nano Rev3', R + 'FreeCAD/FreeCAD-library/master/Computing/SingleBoardComputers/Arduino/Arduino%20Nano%20Rev3/Nano-Rev3_0.step', '46.3 × 18 × 18.5', 'FreeCAD-library, by Almisuifre (CC BY 3.0)'],
+  ['Arduino Uno R3 (Freaduino Uno)', R + 'FreeCAD/FreeCAD-library/master/Computing/SingleBoardComputers/Arduino/Freeaduino/freaduino-uno.step', '70.6 × 54.6 × 15.3', 'FreeCAD-library, by obijuan (CC BY 3.0)'],   // 16 MB: slow to read
+  ['ESP32 DOIT DevKit V1', R + 'FreeCAD/FreeCAD-library/master/Computing/SingleBoardComputers/ESP32/ESP32_DOIT_DevKit_v1/ESP32_DOIT_DevKit_V1.step', '52.5 × 28.3 × 13.2', 'FreeCAD-library, by Charles Fox (CC BY 3.0)'],
+  ['ESP32-C3 SuperMini', R + 'mithro/esp32-to-433mhz/main/hardware/3d/esp32-c3-supermini.step', '18 × 24 × 9.3', 'mithro/esp32-to-433mhz (Apache-2.0)'],
+  ['LM2596 buck converter', R + 'FreeCAD/FreeCAD-library/master/Electrical%20Parts/DCDC/LM2596S_Buck_Module_43x21/LM2596S_Buck_Module_43x21.step', '43.2 × 21 × 13.6', 'FreeCAD-library, by Charles Fox (CC BY 3.0)'],
+  ['MP1584 buck converter', R + 'Cipher018/XDF-001/main/CAD/Assembly/MP1584EN-Assembly.step', '22.1 × 16.7 × 17', 'Cipher018/XDF-001 (MIT)'],
+  ['SSD1306 0.96in OLED 128x64', R + 'mikeysklar/kicad-parts/main/3dmodels/blue-oled-ssd1306-128x64.step', '27 × 28 × 3.8', 'mikeysklar/kicad-parts (GPL-3.0)'],
+  ['SH1106 1.3in OLED 128x64', R + 'mikeysklar/kicad-parts/main/3dmodels/tft-sh1106-1.3-i2c-tft-sh1106-1.3-i2c.step', '35.6 × 33.6 × 3.2', 'mikeysklar/kicad-parts (GPL-3.0)'],
+  ['28BYJ-48 stepper motor', R + 'FreeCAD/FreeCAD-library/master/Electrical%20Parts/Motors/Stepper/28BYJ-48/28BYJ-48.step', '42 × 31 × 29', 'FreeCAD-library, by nicoguaro (CC BY 3.0)'],
+  ['ULN2003 stepper driver board', R + 'escornabot/3dmodel/master/Brivoi/STEP/DriverBoard_ULN2003.step', '35.1 × 31.5 × 9.3', 'escornabot/3dmodel (MIT)'],
+  ['SG90 micro servo', R + 'FreeCAD/FreeCAD-library/master/Electrical%20Parts/Servos/SG-90/Servo-sg90.step', '11.8 × 32.4 × 29.9', 'FreeCAD-library, by Gafeju (CC BY 3.0)'],
+  ['40 mm fan', R + 'FreeCAD/FreeCAD-library/master/Electrical%20Parts/fans/fan-40x40mm.step', '40 × 40 × 10', 'FreeCAD-library, by obijuan (CC BY 3.0)'],
+  ['HC-SR04 ultrasonic sensor', R + 'FreeCAD/FreeCAD-library/master/Sensors/Ultrasonic%20Sensors/HC-SR04.step', '45 × 26 × 16.5', 'FreeCAD-library, by Javier Castellanos (CC BY 3.0)'],
+  ['Potentiometer (RV09-style)', R + 'FreeCAD/FreeCAD-library/master/Electronics%20Parts/Potentiometer/Potentiometer.step', '9.5 × 12.7 × 28', 'FreeCAD-library, by movilujo (CC BY 3.0)'],   // not confirmed an RV09
+  ['Rotary encoder (EC11-style)', R + 'FreeCAD/FreeCAD-library/master/Electronics%20Parts/Rotatory%20encoders/rotatory-encoder.step', '15 × 12.2 × 20.3', 'FreeCAD-library, by obijuan (CC BY 3.0)'],
 ];
 const shelf = new Map<string, string>(), FROM = ['Yours', 'Adafruit CAD Parts (MIT)', 'KiCad 3D library (CC BY-SA 4.0)'];
 let stocked: Promise<Item[]> | undefined;

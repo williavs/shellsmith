@@ -68,7 +68,10 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     let lo = Infinity, hi = -Infinity, n = 0;
     for (; n < idx.length; n++) { const v = P[idx[n] * 3 + c]; lo = Math.min(lo, v); hi = Math.max(hi, v); if (hi - lo >= 0.8 * wide) break; }
     const edge = n < idx.length ? deep(idx[n]) : 0;
-    return edge >= 0.5 ? Manifold.hull(idx.filter(i => deep(i) < edge - 0.25).map(i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]] as V3)) : q.hull!;
+    // each point also 0.25 further in along the axis: a socket drawn as its end face alone is flat, and a flat hull projects to nothing (an
+    // empty opening empties the whole case). Seen down the axis, as the opening is, the shape is the same
+    const pts = idx.filter(i => deep(i) < edge - 0.25).flatMap(i => { const v: V3 = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], w: V3 = [...v]; w[a] -= s * 0.25; return [v, w]; });
+    return edge >= 0.5 ? Manifold.hull(pts) : q.hull!;
   };
   // what the case is carved out for. A panel-mount part (a jack with a nut) is carved only as far as its shoulder: past that the wall gets
   // a hole the size of its thread, not of the whole part, so there is wall for the nut to clamp
