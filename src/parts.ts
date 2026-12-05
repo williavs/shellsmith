@@ -107,6 +107,7 @@ export const LIGHT_NAMES = Object.keys(LIGHTS);
 export const lightGeo = (name: string) => { const [size, hole] = LIGHTS[name]; return hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3); };
 // a board no one publishes a usable model of: a plain box at its size, so the case is right round it. ponytail: the Pi Zero's 65 x 30 is its
 // mechanical drawing's; 5 mm high counts its sockets over the board
+const STAND_IN_LINKS: Record<string, string> = { 'Raspberry Pi Zero 2 W (stand-in box)': 'https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/' };
 export const STAND_INS: Record<string, number[]> = { 'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5] };
 const standIn = (name: string) => new THREE.BoxGeometry(...STAND_INS[name] as [number, number, number]);
 /** A part made here, not read from a file (a light, a stand-in box): its shape, or nothing */
@@ -191,6 +192,13 @@ export const stock = () => stocked ??= (async () => {
   return [...lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] }))), ...DEVICES.map(([name, , size, from]) => ({ name, size, from })),
     ...Object.entries(STAND_INS).map(([name, size]) => ({ name, size: size.join(' × '), from: 'Stand-in: a plain box at the board\'s size' }))];   // the index carries each part's size (tools/shelf.py)
 })();
+/** Where a placed part comes from, for the bill of materials: its shelf entry's source, and a page to get it (a device's repo, a stand-in's maker) */
+export async function source(src = ''): Promise<{ from: string; link?: string }> {
+  const it = (await stock()).find(i => i.name === src), dev = DEVICES.find(d => d[0] === src);
+  if (dev) return { from: dev[3], link: 'https://github.com/' + dev[1].slice(R.length).split('/').slice(0, 2).join('/') };
+  if (src in STAND_INS) return { from: 'Not modelled: a box at its size', link: STAND_IN_LINKS[src] };
+  return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : src === PCB_JACK ? 'On the PCB' : 'Your own STEP file') };
+}
 /** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
 export function reading(name: string): Promise<Read> {
   const got = shelved.get(name) ?? fetch(shelf.get(name)!).then(async r => r.ok ? read(new File([await r.blob()], `${name}.step`)) : undefined);

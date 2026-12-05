@@ -1,6 +1,7 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
-import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, nearest, onPcb, settle, type Params } from './geom';
+import * as THREE from 'three';
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, nearest, onPcb, settle, type Mesh, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
@@ -9,11 +10,12 @@ import { ask, onBuilt, onCoupon, rebuild, settled, undo } from './build';
 import { spot } from './spot';
 import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
-import './parts';
+import { source } from './parts';
+import { bom, check, csv, mirror, threeMf, type Check } from './pack';
 import { $, S, fromLink, parts, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
-import { draw, showBuilt } from './view';
+import { draw, showBuilt, themed } from './view';
 import { button, dropdown, segment } from './ui';
 import { measureHand } from './hand';
 import './viewbar';
@@ -217,21 +219,76 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-stl]')) b.on
 // the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 placed the pins are filled in; otherwise they are left for you
 $('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, parts.some(q => q.name.includes('KB2040')), whole()), null, 2)).buffer as ArrayBuffer, 'shellsmith_info.json'); };
 $('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys)).buffer as ArrayBuffer, 'shellsmith_transform.dtsi'); };
-// everything for this design as one zip: both halves' cases and bottoms, the QMK wiring map, a ZMK shield for the wireless kits, and the link that reopens it
-$('#all').onclick = () => {
+// every printed piece of this design, named for the download: both halves' cases and bottoms (the left mirrored), the tenting base and stand
+function pieces(): { name: string; mesh: Mesh; left?: boolean }[] {
+  if (!S.last) return [];
+  const L = S.last.left ?? S.last, one = whole();
+  if (S.p.mode === 'box') return [{ name: 'case', mesh: S.last.body }, { name: S.p.lid === 'slide' ? 'lid' : 'bottom', mesh: S.last.bottom }];
+  return [
+    ...(one ? [{ name: 'case', mesh: S.last.body }, { name: 'bottom', mesh: S.last.bottom }] : [{ name: 'case_right', mesh: S.last.body }, { name: 'case_left', mesh: L.body, left: true }, { name: 'bottom_right', mesh: S.last.bottom }, { name: 'bottom_left', mesh: L.bottom, left: true }]),
+    ...(S.last.tentBase ? [{ name: one ? 'tent_base' : 'tent_base_right', mesh: S.last.tentBase }, ...(one ? [] : [{ name: 'tent_base_left', mesh: L.tentBase ?? S.last.tentBase, left: true }]), { name: one ? 'stand_and_pins' : 'stand_and_pins_print_two', mesh: S.last.stand! }] : []),
+  ];
+}
+// each piece's STL read back and checked (pack.ts), shown in the export step: only while it is open, a keyboard's case is 50k faces
+const checksEl = $('#checks'), exporting = () => document.body.dataset.step === 'export';
+let checked: Check[] = [];
+function inspect() {
+  checked = pieces().map(p => check(`${p.name}.stl`, stl(p.mesh, !!p.left)));
+  checksEl.replaceChildren(...checked.map(c => {
+    const li = Object.assign(document.createElement('li'), { className: c.ok ? '' : 'bad' });
+    li.append(`${c.name}: ${c.ok ? 'closed and facing out' : c.issues.join('; ')}`, Object.assign(document.createElement('small'), { textContent: `${c.size.join(' × ')} mm, ${c.tris.toLocaleString()} faces, ${(c.volume / 1000).toFixed(1)} cm³` }));
+    return li;
+  }));
+}
+// the bill of materials: the parts as placed, counted, with where each comes from; the screws
+async function billed() { return bom(await Promise.all(parts.map(async q => ({ name: q.name, ...await source(q.src) }))), hardware()); }
+async function showBom() {
+  const rows = await billed();
+  $('#bom tbody').replaceChildren(...rows.map(l => {
+    const tr = document.createElement('tr'), part = l.link ? Object.assign(document.createElement('a'), { href: l.link, target: '_blank', rel: 'noopener', textContent: l.part }) : l.part;
+    for (const c of [String(l.qty), part, l.source]) { const td = document.createElement('td'); td.append(c); tr.append(td); }
+    return tr;
+  }));
+}
+const report = () => { if (!exporting()) return; inspect(); if (S.p.mode === 'box') showBom(); };
+onBuilt.push(report);
+new MutationObserver(report).observe(document.body, { attributes: true, attributeFilter: ['data-step'] });
+const text = (s: string) => new TextEncoder().encode(s);
+$('#bomCsv').onclick = async () => save(text(csv(await billed())).buffer as ArrayBuffer, 'bill_of_materials.csv');
+// the whole thing put together, case, bottom and every part where it sits, in their colours: a GLB for a renderer
+async function assembly() {
+  const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+  const g = new THREE.Group(), mesh = (m: Mesh, color: number, name: string) => Object.assign(new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(m.pos, 3)).setIndex(new THREE.BufferAttribute(m.idx, 1)), new THREE.MeshStandardMaterial({ color, roughness: 0.6 })), { name });
+  for (const p of pieces()) { const m = mesh(p.mesh, p.name === 'case' ? themed('--case') : themed('--bottom'), p.name); m.geometry.computeVertexNormals(); g.add(m); }
+  for (const q of parts) { q.mesh.updateMatrix(); const m = new THREE.Mesh(q.mesh.geometry, q.mesh.material); m.name = q.name; m.applyMatrix4(q.mesh.matrix); g.add(m); }
+  g.rotation.x = -Math.PI / 2;                                                     // glTF is y-up; the design is z-up
+  return await new GLTFExporter().parseAsync(g, { binary: true }) as ArrayBuffer;
+}
+$('#glb').onclick = async () => save(await assembly(), 'assembly.glb');
+// everything for this design as one zip, what the switches keep: STL, a 3MF of every piece, STEP; an enclosure's GLB and bill of materials;
+// a keyboard's QMK wiring map and ZMK shield; the checks; the link that reopens it
+$('#all').onclick = async () => {
   if (!S.last) return;
-  const text = (s: string) => new TextEncoder().encode(s), lines = (id: string) => $<HTMLTextAreaElement>(id).value.split('\n'), L = S.last.left ?? S.last, kb = parts.some(q => q.name.includes('KB2040'));
-  // each piece twice: the STL to print, and a STEP of it in step/ to keep working on in CAD
-  const file = (name: string, m: Parameters<typeof stl>[0], left = false) => [{ name, data: new Uint8Array(stl(m, left)) }, { name: `step/${name.replace(/\.stl$/, '.step')}`, data: new Uint8Array(step(m, left, name.replace(/\.stl$/, ''))) }], one = whole();
-  const extras = [{ name: 'hardware.txt', data: text(hardware() + '\n') }, { name: 'design_link.txt', data: text(location.href + '\n') }];
-  if (S.p.mode === 'box') return save(zip([...file('case.stl', S.last.body), ...file(S.p.lid === 'slide' ? 'lid.stl' : 'bottom.stl', S.last.bottom), ...extras]).buffer as ArrayBuffer, 'enclosure.zip');
-  save(zip([
-    ...(one ? [file('case.stl', S.last.body), file('bottom.stl', S.last.bottom)] : [file('case_right.stl', S.last.body), file('case_left.stl', L.body, true), file('bottom_right.stl', S.last.bottom), file('bottom_left.stl', L.bottom, true)]).flat(),
-    ...(S.last.tentBase ? [file(one ? 'tent_base.stl' : 'tent_base_right.stl', S.last.tentBase), ...(one ? [] : [file('tent_base_left.stl', L.tentBase ?? S.last.tentBase, true)]), file(one ? 'stand_and_pins.stl' : 'stand_and_pins_print_two.stl', S.last.stand!)].flat() : []),
-    { name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, kb, one), null, 2)) },
-    ...(one ? [] : zmkShield(S.last.keys, [lines('#legends'), lines('#legendsLeft')], parts.some(q => q.name.includes('ItsyBitsy')) ? 'itsybitsy' : 'feather').map(f => ({ name: 'zmk/' + f.name, data: text(f.text) }))),   // ponytail: the ZMK shield is written for two halves; a one-piece one when someone asks
-    ...extras,
-  ]).buffer as ArrayBuffer, 'shellsmith.zip');
+  const want = (k: string) => document.querySelector<HTMLInputElement>(`[data-pack="${k}"]`)!.checked, ps = pieces(), one = whole(), box = S.p.mode === 'box';
+  const lines = (id: string) => $<HTMLTextAreaElement>(id).value.split('\n'), kb = parts.some(q => q.name.includes('KB2040'));
+  inspect();
+  const report = checked.map(c => `${c.ok ? 'ok  ' : 'BAD '} ${c.name}  ${c.size.join(' x ')} mm  ${c.tris} faces  ${c.volume} mm3${c.issues.length ? '\n     ' + c.issues.join('\n     ') : ''}`).join('\n');
+  const rows = box && want('bom') ? await billed() : [], note = $('#powerNote').textContent?.trim();
+  const readme = [`# ${box ? 'Enclosure' : 'Keyboard case'} from shellsmith`, '', `Open it again: ${location.href}`, '',
+    ...(note && box ? ['## How it goes together', '', note, ''] : []),
+    ...(rows.length ? ['## Bill of materials', '', '| Qty | Part | From |', '| ---: | --- | --- |', ...rows.map(l => `| ${l.qty} | ${l.link ? `[${l.part}](${l.link})` : l.part} | ${l.source} |`), ''] : []),
+    '## Hardware', '', hardware(), '', '## Checked', '', 'Every STL read back: closed (each edge on two faces), facing out, no empty faces, fits a 256 mm bed.', '', '```', report, '```', ''].join('\n');
+  const files = [
+    ...(want('stl') ? ps.map(p => ({ name: `${p.name}.stl`, data: new Uint8Array(stl(p.mesh, !!p.left)) })) : []),
+    ...(want('3mf') ? [{ name: `${box ? 'enclosure' : 'shellsmith'}.3mf`, data: threeMf(ps.map(p => ({ name: p.name, mesh: p.left ? mirror(p.mesh) : p.mesh }))) }] : []),
+    ...(want('step') ? ps.map(p => ({ name: `step/${p.name}.step`, data: new Uint8Array(step(p.mesh, !!p.left, p.name)) })) : []),
+    ...(box && want('glb') ? [{ name: 'assembly.glb', data: new Uint8Array(await assembly()) }] : []),
+    ...(rows.length ? [{ name: 'bill_of_materials.csv', data: text(csv(rows)) }] : []),
+    ...(box ? [] : [{ name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, kb, one), null, 2)) },
+      ...(one ? [] : zmkShield(S.last.keys, [lines('#legends'), lines('#legendsLeft')], parts.some(q => q.name.includes('ItsyBitsy')) ? 'itsybitsy' : 'feather').map(f => ({ name: 'zmk/' + f.name, data: text(f.text) })))]),   // ponytail: the ZMK shield is written for two halves; a one-piece one when someone asks
+    { name: 'README.md', data: text(readme) }, { name: 'checks.txt', data: text(report + '\n') }, { name: 'hardware.txt', data: text(hardware() + '\n') }, { name: 'design_link.txt', data: text(location.href + '\n') },
+  ];
+  save(zip(files).buffer as ArrayBuffer, box ? 'enclosure.zip' : 'shellsmith.zip');
 };
 
 // a first visit with no design in its link opens on a board people know, not a blank fitted layout (no parts: they are fetched only when asked for)

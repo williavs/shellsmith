@@ -41,6 +41,19 @@
   input[type=range]:active::-webkit-slider-thumb { box-shadow: var(--in-sm); cursor: grabbing; }
   input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--base); box-shadow: var(--up-sm); }
   input:disabled { opacity: .4; }
+  .pack h3 { font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+  .pack > h3:first-child { margin-top: 0; }
+  .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+  .checks li { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; }
+  .checks li::before { content: '✓'; color: var(--accent-deep); font-weight: 600; }
+  .checks li.bad::before { content: '✕'; color: #b3261e; }
+  .checks li small { grid-column: 2; color: var(--dim); }
+  .bom { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .bom th { text-align: left; font-weight: 600; padding: 4px 6px 4px 0; }
+  .bom td { padding: 4px 6px 4px 0; vertical-align: top; }
+  .bom td:first-child { text-align: right; width: 2.5em; padding-right: 10px; }
+  .bom a { color: var(--accent-deep); }
+  .pack .note { color: var(--dim); font-size: 13px; margin: 0 0 6px; }
   input[type=checkbox]:not([role=switch]) { accent-color: var(--accent-deep); width: 18px; height: 18px; }
   /* on / off: a recessed track, a raised knob that turns accent when on */
   input[role=switch] { -webkit-appearance: none; appearance: none; flex: none; width: 52px; height: 30px; margin: 0; border-radius: 15px; box-shadow: var(--in); position: relative; cursor: pointer; }
@@ -297,6 +310,22 @@
       <button id="all" class="primary" title="Every piece to print (with a STEP of each in step/, for CAD), the QMK wiring map, a ZMK shield for the wireless kits (not compiled: see its README) and the link to this design, in one zip">Download everything (.zip)</button>
       <p>New printer or filament? Print the fit coupon first and set <i>Printer (fit)</i> by how the peg goes in.</p>
       <div class="row"><button id="coupon" title="A peg and four holes, press / snug / slide / free (1 to 4 notches). Push the peg into each: all too tight, raise Printer (fit); all too loose, lower it">Fit coupon (.stl)</button></div>
+      <div class="group pack">
+        <h3>In the download</h3>
+        <label class="set"><span>STL, to print</span><input type="checkbox" role="switch" data-pack="stl" checked></label>
+        <label class="set"><span>3MF, every piece on one plate</span><input type="checkbox" role="switch" data-pack="3mf" checked></label>
+        <label class="set"><span>STEP, for CAD</span><input type="checkbox" role="switch" data-pack="step" checked></label>
+        <label class="set" data-only="box"><span>GLB, put together with its parts, for renders</span><input type="checkbox" role="switch" data-pack="glb" checked></label>
+        <label class="set" data-only="box"><span>Bill of materials and how it goes together</span><input type="checkbox" role="switch" data-pack="bom" checked></label>
+        <h3>Checked</h3>
+        <p class="note">Each file read back the way a slicer or renderer reads it: closed, facing out, no empty faces, fits a 256 mm bed.</p>
+        <ul id="checks" class="checks" aria-live="polite"></ul>
+        <div data-only="box">
+          <h3>Bill of materials</h3>
+          <table id="bom" class="bom"><thead><tr><th>Qty</th><th>Part</th><th>From</th></tr></thead><tbody></tbody></table>
+          <div class="row"><button id="bomCsv">Bill of materials (.csv)</button><button id="glb" title="The case, its bottom and every part in place, in their colours: for Blender, KeyShot or a web viewer">Assembly (.glb)</button></div>
+        </div>
+      </div>
       <details class="group"><summary>Single files</summary>
         <div class="field"><span>Format</span><select id="format" hidden><option value="stl">STL</option><option value="step">STEP</option></select></div>
         <p>STL to print. STEP (mesh faces) for CAD: features can be added, fillets and holes are not resizable.</p>

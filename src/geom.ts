@@ -230,6 +230,9 @@ export const mesh = (s: Manifold, warn?: string[]): Mesh => {
     g = (keep.length === pieces.length ? read : keep.reduce((a, b) => { const c = a.add(b); junk.push(c); return c; })).getMesh();
   }
   if (!clean) warn?.push('The case has a sliver no read could drop: a slicer may see it as a part of its own.');
+  // needles manifold leaves (three points on a line: a face of no area) collapsed, within 0.1 µm: a renderer or a strict slicer counts them as faults
+  const tidy = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts })).simplify(1e-4);
+  junk.push(tidy); g = tidy.getMesh();
   for (const p of new Set(junk)) p.delete();
   return { pos: g.vertProperties.slice(), idx: g.triVerts.slice() };
 };

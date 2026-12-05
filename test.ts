@@ -19,6 +19,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { matrix, qmkInfo } from './src/wiring.ts';
 import { zmkShield, zmkTransform } from './src/zmk.ts';
 import { zip } from './src/zip.ts';
+import { stl } from './src/stl.ts';
+import { bom, check as checkFile, csv, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
 import { CLEAR, hullOf, openings } from './src/openings.ts';
 
@@ -308,6 +310,21 @@ writeFileSync(join(dir, 'k.zip'), zip([{ name: 'a.txt', data: words }, { name: '
 execFileSync('unzip', ['-q', join(dir, 'k.zip'), '-d', dir]);
 assert.deepEqual([...readFileSync(join(dir, 'a.txt'))], [...words]); assert.equal(readFileSync(join(dir, 'case.stl')).length, 1000);
 console.log('ok  zip: unzip reads both files back');
+{ // the export check reads each STL back: a real enclosure's pieces pass; one face taken out is an open edge; the 3MF unzips to both pieces
+  const e = box(m, { ...DEFAULTS, mode: 'box' }, []), fine = [e.body, e.bottom].map((mesh, i) => checkFile(`p${i}`, stl(mesh, false)));
+  for (const c of fine) assert.ok(c.ok, `${c.name}: ${c.issues.join('; ')}`);
+  assert.ok(checkFile('l', stl(e.body, true)).ok, 'the mirrored piece fails its check');
+  const holed = checkFile('h', stl({ pos: e.body.pos, idx: e.body.idx.slice(3) }, false));
+  assert.ok(!holed.ok && holed.issues.some(i => /not watertight/.test(i)), 'a missing face is not caught');
+  assert.ok(!checkFile('big', stl(e.body, false), [20, 20, 20]).ok, 'a piece too big for the bed is not caught');
+  writeFileSync(join(dir, 'p.3mf'), threeMf([{ name: 'case', mesh: e.body }, { name: 'bottom', mesh: e.bottom }]));
+  execFileSync('unzip', ['-q', '-o', join(dir, 'p.3mf'), '-d', join(dir, '3mf')]);
+  const model = readFileSync(join(dir, '3mf', '3D', '3dmodel.model'), 'utf8');
+  assert.equal(model.match(/<object /g)?.length, 2); assert.equal(model.match(/<triangle /g)?.length, (e.body.idx.length + e.bottom.idx.length) / 3);
+  const b = bom([{ name: '3178 Feather M0 RFM95', from: 'Adafruit CAD parts' }, { name: '3178 Feather M0 RFM95', from: 'Adafruit CAD parts' }, { name: 'x, "y"', from: 'KiCad' }], '4 × M2 × 6 mm screws');
+  assert.deepEqual(b.map(l => l.qty), [2, 1, 4]); assert.equal(b[0].link, 'https://www.adafruit.com/product/3178');
+  assert.ok(csv(b).includes('"x, ""y"""'), 'a comma in a part name breaks the CSV');
+  console.log(`ok  export: every piece read back is watertight and outward (${fine.map(c => c.tris).join(' + ')} faces), a hole is caught, the 3MF and BOM hold every piece and part`); }
 // a board's controller and jack: every flat board has a seat for both; one that is NOT under the keys on purpose stands clear of every switch
 for (const id of Object.keys(PRESETS)) {
   const at = layout(m, { ...BOARD, preset: id }), mcu = seat(id, PRESETS[id].keys, at, DEFAULTS.pitch, 'mcu'), jack = seat(id, PRESETS[id].keys, at, DEFAULTS.pitch, 'jack');
