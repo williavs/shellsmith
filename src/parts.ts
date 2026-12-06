@@ -30,13 +30,13 @@ let ids = 0;
 type Read = { pos: Float32Array; idx: Uint32Array; color: Float32Array } | undefined;
 let occt: Worker | undefined, asks = 0;
 const answers = new Map<number, (r: Read) => void>(), shelved = new Map<string, Promise<Read>>();
-const read = async (file: File) => {
+const read = async (file: File, only?: string) => {
   const bytes = await file.arrayBuffer();
   occt ??= Object.assign(new Worker(new URL('./occt.ts', import.meta.url), { type: 'module' }), {
     onmessage: (e: MessageEvent) => { answers.get(e.data.id)?.(e.data.pos && e.data); answers.delete(e.data.id); },
     onerror: () => { answers.forEach(r => r(undefined)); answers.clear(); occt?.terminate(); occt = undefined; },   // it died (out of memory): what it held reads as failed
   });
-  return new Promise<Read>(r => { answers.set(++asks, r); occt!.postMessage({ id: asks, bytes }, [bytes]); });
+  return new Promise<Read>(r => { answers.set(++asks, r); occt!.postMessage({ id: asks, bytes, only }, [bytes]); });
 };
 
 /** A read part as it is placed: centred, lying flat (thinnest way up). A copy each time: centring and turning change it */
@@ -270,6 +270,8 @@ const DEVICES: [string, string, string, string][] = [
   ['Seeed XIAO (SAMD21, RP2040, nRF52840, ESP32-C3 / S3 outline)', R + 'GEIGEIGEIST/TOTEM/main/PCB/totem_0-3/TOTEM3D/xiao-ble-tht.step', '17.8 × 4.3 × 22.5', 'GEIGEIGEIST/TOTEM (CERN-OHL-P v2)'],
   ['Seeed XIAO ESP32S3 Plus', M + 'Lambosaurus/KicadLib/main/Step/assembly/XIAO_ESP32S3_Plus.step', '22.6 × 4.4 × 17.8', 'Lambosaurus/KicadLib (MIT)'],
   ['ESP32-C6-DevKitC-1', M + 'Lambosaurus/KicadLib/main/Step/assembly/ESP32-C6-DEVKITC-1-N8.step', '25.4 × 18.5 × 58.2', 'Lambosaurus/KicadLib (MIT)'],
+  // the CYD drawn inside Havenview's case for it: only its board is kept
+  ['Cheap Yellow Display (CYD) ESP32-2432S028R, classic 2.8in', R + 'witnessmenow/ESP32-Cheap-Yellow-Display/main/3dModels/Havenview_CYD_CAD/Cheap%20Yellow%20Display%20v16.step#Display', '86.6 × 50 × 9.8', 'witnessmenow/ESP32-Cheap-Yellow-Display (MIT), drawn by Havenview'],
   ['Rotary encoder (EC11-style)', R + 'FreeCAD/FreeCAD-library/master/Electronics%20Parts/Rotatory%20encoders/rotatory-encoder.step', '15 × 12.2 × 20.3', 'FreeCAD-library, by obijuan (CC BY 3.0)'],
 ];
 const shelf = new Map<string, string>(), FROM = ['Yours', 'Adafruit CAD Parts (MIT)', 'KiCad 3D library (CC BY-SA 4.0)'];
@@ -291,7 +293,8 @@ export async function source(src = ''): Promise<{ from: string; link?: string }>
 }
 /** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
 export function reading(name: string): Promise<Read> {
-  const got = shelved.get(name) ?? fetch(shelf.get(name)!).then(async r => r.ok ? read(new File([await r.blob()], `${name}.step`)) : undefined);
+  const [url, only] = shelf.get(name)!.split('#');                          // file.step#Body: only that body of it
+  const got = shelved.get(name) ?? fetch(url).then(async r => r.ok ? read(new File([await r.blob()], `${name}.step`), only && decodeURIComponent(only)) : undefined);
   shelved.delete(name); shelved.set(name, got.then(r => r ?? (shelved.delete(name), r), e => { shelved.delete(name); throw e; }));   // a failure is not kept: it is tried again next time
   if (shelved.size > 20) shelved.delete(shelved.keys().next().value!);
   return shelved.get(name)!;
