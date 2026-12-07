@@ -50,7 +50,7 @@ export function toGeo(res: NonNullable<Read>, lie = true) {
   return geo.computeBoundingBox(), geo;
 }
 async function addStep(name: string, reading: Promise<Read>, opt: Spot = {}) {
-  stat.textContent = `Reading ${name}…`;
+  stat.textContent = `Reading ${label(name.replace(/\.(step|stp)$/i, ''))}…`;
   const res = await reading;
   if (!res) { warn.textContent = `${name} did not read as a STEP file.`; return; }
   const geo = toGeo(res);
@@ -168,7 +168,7 @@ const WAS: Record<string, string> = {
 /** A tactile switch, standing up through the top: its plunger is its stem, from the top of its body */
 export const button = async (name: string, at?: number[], side = 0) => {
   await stock();
-  stat.textContent = `Fetching ${name}…`;
+  stat.textContent = `Fetching ${label(name)}…`;
   const res = await reading(name);
   if (!res) { warn.textContent = `${name} did not read as a STEP file.`; return; }
   const geo = toGeo(res, false);
@@ -306,7 +306,7 @@ export async function fromShelf(name: string, opt: Spot = {}) {
   if (name in STAND_INS) { await first; const geo = standIn(name); geo.computeBoundingBox(); return place(name, new THREE.Mesh(geo, boxPaint), { ...opt, src: name }); }
   const url = shelf.get(name);
   if (!url) { stat.textContent = `${label(name)} is not on the shelf any more, so it was left out.`; return; }   // an old link naming a part since taken off (or one of your own, on another machine): say so
-  stat.textContent = `Fetching ${name}…`;
+  stat.textContent = `Fetching ${label(name)}…`;
   await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
 for (const [was, port, ...at] of saved) { const src = WAS[was] ?? was; Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : Object.hasOwn(TACTS, src) ? button(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] }); }   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from

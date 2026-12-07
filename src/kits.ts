@@ -5,7 +5,7 @@ import { onBuilt, rebuild, settled } from './build';
 import { seat, seated } from './hardware';
 import { fromShelf, pcbJack, PCB_JACK, select } from './parts';
 import { PRESETS } from './boards';
-import { onPcb } from './geom';
+import { label, onPcb } from './geom';
 import { $, S, parts, whole } from './state';
 import { arrange } from './spot';
 import { segment } from './ui';
@@ -66,6 +66,10 @@ export function fillKits() { pick.replaceChildren(new Option('Add power…'), ..
 /** Put a setup in, in place of the last one. On a board, the controller and jack take the board's own seats; everything else finds room.
  *  Setups queue: one asked for while another is still fetching its parts runs after it (and replaces it), so they never interleave. */
 let queue = Promise.resolve();
+// the card over the model while a build's or setup's parts come in, one at a time (a big STEP takes seconds to fetch and read): which, how many done
+const card = $('#loading'), bar = card.querySelector('progress')!;
+const loading = (what: string, i: number, n: number, shelf: string) => { card.hidden = false; card.querySelector('span')!.textContent = `${what.replace(/ \(.*\)$/, '')}: ${label(shelf)}, part ${i + 1} of ${n}`; bar.value = i / n; };
+const loaded = () => { card.hidden = true; };
 // a setup that fails says so and the queue goes on: chained onto a rejection, every later pick would silently do nothing
 export const setup = (name: string) => (queue = queue.then(() => put(name)).then(() => select()).catch(   // a setup is put in whole: nothing left in hand
   e => { note.textContent = `Could not put in ${name}: ${e}`; console.error(e); }));
@@ -75,11 +79,12 @@ async function put(name: string) {
   for (const q of [...parts]) if (q.src && KIT_PARTS.has(q.src)) q.drop();           // a setup replaces the last one: two controllers in one case is never what was meant
   rebuild(); await settled();                                                        // the seats are measured from the keys as they are now
   note.textContent = kit.note + (id ? { pcb: ' The controller and jack sit where this board\u2019s own PCB has them.', usual: ' This board has no open PCB file to measure, so the controller and jack sit in the commonest arrangement: beside the top of the inner column, both out the back.', under: ' This board\u2019s keys sit in wells, so the parts go under them.', one: ' A one-piece board has no inner edge to put it beside: the controller goes behind the top row (under it, where the case is tall enough), USB out the back.' }[seated(id)] : '');
-  for (const [shelf, port, role, behind] of kit.parts) {                           // one at a time: each finds its spot beside the last
+  try { for (const [i, [shelf, port, role, behind]] of kit.parts.entries()) {      // one at a time: each finds its spot beside the last
+    loading(`Putting in ${name}`, i, kit.parts.length, shelf);
     const to = id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.keys, S.p.pitch, role), role) : undefined;
     // on its own PCB the jack is the board's: the panel-mount one is 27.6 long, reaches under the inner keys and would hang below the board
     if (role === 'jack' && to && onPcb(S.p)) await pcbJack({ port, to }); else await fromShelf(shelf, { ...(port === undefined ? {} : { port }), behind, to });
-  }
+  } } finally { loaded(); }
 }
 /** On its own PCB a controller stands 2.5 over the board on low sockets and a jack sits on it: the seat's 4th number (spot.ts). */
 const onBoard = (to: number[] | undefined, role: string) => to && onPcb(S.p) ? [...to, role === 'mcu' ? 2.5 : 0] : to;
@@ -154,7 +159,8 @@ async function putBuild(name: string) {
   for (const q of [...parts]) q.drop();
   rebuild(); await settled();
   const made: (typeof parts)[number][] = [];
-  for (const [shelf, port, on, gap = 0, flush, flip] of b.parts) {
+  try { for (const [i, [shelf, port, on, gap = 0, flush, flip]] of b.parts.entries()) {
+    loading(`Putting in ${name}`, i, b.parts.length, shelf);
     const n = parts.length;
     await fromShelf(shelf, port === undefined ? {} : { port });
     if (parts.length === n) throw new Error(`${shelf} did not load`);                // fail loud: a build missing a part is not that build
@@ -175,7 +181,7 @@ async function putBuild(name: string) {
       }
     }
     made.push(q);
-  }
+  } } finally { loaded(); }
   arrange();
   const shape = $<HTMLSelectElement>('#shape');                                    // a device reads as a box, not a case hugging each board
   if (S.p.shape !== 'box') { shape.value = 'box'; shape.dispatchEvent(new Event('change')); }

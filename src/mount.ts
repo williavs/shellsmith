@@ -7,7 +7,7 @@ import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { label, type Part } from './geom.ts';
 import { fit } from './fit.ts';
 import { CLEAR, faceUp, hullOf } from './openings.ts';
-import { SCREWS } from './screws.ts';
+import { SCREWS, within } from './screws.ts';
 
 const OUT = [-2, -3, -7, -8];                                                    // openings out through a wall (spot.ts OUT)
 
@@ -63,8 +63,15 @@ export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: numb
       continue;
     }
     if (held.has(i)) continue;                                                     // on standoffs through its own holes instead
-    // a pillar under each corner, 2 mm in, up to the part's underside right there (a header's pins hang lower than its board's corner)
-    for (const [x, y] of [[b.min[0] + 2, b.min[1] + 2], [b.max[0] - 2, b.min[1] + 2], [b.max[0] - 2, b.max[1] - 2], [b.min[0] + 2, b.max[1] - 2]]) {
+    // a pillar under each corner of its outline seen from above, 2 mm in, up to the part's underside right there (a header's pins hang lower
+    // than its board's corner): out from its middle toward each corner of its box, as far as its outline goes (a ring's is its rim, not its box's corner)
+    const rings = hullOf(m, q).project().toPolygons() as [number, number][][], mid = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2];
+    for (const [x, y] of [[b.min[0], b.min[1]], [b.max[0], b.min[1]], [b.max[0], b.max[1]], [b.min[0], b.max[1]]].map(([cx, cy]) => {
+      const len = Math.hypot(cx - mid[0], cy - mid[1]), at = (t: number) => [mid[0] + (cx - mid[0]) * t / len, mid[1] + (cy - mid[1]) * t / len];
+      let t = len;
+      while (t > 0 && !within(rings, ...(at(t) as [number, number]))) t -= 0.25;
+      return at(Math.max(0, t - 2));
+    })) {
       const w = [q.matrix[0] * x + q.matrix[4] * y + q.matrix[12], q.matrix[1] * x + q.matrix[5] * y + q.matrix[13]];
       const at = hull.intersect(M.cube([0.5, 0.5, 400], true).translate([w[0], w[1], 0]));
       if (at.isEmpty()) continue;
