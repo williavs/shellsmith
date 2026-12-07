@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SWITCHES, label } from './geom';
 import { onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, type Placed, type Spot } from './state';
-import { glassOf, run, wants } from './kind';
+import { glassOf, holesOf, run, wants } from './kind';
 import { OUT, arrange, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
@@ -70,7 +70,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, glass: geo.index ? glassOf(geo) : undefined, under: underside(geo), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
+  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, glass: geo.index ? glassOf(geo) : undefined, holes: holesOf(geo), under: underside(geo), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
     drop: () => { select(); plate.remove(mesh); geo.dispose(); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys

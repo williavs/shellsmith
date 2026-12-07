@@ -13,7 +13,7 @@ import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
-import { wants } from './src/kind.ts';
+import { holesOf, wants } from './src/kind.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { matrix, qmkInfo } from './src/wiring.ts';
@@ -76,6 +76,19 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
   const inCorner = ([x, y]: number[]) => Math.min(x - min[0], max[0] - x) < reach && Math.min(y - min[1], max[1] - y) < reach;
   assert.ok(r.screws.length === 4 && r.screws.every(inCorner) && new Set(r.screws.map(([x, y]) => `${x > 0}${y > 0}`)).size === 4, `a box's screws are not in its four corners: ${JSON.stringify(r.screws)}`);
   console.log('ok  a box puts its screws in its four corners'); }
+// a board's own mounting holes are read off its shape, and an enclosure stands it on a standoff under each, tapped for the screw that size
+// takes (a Feather: 2.5 mm holes 45.72 x 17.78 apart, M2.5), standing on the bottom plate as part of it
+{ const holes = [-1, 1].flatMap(x => [-1, 1].map(y => [x * 22.86, y * 8.89]));
+  const board = m.Manifold.cube([50.8, 22.9, 1.6], true).subtract(m.Manifold.union(holes.map(([x, y]) => m.Manifold.cylinder(4, 1.25, 1.25, 32, true).translate([x, y, 0])))).getMesh();
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(board.vertProperties.slice(), 3)).setIndex(new THREE.BufferAttribute(board.triVerts.slice(), 1));
+  const h = holesOf(geo), got = Array.from({ length: h.length / 5 }, (_, i) => [...h.slice(5 * i, 5 * i + 5)].map(v => +v.toFixed(2)));
+  assert.equal(got.length, 4, `the board's 4 holes were read as ${JSON.stringify(got)}`);
+  assert.ok(got.every(([x, y, d, lo, hi]) => holes.some(([a, b]) => Math.abs(a - x) < 0.01 && Math.abs(b - y) < 0.01) && Math.abs(d - 2.5) < 0.01 && lo === -0.8 && hi === 0.8), `holes misread: ${JSON.stringify(got)}`);
+  const p = { ...DEFAULTS, mode: 'box', shape: 'box', lid: 'screws', screws: 4 } as typeof DEFAULTS;
+  const r = box(m, p, [{ id: 1, name: 'feather', points: board.vertProperties.slice(), holes: h, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 6, 1] }]);
+  assert.deepEqual(r.standoffs.map(s => s.size), ['m25', 'm25', 'm25', 'm25'], `the Feather's standoffs: ${JSON.stringify(r.standoffs)}`);
+  assert.deepEqual(r.warn, [], 'a board on standoffs builds clean');
+  console.log('ok  a board stands on standoffs through its own mounting holes'); }
 // a keyboard's case is built once: no screw spot that gets an ear and then finds no wall (a tented Corne struck two and was built 3 times)
 { const r = build(m, { ...DEFAULTS, thumbX: 0, thumbY: 0, thumbRot: 0, preset: 'crkbd/rev1', tent: 14 }, []);
   assert.ok(r.passes === 1 && r.screws.length === 7, `a tented Corne was built ${r.passes} times, ${r.screws.length} screws`);

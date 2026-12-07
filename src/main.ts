@@ -67,7 +67,13 @@ fillKits();
 // a board whose PCB file matched can be built on it (pcbs.ts)
 sync.push(() => { $('#wiredBox').hidden = !PCBS[S.p.preset]; });
 // what to buy for the bottom plate: said where the size is picked, and written into the zip
-const hardware = () => S.last?.screws.length && S.last.reach ? `${S.last.screws.length * (whole() ? 1 : 2)} × ${buy(SCREWS[S.p.screw], S.last.reach, !!S.p.insert)}` : 'No screws.';
+const plate = () => S.last?.screws.length && S.last.reach ? `${S.last.screws.length * (whole() ? 1 : 2)} × ${buy(SCREWS[S.p.screw], S.last.reach, !!S.p.insert)}` : '';
+// the boards' own screws, down through each mounting hole into its standoff: per size, the longest stock length the shortest standoff takes
+const boards = () => (['m2', 'm25', 'm3'] as const).flatMap(size => {
+  const ss = (S.last?.standoffs ?? []).filter(s => s.size === size);
+  return ss.length ? [`${ss.length} × ${SCREWS[size].name} × ${[3, 4, 5, 6, 8, 10, 12].filter(l => l <= Math.min(...ss.map(s => s.reach))).pop()} mm pan head screws, down through the boards' mounting holes into their standoffs`] : [];
+});
+const hardware = () => [plate(), ...boards()].filter(Boolean).join('\n') || 'No screws.';
 onBuilt.push(() => { $('#screwNote').textContent = hardware(); });                         // what the build found room for
 
 const preset = $<HTMLSelectElement>('#preset');

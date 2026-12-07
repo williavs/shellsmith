@@ -6,7 +6,7 @@ import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import { label, mesh, type Params, type Part } from './geom.ts';
 import { fit } from './fit.ts';
 import { faceUp, openings } from './openings.ts';
-import { bounds, ceiling, hang, hangs, holders } from './mount.ts';
+import { bounds, ceiling, hang, hangs, holders, standoffs } from './mount.ts';
 import { clip, clipSpots } from './clips.ts';
 import { SCREWS, into, screw, screwSpots } from './screws.ts';
 import { seat } from './seats.ts';
@@ -106,7 +106,10 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
     lid = plate;
   }
   // the hanging parts' holders: rims round them on the ceiling, pillars up from the floor (mount.ts)
-  const hold = holders(m, parts, H, p.tol, !slide, tall(inner).translate([0, 0, -200]), M.union([none, ...hulls, ...fixed]));
+  // a board with mounting holes stands on standoffs through them, screwed down; it needs no seat and no pillars (mount.ts)
+  const room = tall(inner.offset(-0.6, 'Round')).translate([0, 0, -200]), held = standoffs(m, parts, hulls, p.floor, room, M.union([none, ...fixings.map(f => f.room)]));   // a standoff may join the plate's lip: both are the plate
+  warn.push(...held.warn);
+  const hold = holders(m, parts, H, p.tol, !slide, tall(inner).translate([0, 0, -200]), M.union([none, ...hulls, ...fixed]), held.held);
   body = body.add(M.union([none, ...hold.rims]));
   // a display's window dressed in the top face: a recess round it for a clear pane, or a 45 degree bevel. ponytail: for a part facing up only
   const top = slide ? H + 2 * fit('slide', p.tol) + LID : H + p.wall, withPorts = parts.filter(q => q.port);
@@ -121,12 +124,12 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   if (slide) lid = lid.subtract(M.union([none, ...ports]));                   // a display or a grill opens through the lid
 
   // a seat under every held part, and wire clips on the open floor
-  const room = tall(inner.offset(-0.6, 'Round')).translate([0, 0, -200]);
-  const seats = p.cradle ? parts.flatMap((q, i) => q.loose || hangs(q) ? [] : seat(m, q.hull!.boundingBox(), q.matrix, room, M.union([none, ...fixed, ...grown.filter((_, j) => j !== i)]))) : [];
+  const seats = p.cradle ? parts.flatMap((q, i) => q.loose || hangs(q) || held.held.has(i) ? [] : seat(m, q.hull!.boundingBox(), q.matrix, room, M.union([none, ...fixed, ...grown.filter((_, j) => j !== i)]))) : [];
   const clips = p.clips ? clipSpots(inner, CS.union([low, ...seats.map(s => s.project())]), p.clips).map(at => clip(m, at)) : [];
   // only what stands on the floor: a seat under a part stacked on another is a slab between the two boards (that part sits on its headers)
-  const stand = M.union(M.union([none, ...seats, ...clips, ...hold.pillars]).decompose().filter(l => l.boundingBox().min[2] < 0.5));
-  if (slide) body = body.add(stand); else lid = lid.add(stand);             // they stand on the tray's floor, or on the bottom plate
+  const stand = M.union(M.union([none, ...seats, ...clips, ...hold.pillars, ...held.posts]).decompose().filter(l => l.boundingBox().min[2] < 0.5));
+  const taps = M.union([none, ...held.taps]);
+  if (slide) body = body.add(stand).subtract(taps); else lid = lid.add(stand).subtract(taps);             // they stand on the tray's floor, or on the bottom plate
 
   // crumbs under 1 % of a piece (slivers a cut leaves beside a socket) are dropped; anything bigger is a real problem and is said
   const one = (s: Manifold, what: string) => {
@@ -138,5 +141,5 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   parts.forEach((q, i) => { if (hulls[i].boundingBox().min[2] < -0.01) warn.push(`${label(q.name)} is below the floor.`); });
   const bb = body.boundingBox(), I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
-  return { body: mesh(body, warn), bottom: mesh(lid, warn), plate: I, keys: [], warn, screws: fixings.map(f => f.at), ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
+  return { body: mesh(body, warn), bottom: mesh(lid, warn), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
 }

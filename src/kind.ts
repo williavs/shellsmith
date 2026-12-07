@@ -90,3 +90,40 @@ function nose(geo: THREE.BufferGeometry) {
   const [far, port] = [[long, 1, -2], [long, -1, -3], [1 - long, 1, -7], [1 - long, -1, -8]].map(([axis, sign, port]) => [run(geo, axis, sign, ([across]) => across < 0.8), port]).sort((a, b) => b[0] - a[0])[0];
   return far < 0.5 ? -3 : port;
 }
+/** A board's mounting holes, read off its shape: [x, y, diameter, low z, high z] each, in its own frame. The board is one of the flat faces with
+ *  the most area facing straight up or down (a display's glass outdoes its board's), the biggest that has two holes or more; a hole is a round
+ *  loop inside that face's outline, its drill (the wall's narrowest) 1.8 to 3.6 mm across (M2 to M3: a header pin's 1 mm hole is not one),
+ *  its low and high z where the wall ends, the board's two faces. A part drawn without its holes has none */
+export function holesOf(geo: THREE.BufferGeometry) {
+  const p = geo.attributes.position.array, idx = geo.index, area = new Map<number, number>(), keys: number[] = [];
+  if (!idx) return new Float32Array();
+  const plane = (t: number) => { const [a, b, c] = [0, 1, 2].map(k => 3 * idx.getX(t + k)); const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    const nz = ux * vy - uy * vx, l = Math.hypot(nz, uy * vz - uz * vy, uz * vx - ux * vz);
+    return l && Math.abs(nz) / l > 0.999 ? { key: Math.sign(nz) * (Math.round(p[a + 2] * 100) + 1e6), area: l / 2 } : undefined; };
+  for (let t = 0; t < idx.count; t += 3) { const f = plane(t); keys.push(f?.key ?? 0); if (f) area.set(f.key, (area.get(f.key) ?? 0) + f.area); }
+  const key = (i: number) => `${Math.round(p[3 * i] * 1e3)},${Math.round(p[3 * i + 1] * 1e3)}`;
+  for (const [best] of [...area].sort((a, b) => b[1] - a[1]).slice(0, 6)) {
+    // its outline's edges (on one triangle only), by position: each face of the file is its own mesh, so a shared edge is not a shared index
+    const edges = new Map<string, number>(), next = new Map<string, string[]>(), out: number[] = [];
+    for (let t = 0; t < idx.count; t += 3) if (keys[t / 3] === best) for (const [u, v] of [[0, 1], [1, 2], [2, 0]]) { const e = [key(idx.getX(t + u)), key(idx.getX(t + v))].sort().join('|'); edges.set(e, (edges.get(e) ?? 0) + 1); }
+    for (const [e, n] of edges) if (n === 1) { const [u, v] = e.split('|'); (next.get(u) ?? next.set(u, []).get(u)!).push(v); (next.get(v) ?? next.set(v, []).get(v)!).push(u); }
+    const seen = new Set<string>(), z = (Math.abs(best) - 1e6) / 100, side = Math.sign(best);
+    for (const start of next.keys()) {
+      if (seen.has(start)) continue;
+      const todo = [start], xs: number[] = [], ys: number[] = [];
+      while (todo.length) { const u = todo.pop()!; if (seen.has(u)) continue; seen.add(u); const [x, y] = u.split(',').map(v => +v / 1e3); xs.push(x); ys.push(y); todo.push(...next.get(u)!); }
+      const d = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys), cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+      if (d > 6 || Math.abs(d - h) > 0.15 || xs.length < 8) continue;
+      // the hole's wall runs from this face through the board: the furthest its points reach the other way, within 3 mm (a board is 0.8 to 2.4).
+      // Its drill is where that wall is narrowest: a pad drawn round it leaves the face's loop the pad's size (a CYD's: 5 mm round a 3 mm drill)
+      let far = z, r = d / 2;
+      for (let i = 0; i < p.length; i += 3) {
+        const at = Math.hypot(p[i] - cx, p[i + 1] - cy), into = side * (z - p[i + 2]);
+        if (at < d / 2 + 0.01 && into > 0.05 && into < 3) { r = Math.min(r, at); if (into > side * (z - far)) far = p[i + 2]; }
+      }
+      if (far !== z && 2 * r >= 1.8 && 2 * r <= 3.6) out.push(cx, cy, 2 * r, Math.min(z, far), Math.max(z, far));
+    }
+    if (out.length >= 10) return new Float32Array(out);
+  }
+  return new Float32Array();
+}

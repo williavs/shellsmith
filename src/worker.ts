@@ -7,7 +7,7 @@ import { coupon } from './coupon';
 import { mark, release, track } from './gc';
 
 const ready = Module({ locateFile: () => wasm }).then(m => (m.setup(), track(m), m));
-const hulls = new Map<number, Part['hull']>(), points = new Map<number, Pick<Part, 'points' | 'glass'>>();   // a part's points come once (build.ts sent): kept, as its hull is
+const hulls = new Map<number, Part['hull']>(), points = new Map<number, Pick<Part, 'points' | 'glass' | 'holes'>>();   // a part's points come once (build.ts sent): kept, as its hull is
 
 type Ask = { coupon?: number; n: number; p: Params; parts: Part[]; caps?: Parameters<typeof keycaps>[2]; blanks?: Parameters<typeof keycaps>[1] };
 onmessage = async (e: MessageEvent<Ask>) => {
@@ -20,7 +20,7 @@ async function answer(d: Ask) {
   if (d.caps) { const { body, ink } = keycaps(await ready, d.blanks!, d.caps); postMessage({ printed: { body, ink } }); return; }
   const { n, p, parts } = d, t = performance.now();
   try {
-    for (const q of parts) { q.hull = hulls.get(q.id); if (q.points.length) points.set(q.id, { points: q.points, glass: q.glass }); else Object.assign(q, points.get(q.id)); }
+    for (const q of parts) { q.hull = hulls.get(q.id); if (q.points.length) points.set(q.id, { points: q.points, glass: q.glass, holes: q.holes }); else Object.assign(q, points.get(q.id)); }
     const m = await ready, half = (not: number) => { const { solid, base, hinged, board, ...r } = build(m, p, parts.filter(q => q.side !== not)); return r; };
     const r = p.mode === 'box' ? (({ solid, base, parts: placed, ...r }) => r)(box(m, p, parts)) : half(2), left = p.mode !== 'box' && parts.some(q => q.side) ? half(1) : undefined;   // an enclosure is one piece, no halves       // the left half is the right one mirrored, unless a part sits in one half only
     for (const q of parts) hulls.set(q.id, q.hull);
