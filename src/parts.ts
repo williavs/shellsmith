@@ -66,6 +66,7 @@ const MOUNTS: Record<string, number[]> = { '3692 TRS Jack': [6.3, 4] };
 function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind }: Spot = {}) {
   const geo = mesh.geometry;
   geo.computeBoundingBox();
+  mesh.rotation.order = 'ZYX';                                       // rotation.z is its turn seen from above, flipped over or not (spot.ts arrange, kits.ts stacks)
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');

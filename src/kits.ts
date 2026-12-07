@@ -121,7 +121,8 @@ pick.onchange = () => { const name = pick.value; pick.selectedIndex = 0; setup(n
 // stacks on (an index into this list), the gap from that part's top, flush: its edge at the end of the part under it that has the socket (a ring
 // over a QT Py: the ring reaches back, the USB still meets the wall)]. ponytail: stack gaps are the usual headers less the part below's tallest
 // socket (a Feather's USB stands 3.3 over its board, its female headers 8.5), not read off any one build
-type Build = { parts: [shelf: string, port?: number, on?: number, gap?: number, flush?: boolean][]; note: string };
+// flip: turned over before it is stacked (a BFF under its QT Py: its parts face away from the QT Py, its battery socket down)
+type Build = { parts: [shelf: string, port?: number, on?: number, gap?: number, flush?: boolean, flip?: boolean][]; note: string };
 const BUILDS: Record<string, Build> = {
   'ESP32 Marauder OG, on a battery': { parts: [['258 1200mAh lipo', 0], ['ESP32 Marauder OG', undefined, 0, 1], ['2090 2.8in TFT Cap Touch', -1, 1, 3], ['4410 Micro Lipo USBC'], ['805 slide switch', -8]],
     note: 'A 1200 mAh battery taped under the Marauder board; on it, a 2.8in ILI9341 touch screen on its header, the screen through the top. The battery plugs into the USB-C charger; the charger’s BAT pad, through the slide switch, to the Marauder’s power-in pad (check your revision’s silkscreen).' },
@@ -137,7 +138,7 @@ const BUILDS: Record<string, Build> = {
     note: 'A Tidbyt-style tile: the 64x32 panel’s face through the top, the case stood on its edge. The Matrix Portal plugs straight onto the HUB75 header in the middle of the panel’s back, too far in for its own USB-C to reach a wall, so power comes in through the USB-C breakout in the wall: its VBUS and GND to the panel’s power lead and to the Portal’s screw terminals (feeding 5 V in there is unverified: check Adafruit’s Matrix Portal S3 guide first). Use a 5 V supply of 2 A or more. To program the Portal, open the case and plug into its own USB-C. The Portal is laid under the panel’s back, so the case is deeper than the real stack (on the panel it sits among the standoffs).' },
   'Keyboard handheld (Feather ESP32-S3, 2in TFT, BlackBerry Q10 keyboard)': { parts: [['258 1200mAh lipo', 0], ['5323 Feather ESP32-S3', undefined, 0, 1], ['4311 2in TFT IPS Display', -1], ['BlackBerry Q10 keyboard', -1], ['805 slide switch', -8]],
     note: 'A 1200 mAh battery taped under the Feather; the 2in screen and the BlackBerry Q10 keyboard (as sold on a breakout, I2C) through the top, the Feather’s USB-C out through the wall. The screen takes 3V, GND and SPI; the keyboard 3V, GND, SDA and SCL. The battery’s red lead through the slide switch to the Feather’s JST socket; the Feather charges it over its USB. The keyboard is arturo182’s model of it (CERN-OHL).' },
-  'Plant monitor (QT Py ESP32-S3, Lipo Charger BFF, 500 mAh)': { parts: [['1578 500mAh battery', 0], ['5397 Lipo Charger BFF', undefined, 0, 1], ['5426 QT Py ESP32-S3', undefined, 1, 1]],
+  'Plant monitor (QT Py ESP32-S3, Lipo Charger BFF, 500 mAh)': { parts: [['1578 500mAh battery', 0], ['5397 Lipo Charger BFF', undefined, 0, 1, false, true], ['5426 QT Py ESP32-S3', undefined, 1, 1.4]],   // 1.4: the header's 2.5 mm spacer between the boards, less the 1.1 the QT Py's diodes hang under its own (5426 STEP)
     note: 'A 500 mAh battery under the Lipo Charger BFF, the QT Py on the BFF (the BFF solders to the QT Py’s back); the battery plugs into the BFF, which charges it over the QT Py’s USB-C, out through the wall. The soil sensor (Adafruit 4026, STEMMA) stays out in the pot: no opening here lets its probe through the case, so its STEMMA QT cable comes in through a hole you add (Hole, 2 mm, on any part, or drill it) to the QT Py’s STEMMA QT socket.' },
   'Meshtastic pocket node (RAK19003 + RAK4631 WisBlock, 500 mAh)': { parts: [['1578 500mAh battery', 0], ['RAK19003 + RAK4631 WisBlock (Meshtastic)', -3, 0, 1], ['Connector Coaxial: SMA_Amphenol_132289_EdgeMount', -2], ['805 slide switch', -8]],
     note: 'A 500 mAh battery taped under the WisBlock; the board’s USB-C out through one end wall, an SMA socket through the other for the antenna, on a u.FL to SMA pigtail from the RAK4631’s LoRa u.FL. Never power the radio up without the antenna on. The battery’s red lead goes through the slide switch to the base board’s battery socket; the board charges it over its USB-C. The board model is from the meshtastic/enclosures repository (CC BY 4.0): its licence is the contributors’ own declaration that the files are theirs to give.' },
@@ -153,15 +154,17 @@ async function putBuild(name: string) {
   for (const q of [...parts]) q.drop();
   rebuild(); await settled();
   const made: (typeof parts)[number][] = [];
-  for (const [shelf, port, on, gap = 0, flush] of b.parts) {
+  for (const [shelf, port, on, gap = 0, flush, flip] of b.parts) {
     const n = parts.length;
     await fromShelf(shelf, port === undefined ? {} : { port });
     if (parts.length === n) throw new Error(`${shelf} did not load`);                // fail loud: a build missing a part is not that build
     const q = parts.at(-1)!, under = on === undefined ? undefined : made[on];
+    if (flip) q.mesh.rotateX(Math.PI);
+    const box = (m: THREE.Mesh) => (m.updateMatrix(), m.geometry.boundingBox!.clone().applyMatrix4(m.matrix));   // as it stands, flipped or not
     if (under) {
       const long = (m: typeof q.mesh) => { const b = m.geometry.boundingBox!; return b.max.x - b.min.x > b.max.y - b.min.y; };
       q.mesh.rotation.z = under.mesh.rotation.z + (long(q.mesh) === long(under.mesh) ? 0 : Math.PI / 2);   // long side over long side: each file has its own axes
-      q.mesh.position.set(under.mesh.position.x, under.mesh.position.y, under.mesh.position.z + under.mesh.geometry.boundingBox!.max.z + gap - q.mesh.geometry.boundingBox!.min.z);
+      q.mesh.position.set(under.mesh.position.x, under.mesh.position.y, q.mesh.position.z + box(under.mesh).max.z + gap - box(q.mesh).min.z);
       if (flush) {
         // the socket's end of the part under it: along its long side, + for end A (-2), - for end B (-3) (spot.ts facing)
         if (under.port !== -2 && under.port !== -3) throw new Error(`${shelf} is flush with a part with no socket at an end`);

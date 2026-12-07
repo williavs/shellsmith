@@ -107,10 +107,10 @@ export function arrange(gap = 3) {
   const cx = (Math.min(...best.at.map(t => t.x - t.w / 2)) + Math.max(...best.at.map(t => t.x + t.w / 2))) / 2, cy = (Math.min(...best.at.map(t => t.y - t.d / 2)) + Math.max(...best.at.map(t => t.y + t.d / 2))) / 2;
   for (const t of best.at) {
     const c = Math.cos(t.turn), sn = Math.sin(t.turn), ms = t.a.members;
-    const floor = Math.min(...ms.map(m => m.q.mesh.position.z + m.q.mesh.geometry.boundingBox!.min.z));    // the stack's lowest part on the 2 mm seat
+    const floor = Math.min(...ms.map(m => boxOf(m.q.mesh).min.z));    // the stack's lowest part on the 2 mm seat
     for (const m of ms) {
       const ox = m.off[0] - t.a.mid[0], oy = m.off[1] - t.a.mid[1];
-      m.q.mesh.rotation.set(0, 0, t.turn + m.rel);
+      m.q.mesh.rotation.z = t.turn + m.rel;                                                                 // a flipped part stays flipped
       m.q.mesh.position.set(t.x - cx + c * ox - sn * oy, t.y - cy + sn * ox + c * oy, m.q.mesh.position.z + 2 - floor);
     }
   }
