@@ -92,7 +92,7 @@ function nose(geo: THREE.BufferGeometry) {
 }
 /** A board's mounting holes, read off its shape: [x, y, diameter, low z, high z] each, in its own frame. The board is one of the flat faces with
  *  the most area facing straight up or down (a display's glass outdoes its board's), the biggest that has two holes or more; a hole is a round
- *  loop inside that face's outline, its drill (the wall's narrowest) 1.8 to 3.6 mm across (M2 to M3: a header pin's 1 mm hole is not one),
+ *  loop inside that face's outline, its drill (the wall's narrowest) 1.95 to 3.6 mm across (an M2 passes it, up to M3: a header pin's 1 mm hole is not one),
  *  its low and high z where the wall ends, the board's two faces. A part drawn without its holes has none */
 export function holesOf(geo: THREE.BufferGeometry) {
   const p = geo.attributes.position.array, idx = geo.index, area = new Map<number, number>(), keys: number[] = [];
@@ -114,14 +114,15 @@ export function holesOf(geo: THREE.BufferGeometry) {
       while (todo.length) { const u = todo.pop()!; if (seen.has(u)) continue; seen.add(u); const [x, y] = u.split(',').map(v => +v / 1e3); xs.push(x); ys.push(y); todo.push(...next.get(u)!); }
       const d = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys), cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
       if (d > 6 || Math.abs(d - h) > 0.15 || xs.length < 8) continue;
-      // the hole's wall runs from this face through the board: the furthest its points reach the other way, within 3 mm (a board is 0.8 to 2.4).
+      // the hole's wall runs from this face through the board: the furthest its points reach the other way, within 3 mm (a board is 0.8 to 2.4;
+      // a wall under 0.5 is a dimple, not a hole through a board: an LED panel's back has 2048, 0.1 deep).
       // Its drill is where that wall is narrowest: a pad drawn round it leaves the face's loop the pad's size (a CYD's: 5 mm round a 3 mm drill)
       let far = z, r = d / 2;
       for (let i = 0; i < p.length; i += 3) {
         const at = Math.hypot(p[i] - cx, p[i + 1] - cy), into = side * (z - p[i + 2]);
         if (at < d / 2 + 0.01 && into > 0.05 && into < 3) { r = Math.min(r, at); if (into > side * (z - far)) far = p[i + 2]; }
       }
-      if (far !== z && 2 * r >= 1.8 && 2 * r <= 3.6) out.push(cx, cy, 2 * r, Math.min(z, far), Math.max(z, far));
+      if (Math.abs(far - z) >= 0.5 && 2 * r >= 1.95 && 2 * r <= 3.6) out.push(cx, cy, 2 * r, Math.min(z, far), Math.max(z, far));
     }
     if (out.length >= 10) return new Float32Array(out);
   }
