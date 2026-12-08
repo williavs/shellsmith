@@ -13,7 +13,7 @@ import { measuring, pick } from './measure';
 import { dropdown } from './ui';
 
 const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
-const partPaint = paint(0xffffff, { vertexColors: true }), boxPaint = paint(0x6f7a87);   // a stand-in: a plain grey box, plainly not the real thing
+const partPaint = paint(0xffffff, { vertexColors: true });
 gizmo.addEventListener('dragging-changed', e => { if (!e.value) rebuild(); });
 // an enclosure hangs a display (any part opening upward) against its ceiling: the part on screen goes where the case put it
 onBuilt.push(r => { for (const [id, z] of r.lifts ?? []) { const q = parts.find(q => q.id === id); if (q) q.mesh.position.z = z; } draw(); });
@@ -112,27 +112,12 @@ const LIGHTS: Record<string, number[]> = { 'LED 3 mm': [4.2, 3.2], 'LED 5 mm': [
 const glow = paint(0xffd9a0, { emissive: 0xffb040, emissiveIntensity: 0.6 });
 export const LIGHT_NAMES = Object.keys(LIGHTS);
 export const lightGeo = (name: string) => { const [size, hole] = LIGHTS[name]; return hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3); };
-// a board no one publishes a usable model of (Raspberry Pi gives only drawings for these, and its CM4 file is personal use): a plain box at its size, so the case is right round it. ponytail: the Pi Zero's 65 x 30 is its
-// mechanical drawing's; 5 mm high counts its sockets over the board
-const STAND_IN_LINKS: Record<string, string> = {
-  'Raspberry Pi Zero 2 W (stand-in box)': 'https://www.raspberrypi.com/products/raspberry-pi-zero-2-w/',
-  'Raspberry Pi 3 Model B+ (stand-in box)': 'https://pip.raspberrypi.com/documents/RP-008337-DS',
-  'Raspberry Pi 3 Model A+ (stand-in box)': 'https://pip.raspberrypi.com/documents/RP-008330-DS',
-  'Raspberry Pi Compute Module 4 (stand-in box)': 'https://datasheets.raspberrypi.com/cm4/cm4-datasheet.pdf',
-};
-// Each size off its maker's drawing or datasheet (the links above). A Pi's height is the tallest Z-Height its drawing marks (the USB stack
-// on a 3B+ / 4B, the GPIO header on a 3A+); ponytail: the drawings do not say whether Z counts the board itself, so a case may want
-// a mm more headroom over one. A Compute Module is its datasheet's module depth; the DHT22 is its standard body, legs left out
-export const STAND_INS: Record<string, number[]> = {
-  'Raspberry Pi Zero 2 W (stand-in box)': [65, 30, 5],
-  'Raspberry Pi 3 Model B+ (stand-in box)': [85, 56, 16], 'Raspberry Pi 3 Model A+ (stand-in box)': [65, 56, 8.5], 'Raspberry Pi Compute Module 4 (stand-in box)': [55, 40, 4.7],
-};
-/** A stand-in that has a real model now: an old link's box comes back as the real part */
+/** A stand-in box this app once drew in place of a board: an old link's box comes back as the real part (the Pis' are on your own shelf only, from GrabCAD) */
 const RENAMED: Record<string, string> = {
   'Raspberry Pi 4 Model B (stand-in box)': 'Raspberry Pi 4 Model B', 'Raspberry Pi Compute Module 5 (stand-in box)': 'Raspberry Pi Compute Module 5',
   'DHT22 / AM2302 temperature and humidity sensor (stand-in box)': 'DHT22 / AM2302 temperature and humidity sensor', 'BlackBerry Q10 keyboard (stand-in box)': 'BlackBerry Q10 keyboard',
+  ...Object.fromEntries(['Raspberry Pi Zero 2 W', 'Raspberry Pi 3 Model B+', 'Raspberry Pi 3 Model A+', 'Raspberry Pi Compute Module 4'].map(n => [`${n} (stand-in box)`, n])),
 };
-const standIn = (name: string) => new THREE.BoxGeometry(...STAND_INS[name] as [number, number, number]);
 /** Its real underside at its middle, in its own frame: a ray up from below. Its hull's is lower wherever legs or pins hang under it (a tactile
  *  switch's hull runs between its four leg tips), and a post up to that would end on a pin, not under the body (mount.ts) */
 const upRay = new THREE.Raycaster();
@@ -142,8 +127,8 @@ function underside(geo: THREE.BufferGeometry) {
   const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
   return upRay.intersectObject(m, false)[0]?.point.z;
 }
-/** A part made here, not read from a file (a light, a stand-in box): its shape, or nothing */
-export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : name in STAND_INS ? standIn(name) : undefined;
+/** A part made here, not read from a file (a light): its shape, or nothing */
+export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : undefined;
 export const light = async (name: string, at?: number[], side = 0) => {
   await first;
   place(name, new THREE.Mesh(lightGeo(name), glow), { port: LIGHTS[name][1] ?? -1, loose: true, top: -1, src: name, at, side });
@@ -282,14 +267,12 @@ export const stock = () => stocked ??= (async () => {
   const lists = await Promise.all(SOURCES.map(async ([file, url, named]) =>
     ((await fetch(import.meta.env.BASE_URL + file).then(r => r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : [], () => [])) as (string | [string, ...number[]])[]).map(row => [row].flat() as [string, ...number[]]).map(([path, ...size]) => [named(path), url(path), size.join(' × ')] as const)));
   for (const [name, url] of [...lists.flat(), ...DEVICES, ...Object.entries(TACTS).map(([name, f]) => [name, SOURCES[2][1](`Button_Switch_THT.3dshapes/${f}.step`)])]) shelf.set(name, url);
-  return [...lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] }))), ...DEVICES.map(([name, , size, from]) => ({ name, size, from })),
-    ...Object.entries(STAND_INS).map(([name, size]) => ({ name, size: size.join(' × '), from: 'Stand-in: a plain box at the board\'s size' }))];   // the index carries each part's size (tools/shelf.py)
+  return [...lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] }))), ...DEVICES.map(([name, , size, from]) => ({ name, size, from }))];   // the index carries each part's size (tools/shelf.py)
 })();
-/** Where a placed part comes from, for the bill of materials: its shelf entry's source, and a page to get it (a device's repo, a stand-in's maker) */
+/** Where a placed part comes from, for the bill of materials: its shelf entry's source, and a page to get it (a device's repo) */
 export async function source(src = ''): Promise<{ from: string; link?: string }> {
   const it = (await stock()).find(i => i.name === src), dev = DEVICES.find(d => d[0] === src);
   if (dev) return { from: dev[3], link: 'https://github.com/' + dev[1].replace(/^https:\/\/[^/]+\/(media\/)?/, '').split('/').slice(0, 2).join('/') };
-  if (src in STAND_INS) return { from: 'Not modelled: a box at its size', link: STAND_IN_LINKS[src] };
   return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : Object.hasOwn(TACTS, src) ? FROM[2] : src === PCB_JACK ? 'On the PCB' : 'Your own STEP file') };
 }
 /** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
@@ -303,7 +286,6 @@ export function reading(name: string): Promise<Read> {
 export async function fromShelf(name: string, opt: Spot = {}) {
   await stock();
   name = RENAMED[name] ?? name;
-  if (name in STAND_INS) { await first; const geo = standIn(name); geo.computeBoundingBox(); return place(name, new THREE.Mesh(geo, boxPaint), { ...opt, src: name }); }
   const url = shelf.get(name);
   if (!url) { stat.textContent = `${label(name)} is not on the shelf any more, so it was left out.`; return; }   // an old link naming a part since taken off (or one of your own, on another machine): say so
   stat.textContent = `Fetching ${label(name)}…`;

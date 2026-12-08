@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { onBuilt, rebuild, settled } from './build';
 import { seat, seated } from './hardware';
-import { fromShelf, pcbJack, PCB_JACK, select } from './parts';
+import { fromShelf, pcbJack, PCB_JACK, select, stock } from './parts';
 import { PRESETS } from './boards';
 import { label, onPcb } from './geom';
 import { $, S, parts, whole } from './state';
@@ -131,8 +131,8 @@ type Build = { parts: [shelf: string, port?: number, on?: number, gap?: number, 
 const BUILDS: Record<string, Build> = {
   'ESP32 Marauder OG, on a battery': { parts: [['258 1200mAh lipo', 0], ['ESP32 Marauder OG', undefined, 0, 1], ['2090 2.8in TFT Cap Touch', -1, 1, 3], ['4410 Micro Lipo USBC'], ['805 slide switch', -8]],
     note: 'A 1200 mAh battery taped under the Marauder board; on it, a 2.8in ILI9341 touch screen on its header, the screen through the top. The battery plugs into the USB-C charger; the charger’s BAT pad, through the slide switch, to the Marauder’s power-in pad (check your revision’s silkscreen).' },
-  'Pocket voice assistant (Whisplay HAT, Pi Zero 2 W, PiSugar 3)': { parts: [['258 1200mAh lipo', 0], ['PiSugar 3 battery board', -3, 0, 1], ['Raspberry Pi Zero 2 W (stand-in box)', 0, 1, 0.5], ['PiSugar Whisplay HAT', -1, 2, 5]],
-    note: 'Bottom to top: the 1200 mAh battery (taped to the floor), the PiSugar 3 (its pogo pins on the Pi’s pads), the Pi Zero 2 W, the Whisplay HAT on the 40-pin header, its screen and buttons through the top. The battery plugs into the PiSugar; charge through its USB-C. The Pi is a plain box at its size: no model of it is published to fetch.' },
+  'Pocket voice assistant (Whisplay HAT, Pi Zero 2 W, PiSugar 3)': { parts: [['258 1200mAh lipo', 0], ['PiSugar 3 battery board', -3, 0, 1], ['Raspberry Pi Zero 2 W', 0, 1, 0.5], ['PiSugar Whisplay HAT', -1, 2, 5]],
+    note: 'Bottom to top: the 1200 mAh battery (taped to the floor), the PiSugar 3 (its pogo pins on the Pi’s pads), the Pi Zero 2 W, the Whisplay HAT on the 40-pin header, its screen and buttons through the top. The battery plugs into the PiSugar; charge through its USB-C. The Pi Zero 2 W is Hasanain Shuja’s GrabCAD model, on your own shelf (tools/grabcad.mjs): no openly licensed one exists, so this build is not offered without it.' },
   'LoRa GPS tracker (Feather M0 RFM95, GPS and OLED FeatherWings)': { parts: [['3898 400mAh Battery', 0], ['3178 Feather M0 RFM95', undefined, 0, 1], ['3133 Adafruit Ultimate GPS FeatherWing', 0, 1, 5], ['4650 OLED FeatherWing', -1, 2, 5]],
     note: 'A stack on stacking headers, a 400 mAh battery taped under it: the Feather, the GPS wing, the OLED wing with its screen and buttons through the top. The battery plugs into the Feather, which charges it over its USB. The radio needs an antenna: a 78 mm wire for 915 MHz (82 mm for 868), or a uFL to SMA pigtail out through a hole.' },
   'E-ink weather display (ESP32 Feather V2, 2.9in e-ink wing, BME280)': { parts: [['3898 400mAh Battery', 0], ['5400 ESP32 Feather V2', undefined, 0, 1], ['4778 2.9 inch E-Ink Featherwing', -1, 1, 5], ['Adafruit BME280', 2]],
@@ -151,7 +151,9 @@ const BUILDS: Record<string, Build> = {
     note: 'The button BFF solders to the QT Py’s back, its button and NeoPixel up through the top; the QT Py’s USB-C out through the wall powers it.' },
 };
 const builds = $<HTMLSelectElement>('#build');
-builds.replaceChildren(new Option('Start from a build…'), ...Object.keys(BUILDS).map(k => new Option(k)));
+builds.replaceChildren(new Option('Start from a build…'));
+// only the builds every part of which is on the shelf: one needing a part from your own shelf (a GrabCAD model) is not offered without it
+stock().then(items => { const have = new Set(items.map(i => i.name)); builds.append(...Object.keys(BUILDS).filter(k => BUILDS[k].parts.every(([p]) => have.has(p))).map(k => new Option(k))); });
 /** Every part out, the build's in, stacked as it goes together, then arranged. Undo puts back what was there */
 async function putBuild(name: string) {
   const b = BUILDS[name];
