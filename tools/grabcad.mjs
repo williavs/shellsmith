@@ -26,7 +26,7 @@ function keep(file, name = named(file)) {
     if (!steps.length) throw new Error(`no STEP file in ${basename(file)}: ${readdirSync(dir, { recursive: true }).join(', ')}`);
     for (const f of steps) {
       const res = reader.ReadStepFile(new Uint8Array(readFileSync(join(dir, f))), null);
-      if (!res.success || !res.meshes.length) throw new Error(`${f} did not read`);
+      if (!res.success || !res.meshes.some(m => m.attributes.position.array.length)) throw new Error(`${f} did not read (no surfaces came out of it)`);
       const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
       for (const m of res.meshes) { const p = m.attributes.position.array; for (let i = 0; i < p.length; i++) { lo[i % 3] = Math.min(lo[i % 3], p[i]); hi[i % 3] = Math.max(hi[i % 3], p[i]); } }
       const out = (steps.length > 1 ? `${name} - ${basename(f).replace(/\.(step|stp)$/i, '')}` : name).replace(/[/\\:]/g, '-') + '.step';
