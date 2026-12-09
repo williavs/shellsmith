@@ -11,7 +11,6 @@ import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
 import { BIG, faceUp, openings } from './openings.ts';
 import { kept } from './gc.ts';
-import { broken } from './limits.ts';
 
 /** hole: the plate's cutout. lip: the plate thickness its clips catch under. below: how deep it reaches under the plate's top, pins and all.
  *  cap: a stand-in cap's height. top: the cap's top over the plate's top. keycap: a 1u cap's footprint. pcb: its PCB's top under the plate's top.
@@ -161,7 +160,11 @@ function laid(m: ManifoldToplevel, given: Params): Key[] {
     const ks = pc ? pre.keys.map((k, i) => [pc.keys[i][0] / u[0], pc.keys[i][1] / u[1], k[2], k[3], k[4], pc.keys[i][2], pc.keys[i][3]]) : pre.keys, cx = ks.reduce((s, k) => s + k[0], 0) / ks.length, cy = ks.reduce((s, k) => s + k[1], 0) / ks.length, colX: number[] = [];
     const colOf = ks.map(([x]) => { const c = colX.findIndex(v => Math.abs(v - x) < 0.3); return c < 0 ? colX.push(x) - 1 : c; });
     const nearest = (i: number, pool: number[], far: (j: number) => number) => pool.filter(j => j !== i).sort((a, b) => far(a) - far(b))[0];
-    const lim = (deg: number) => Math.max(-40, Math.min(40, deg));       // a tall board (Kinesis, 8 rows) would curl its far rows upright
+    // a tall board (Kinesis, 8 rows) would curl its far rows upright: past 40 degrees a row goes on along the curve's last tangent, a key apart
+    const bend = (deg: number, turn: (d: number) => M4, along: (d: number) => M4, units: number, on: number) => {
+      const lim = Math.max(-40, Math.min(40, deg)), past = deg === lim ? 0 : (deg - lim) / deg * units * p.pitch;
+      return chain(arc(lim, turn, along(units * p.pitch), on), along(past));
+    };
     const links = ks.map(([x, y, w, h], i) => {
       const above = nearest(i, ks.map((_, j) => j).filter(j => colOf[j] === colOf[i] && ks[j][1] > y), j => ks[j][1]);
       const next = Math.min(...colX.filter(v => v > colX[colOf[i]] + 0.3)), beside = nearest(i, ks.map((_, j) => j).filter(j => Math.abs(ks[j][0] - next) < 0.3), j => Math.abs(ks[j][1] - y));
@@ -177,11 +180,28 @@ function laid(m: ManifoldToplevel, given: Params): Key[] {
     const isThumb = ks.map(([, y, , , flagged]) => !!flagged || y < floor - 0.45), nT = Math.max(1, isThumb.filter(Boolean).length);
     // the thumb cluster moves and turns as one, about its own middle (Across / Up-down / Turn): how a board's angled cluster is put back
     const tx = ks.reduce((s, k, i) => s + (isThumb[i] ? k[0] : 0), 0) / nT * p.pitch, ty = ks.reduce((s, k, i) => s + (isThumb[i] ? k[1] : 0), 0) / nT * p.pitch;
-    return ks.map(([x, y, w, h, , turn = 0, knob], i) => {
+    const put = (out: number[], down = 0) => ks.map(([x, y, w, h, , turn = 0, knob], i) => {
       const thumb = isThumb[i];
-      return framed(thumb ? chain(move(tx + p.thumbX, ty + p.thumbY, 0), rz(p.thumbRot), move(x * p.pitch - tx, y * p.pitch - ty, 0), rz(turn)) : chain(move(cx * p.pitch, cy * p.pitch, 0), arc(lim(-p.dish * (x - cx)), ry, move((x - cx) * p.pitch, 0, 0), p.dish), arc(lim(p.bowl * (y - cy)), rx, move(0, (y - cy) * p.pitch, 0), p.bowl), rz(turn)), thumb ? p.thumbRot + turn : turn,
+      return framed(thumb ? chain(move(tx + p.thumbX, ty + p.thumbY - down, 0), rz(p.thumbRot), move(x * p.pitch - tx, y * p.pitch - ty, 0), rz(turn)) : chain(move(cx * p.pitch + out[colOf[i]], cy * p.pitch, 0), bend(-p.dish * (x - cx), ry, d => move(d, 0, 0), x - cx, p.dish), bend(p.bowl * (y - cy), rx, d => move(0, d, 0), y - cy, p.bowl), rz(turn)), thumb ? p.thumbRot + turn : turn,
         { w, h, ...(knob ? { knob: true } : {}), ...(thumb ? { thumb } : links[i]) });
     });
+    // a bowl or dish turns each column on arcs of its own, and a staggered neighbour's close their cap tops together (a Glove80's to 17.6 mm
+    // apart, under its 18 mm caps): each column steps out from the middle one, as the fitted layout's do, until its caps clear the one before
+    const out = colX.map(() => 0);
+    if (p.bowl > 0.5 || p.dish > 0.5) {
+      const order = colX.map((_, c) => c).filter(c => ks.some((_, i) => colOf[i] === c && !isThumb[i])).sort((a, b) => colX[a] - colX[b]), mid = order.reduce((a, c) => Math.abs(colX[c] - cx) < Math.abs(colX[a] - cx) ? c : a);
+      const capsIn = (keys: Key[], c: number) => keys.flatMap((k, i) => colOf[i] === c && !isThumb[i] ? [capOf(k, p)] : []);
+      for (const dir of [-1, 1]) for (let o = order.indexOf(mid) + dir; o >= 0 && o < order.length; o += dir) {
+        const c = order[o], placed = order.slice(dir < 0 ? o + 1 : 0, dir < 0 ? undefined : o);   // the middle and every column out to this one (a wide key reaches past its neighbour)
+        out[c] = out[order[o - dir]];
+        for (let keys = put(out); capsIn(keys, c).some(a => placed.some(d => capsIn(keys, d).some(b => overlap(a, b)))); keys = put(out)) out[c] += dir * 0.25;
+      }
+    }
+    // the thumbs stay flat under bowled fingers, so they step down, as the fitted layout's do, until nothing of theirs is in the fingers' way
+    let down = 0;
+    const own = (keys: Key[], t: boolean) => keys.filter((_, i) => isThumb[i] === t), between = (keys: Key[]) => !!broken(keys, p) && !broken(own(keys, true), p) && !broken(own(keys, false), p);
+    if (p.bowl > 0.5 || p.dish > 0.5) while (down < 30 && between(put(out, down))) down += 0.25;
+    return put(out, down);
   }
   const [cw, ch] = SWITCHES[p.sw].keycap;
   const caps = (ks: Key[], grow = 0) => m.CrossSection.union(ks.map(k => m.CrossSection.square([cw + grow, ch + grow], true).rotate(k.r).translate([k.x, k.y])));
@@ -212,6 +232,47 @@ function laid(m: ManifoldToplevel, given: Params): Key[] {
   let down = 0;
   while (p.thumbs && !caps(thumbs(down), 1).intersect(caps(keys, 1)).isEmpty()) down += 0.25;
   return [...keys, ...thumbs(down)];
+}
+
+// ---- keys that stop working: caps, at rest or pressed, into each other, or the room the case clears over a cap (a column straight up its own
+// axis) into another key's plate round its switch. True 3D boxes in each key's frame, so a leaning cap is not taken for its square
+type Box = { c: number[]; u: number[][]; e: number[] };
+/** A box `w` x `h` from z lo to hi in a key's frame */
+export const boxIn = (m: number[], w: number, h: number, lo: number, hi: number): Box => {
+  const z = (lo + hi) / 2;
+  return { c: [0, 1, 2].map(a => m[8 + a] * z + m[12 + a]), u: [0, 4, 8].map(o => [m[o], m[o + 1], m[o + 2]]), e: [w / 2, h / 2, (hi - lo) / 2] };
+};
+const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const crossOf = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** Do two boxes overlap by more than `by` (mm)? The separating axis test: their 3 + 3 faces and 9 edge pairs. */
+export function overlap(a: Box, b: Box, by = 0.1) {
+  const d = [0, 1, 2].map(i => b.c[i] - a.c[i]);
+  const axes = [...a.u, ...b.u, ...a.u.flatMap(x => b.u.map(y => crossOf(x, y)))];
+  for (const n of axes) {
+    const len = Math.hypot(n[0], n[1], n[2]);
+    if (len < 1e-6) continue;                                             // parallel edges: a face axis covers it
+    const r = (s: Box) => s.u.reduce((t, x, i) => t + s.e[i] * Math.abs(dot(x, n)), 0) / len;
+    if (Math.abs(dot(d, n)) / len > r(a) + r(b) - by) return false;
+  }
+  return true;
+}
+
+const who = (k: Key) => k.thumb ? 'a thumb key' : 'a finger key';
+/** What stops these keys working, or nothing */
+const sizeOf = (k: Key, p: Params, one: number) => [((k.w ?? 1) - 1) * p.pitch + one, ((k.h ?? 1) - 1) * p.pitch + one] as [number, number];
+const capFoot = (k: Key, p: Params, grow: number) => k.knob ? [KNOB + grow, KNOB + grow] as [number, number] : sizeOf(k, p, 0).map((v, i) => v + SWITCHES[p.sw].keycap[i] + grow) as [number, number];
+/** A key's cap, at rest and pressed */
+const capOf = (k: Key, p: Params) => { const sw = SWITCHES[p.sw]; return boxIn(k.m, ...capFoot(k, p, 0), sw.top - sw.cap - sw.travel, sw.top); };
+export function broken(keys: Key[], p: Params): string | undefined {
+  const sw = SWITCHES[p.sw], size = (k: Key, one: number) => sizeOf(k, p, one), cap = (k: Key, grow: number) => capFoot(k, p, grow);
+  const caps = keys.map(k => capOf(k, p));
+  const room = keys.map(k => boxIn(k.m, ...cap(k, 1) as [number, number], 0.01, 40));                           // what the case clears over it (geom.ts)
+  const ring = keys.map(k => boxIn(k.m, ...size(k, sw.hole + 2) as [number, number], -p.plate, 0));              // the plate its switch clips into
+  for (let i = 0; i < keys.length; i++) for (let j = 0; j < keys.length; j++) {
+    if (i === j) continue;
+    if (j > i && overlap(caps[i], caps[j])) return `${who(keys[i])}'s cap would hit ${who(keys[j])}'s`;
+    if (overlap(room[i], ring[j])) return `${who(keys[i])}'s cap would cut away the plate ${who(keys[j])}'s switch clips into`;
+  }
 }
 
 /** A solid's triangles, read back as a slicer or CAD reads them: what that read splits off as a fin (booleans leave them where faces meet

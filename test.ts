@@ -14,6 +14,7 @@ import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
 import { holesOf, wants } from './src/kind.ts';
+import { limits } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { matrix, qmkInfo } from './src/wiring.ts';
@@ -162,7 +163,9 @@ const bowl = check('Dactyl-style bowl 15 / 5', { ...DEFAULTS, rows: 4, bowl: 15,
 assert.ok(Math.max(...bowl.keys.map(k => k.m[14])) > 6, 'the bowl is flat');
 const tc = check('Dactyl bowl, thumb cluster dropped 6 and leaned 8 / 15', { ...DEFAULTS, rows: 4, thumbs: 4, bowl: 15, dish: 5, splay: 0, tent: 15, thumbDrop: 6, thumbTilt: 8, thumbRoll: 15 });
 assert.ok(bowl.keys.at(-1)!.m[14] - tc.keys.at(-1)!.m[14] > 6, 'the thumb cluster did not drop');
-check('thumb cluster raised and leaned the other way, MX', { ...DEFAULTS, sw: 'mx', thumbDrop: -6, thumbTilt: -15, thumbRoll: -15 });
+check('thumb cluster raised and leaned the other way, MX', { ...DEFAULTS, sw: 'mx', thumbDrop: -6, thumbTilt: -15, thumbRoll: 15 });
+// leaned back toward the fingers instead, its home cap runs into the finger cap beside it (manifold: 5.3 x 1.6 x 2.9 mm, at rest), which a flat footprint test missed
+assert.match(build(m, { ...DEFAULTS, sw: 'mx', thumbDrop: -6, thumbTilt: -15, thumbRoll: -15 }, []).warn.join(), /a finger key's cap would hit a thumb key's/, 'a raised thumb cap in a finger cap was not said');
 check('thumb cluster at the stops', { ...DEFAULTS, bowl: 10, thumbs: 5, thumbDrop: 25, thumbTilt: 25, thumbRoll: 25 });
 check('bowl with a rim and MX', { ...DEFAULTS, sw: 'mx', bowl: 12, dish: 4, rim: 4 });
 const well = check('well 6, thick plate, no lip', { ...DEFAULTS, rim: 6, plate: 4.4, lip: 0, gap: 3 });
@@ -298,7 +301,7 @@ const stabbed = (id: string) => PRESETS[id].keys.filter(k => k[2] >= 2 && !k[4])
 const picked = (id: string) => ({ ...BOARD, preset: id, sw: stabbed(id) ? 'mx' as const : DEFAULTS.sw });
 for (const id of Object.keys(PRESETS)) for (const bowl of [0, 12]) {
   const from = mark(), r = build(m, { ...picked(id), bowl, dish: bowl / 3 }, []);
-  assert.deepEqual(r.warn, [], PRESETS[id].name);
+  assert.deepEqual(r.warn, [], PRESETS[id].name);                // bowled too: its columns step apart and its thumbs down until no cap meets another (geom.ts laid)
   assert.equal(r.screws.length, DEFAULTS.screws, `${PRESETS[id].name}: screws`);
   // the case as a slicer or CAD reads it is one solid: no boss held to the wall by a pinch, no paper sheet (Redox, Minidox did)
   assert.equal(new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: r.body.pos, triVerts: r.body.idx })).decompose().length, 1, `${PRESETS[id].name}${bowl ? ', bowled' : ''}: the case mesh reads as more than one solid`);
@@ -463,4 +466,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
 { const c = coupon(m, 0), solid = new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: c.pos, triVerts: c.idx }));   // the fit coupon: a plate with four holes, one bigger per fit, and a peg
   assert.ok(solid.decompose().length === 2 && solid.volume() < 4 * 20 * 16 * 4 + 1500, 'the fit coupon is not a holed plate and a peg');
   console.log('ok  fit coupon: a plate with a hole per fit and a peg'); }
+{ const l = (await limits(m, DEFAULTS, () => false))!;   // the default board: an 18 mm cap stops the spacing under 18, and every limit is a layout that still works
+  assert.ok(l.pitch!.lo >= 18 - 0.05 && l.pitch!.low, `key spacing should stop where 18 mm caps touch, got ${l.pitch!.lo}`);
+  assert.ok(Object.values(l).every(x => x!.lo <= x!.hi), 'a limit ran backwards');
+  console.log('ok  layout sliders stop where caps would collide'); }
 console.log('all checks passed');
