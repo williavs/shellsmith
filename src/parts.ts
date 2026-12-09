@@ -246,9 +246,9 @@ const DEVICES: [string, string, string, string][] = [
   ['HC-SR04 ultrasonic sensor', R + 'FreeCAD/FreeCAD-library/master/Sensors/Ultrasonic%20Sensors/HC-SR04.step', '45 × 26 × 16.5', 'FreeCAD-library, by Javier Castellanos (CC BY 3.0)'],
   ['Potentiometer (RV09-style)', R + 'FreeCAD/FreeCAD-library/master/Electronics%20Parts/Potentiometer/Potentiometer.step', '9.5 × 12.7 × 28', 'FreeCAD-library, by movilujo (CC BY 3.0)'],   // not confirmed an RV09
   // real models where a stand-in box stood. step.parts keeps its files in Git LFS: media.githubusercontent.com serves the file, raw only its pointer
-  ['Raspberry Pi 5', M + 'earthtojake/step.parts/main/catalog/step/raspberry_pi_5.step', '90 × 19.8 × 57.7', 'earthtojake/step.parts (MIT; its source not recorded)'],
+  ['Raspberry Pi 5', M + 'earthtojake/step.parts/main/catalog/step/raspberry_pi_5.step', '90 × 19.8 × 57.7', 'via earthtojake/step.parts (source and licence not recorded)'],
   ['Raspberry Pi 4 Model B', R + 'FreeCAD/FreeCAD-library/master/Computing/SingleBoardComputers/Raspberry/Raspberry%20Pi%204B/Raspberry%20Pi%204B.step', '92.9 × 19.9 × 58.5', 'FreeCAD-library, by Charles Fox (CC BY 3.0)'],   // 52 MB: slow to read
-  ['Raspberry Pi Compute Module 5', M + 'earthtojake/step.parts/main/catalog/step/raspberry_pi_compute_module_5.step', '55 × 40 × 4.6', 'earthtojake/step.parts (MIT; its maker not named)'],
+  ['Raspberry Pi Compute Module 5', M + 'earthtojake/step.parts/main/catalog/step/raspberry_pi_compute_module_5.step', '55 × 40 × 4.6', 'via earthtojake/step.parts (source and licence not recorded)'],
   ['BlackBerry Q10 keyboard', R + 'arturo182/pmod_bbq10_keyboard/master/modules/packages3D/Keyboard.3dshapes/BBQ10.step', '64.5 × 6.7 × 34.7', 'arturo182/pmod_bbq10_keyboard (CERN-OHL v1.2)'],
   ['DHT22 / AM2302 temperature and humidity sensor', R + 'phonght32/Kicad-Lib/master/3D/Sensor/DHT22.stp', '15.1 × 30.4 × 9.7', 'phonght32/Kicad-Lib (MIT), drawn by Oleg (2016)'],
   ['KY-040 rotary encoder module', R + 'disenoUDP/dis8645-2026-2-procesos-2/main/00-proyecto-2/grupo-01/carcasa/piezas/encoder-ky-040.step', '18.6 × 19.1 × 26.2', 'disenoUDP/dis8645-2026-2-procesos-2 (MIT; its maker not named)'],
