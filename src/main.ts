@@ -188,7 +188,8 @@ sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw'].map(id => segment($
 const tact = $<HTMLSelectElement>('#tact');
 tact.replaceChildren(new Option('Add a tactile button…'), ...TACT_NAMES.map(n => new Option(n.replace('Tactile switch ', ''), n)));
 tact.onchange = () => { const n = tact.value; tact.selectedIndex = 0; if (TACT_NAMES.includes(n)) tactile(n); };
-sync.push(...(['#lid', '#preset', '#build', '#tact', '#power', '#profile', '#fontPick', '#pose', '#dMode', '#dLight', '#dBackdrop'].map(id => dropdown($<HTMLSelectElement>(id)))));
+sync.push(...(['#lid', '#preset', '#build', '#tact', '#power', '#profile', '#fontPick', '#dMode', '#dLight', '#dBackdrop'].map(id => dropdown($<HTMLSelectElement>(id)))));
+onBuilt.push(dropdown($<HTMLSelectElement>('#pose')));                          // its tent steps, and whether there are any, come with each build
 segment($<HTMLSelectElement>('#format'))();
 
 // the steps: the rail picks one, Back / Next walk them. An enclosure has no layout or hand
