@@ -11,6 +11,7 @@ import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
 import { BIG, faceUp, openings } from './openings.ts';
 import { kept } from './gc.ts';
+import { broken } from './limits.ts';
 
 /** hole: the plate's cutout. lip: the plate thickness its clips catch under. below: how deep it reaches under the plate's top, pins and all.
  *  cap: a stand-in cap's height. top: the cap's top over the plate's top. keycap: a 1u cap's footprint. pcb: its PCB's top under the plate's top.
@@ -109,7 +110,7 @@ export type Mesh = { pos: Float32Array; idx: Uint32Array };
 export const FINGERS = ['index', 'index', 'middle', 'ring', 'pinky', 'pinky'] as const;
 export const STAGGER_K = 0.6;      // ponytail: column stagger = 0.6 x (finger - middle finger). A guess, no study behind it; tune against a printed plate
 const CLOSE = 6;
-const KNOB = 14;            // ponytail: an EC11 knob's diameter, typical (12 to 15); a key marked knob (an encoder's place on its PCB) gets this, not a cap
+export const KNOB = 14;            // ponytail: an EC11 knob's diameter, typical (12 to 15); a key marked knob (an encoder's place on its PCB) gets this, not a cap
 
 type M4 = number[];
 type V3 = [number, number, number];
@@ -264,7 +265,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const stabs = (k: Key) => stabsOf(k, p.sw);
   const stab = (k: Key, x: number, grow: number, lo: number, hi: number) => Manifold.cube([6.75 + grow, 12.3 + grow, hi - lo], true).translate([x, -0.62, (lo + hi) / 2]).transform(k.m as never);
   if (p.sw !== 'mx' && keys.some(k => !k.thumb && (k.w ?? 1) >= 2)) warn.push('Keys 2u and wider need stabilizers: their cutouts are made for MX switches only.');
-  if (CrossSection.union(keys.map(k => CrossSection.square(cap(k), true).rotate(k.r).translate([k.x, k.y]))).area() < keys.reduce((s, k) => s + cap(k)[0] * cap(k)[1], 0) - 0.5 && !p.bowl && !p.dish) warn.push('Keycaps overlap.');
+  const stuck = broken(keys, p);                                     // limits.ts: true 3D boxes, so a leaning cap is not taken for its square
+  if (stuck) warn.push(`The keys do not work: ${stuck}. Move the thumb cluster, or the keys you moved, apart.`);
 
   // ---- plate frame: the switches, and every part as its convex hull and its opening (openings.ts)
   const { hulls, grown, ports, shy, rod, threaded, none, tall } = openings(m, parts, p);

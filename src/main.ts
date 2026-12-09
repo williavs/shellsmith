@@ -24,6 +24,13 @@ import './shelf';
 import { qmkInfo } from './wiring';
 import { zip } from './zip';
 import { zmkShield, zmkTransform } from './zmk';
+import type { Limit } from './limits';
+
+// how far each layout slider goes before the keys stop working (limits.ts), worked out off the main thread after every change
+const LIM: Record<string, Limit | undefined> = {}, held: ((l?: Limit) => void)[] = [];
+const limiter = new Worker(new URL('./limitsWorker.ts', import.meta.url), { type: 'module' });
+let asked = 0;
+limiter.onmessage = (e: MessageEvent<{ n: number; lim: Record<string, Limit> }>) => { if (e.data.n !== asked) return; for (const k in LIM) delete LIM[k]; Object.assign(LIM, e.data.lim); held.forEach(f => f()); };
 
 onBuilt.push(showBuilt, dress, draw, r => document.body.classList.toggle('hinged', !!r.hinge), () => { $('#empty').hidden = S.p.mode !== 'box' || parts.length > 0; });
 
@@ -163,9 +170,14 @@ for (const s of SLIDERS) {
   } else {
     const range = Object.assign(document.createElement('input'), { type: 'range', min, max, step });
     Object.assign(input, { type: 'number', min, max, step }); input.setAttribute('aria-label', `${text}, typed`);
-    range.oninput = () => { input.value = range.value; set(k, +range.value); };
-    input.onchange = () => { const v = Math.min(max, Math.max(min, +input.value || 0)); input.value = range.value = String(v); set(k, v); };
-    row.append(text, input, range); row.classList.add('slide');
+    // past its limit it stops, and says why; the track shades what is out of reach
+    const why = Object.assign(document.createElement('small'), { className: 'why' });
+    const hold = (v: number) => { const l = LIM[k]; if (!l) return v; const c = Math.min(l.hi, Math.max(l.lo, v)); why.textContent = c === v ? '' : `Stops at ${c}: ${c < v ? l.high : l.low}.`; return c; };
+    const go = (v: number) => { v = hold(v); input.value = range.value = String(v); if (v !== S.p[k]) set(k, v); };
+    range.oninput = () => go(+range.value);
+    input.onchange = () => go(Math.min(max, Math.max(min, +input.value || 0)));
+    held.push(() => { const l = LIM[k], at = (v: number) => `${(v - min) / (max - min) * 100}%`; range.style.setProperty('--lo', at(l?.lo ?? min)); range.style.setProperty('--hi', at(l?.hi ?? max)); });
+    row.append(text, input, range, why); row.classList.add('slide');
     show = () => { input.value = range.value = String(S.p[k]); range.disabled = input.disabled; };
   }
   row.classList.add('set');
@@ -173,7 +185,8 @@ for (const s of SLIDERS) {
   fold.append(row);
 }
 folds['Case and bottom'].querySelector('summary')!.after($('#screwBox'));
-sync.push(...notes);                                                 // after the sliders: a fold whose every slider is off says so
+sync.push(...notes);
+sync.push(() => { if (S.p.mode !== 'box') limiter.postMessage({ n: ++asked, p: S.p }); });                                                 // after the sliders: a fold whose every slider is off says so
 // why some sliders are off: a board's keys sit where the board has them
 sync.push(() => {
   const name = (k: string) => PRESETS[k]?.name.replace(' (flattened)', ''), on = name(S.p.preset), was = !S.p.preset && name(S.p.from);
