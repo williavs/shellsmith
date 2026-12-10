@@ -5,11 +5,12 @@ see FITS. Sizes are OCC bounding boxes of the file as drawn (a little generous o
 
   ../cad-lab/.venv/bin/python -I tools/shelf.py adafruit <cache dir>   # Adafruit_CAD_Parts (MIT), ~940 MB of STEP files
   ../cad-lab/.venv/bin/python -I tools/shelf.py kicad <cache dir>      # KiCad's 3D library (CC BY-SA 4.0, designs exempt), the FAMILIES below
+  GITHUB_TOKEN=$(gh auth token) ../cad-lab/.venv/bin/python -I tools/shelf.py more <cache dir>   # every library in MORE, into one public/more.json
 
 The cache dir keeps the downloads between runs. ponytail: sizes only. What a part IS (a display wants a window, a battery wants none)
 is guessed from its name in src/kind.ts.
 """
-import json, re, sys, time, urllib.error, urllib.parse, urllib.request
+import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
@@ -47,6 +48,60 @@ def kicad():
     return sorted(paths), lambda p: f'{KICAD}files/{urllib.parse.quote(p, safe="")}/raw?ref=master', lambda p: p.startswith('Connector_Coaxial.') and '/SMA_' not in p
 
 
+# Every other open library, each fetched from its own repo at runtime: [credit (who, licence), repo, branch, the paths taken, the paths left].
+# A repo is here only when its licence is stated and lets the models be used commercially: see docs/step-libraries.md for where each was read
+RAW, LFS = 'https://raw.githubusercontent.com/', 'https://media.githubusercontent.com/media/'
+MORE = [
+    ['kiswitch keyswitch library (MIT / CC BY-SA 4.0)', 'kiswitch/kiswitch', 'main', '', ''],
+    ['marbastlib, by ebastler (CERN-OHL-P 2.0)', 'ebastler/marbastlib', 'main', '', ''],
+    ['ai03-2725/MX_V2 (MIT)', 'ai03-2725/MX_V2', 'main', '^3D/', ''],
+    ['foostan/kbd (MIT)', 'foostan/kbd', 'main', '', 'Cherry Key'],                   # that keycap reads as Cherry's own file: who drew it is not said
+    ['crides/kleeb (MIT)', 'crides/kleeb', 'master', '', 'mbk'],                      # MBK caps are published CC BY-NC elsewhere
+    ['keebio/Keebio-Parts.pretty (MIT)', 'keebio/Keebio-Parts.pretty', 'master', '', ''],
+    ['lambdakb/kicad-lkbd (MIT)', 'lambdakb/kicad-lkbd', 'main', '', 'Choc_HotSwap', LFS],   # its one .STEP in capitals is outside the repo's LFS rule, so not on the LFS host
+    ['anhthang/dsa-keycap (MIT)', 'anhthang/dsa-keycap', 'master', '', ''],
+    ['KLP Lame keycaps, by braindefender (CC BY-SA 4.0)', 'braindefender/KLP-Lame-Keycaps', 'master', '', ''],
+    ['joric/nrfmicro (Unlicense)', 'joric/nrfmicro', 'main', '', ''],
+    ['rroels/kicad_pro_micro_rp2040 (MIT)', 'rroels/kicad_pro_micro_rp2040', 'main', '', ''],
+    ['SparkFun KiCad Libraries (CC BY 4.0)', 'sparkfun/SparkFun-KiCad-Libraries', 'main', '', ''],
+    ['SparkFun 3D Models (CC BY-SA 4.0)', 'sparkfun/3D_Models', 'master', '', '/model\\.step$'],   # ponytail: a product filed as model.step has only its number for a name; add when the numbers are looked up
+    ['Espressif KiCad libraries (CC BY-SA 4.0, designs exempt)', 'espressif/kicad-libraries', 'main', '', ''],
+    ['Tinkerforge KiCad libraries (CERN OHL 1.1)', 'Tinkerforge/kicad-libraries', 'master', '', ''],
+    ['u-blox 3D STEP models (u-blox: free to use, copy, modify and distribute)', 'u-blox/3D-Step-Models-Library', 'master', '', ''],
+    ['Lambosaurus/KicadLib (MIT)', 'Lambosaurus/KicadLib', 'main', '^Step/(assembly|batt|conn|led|mech|mic|module|motor|relay|sensor|switch|transducer)/', '', LFS],
+    ['Gekkio KiCad libraries (CC BY 4.0)', 'Gekkio/gekkio-kicad-libs', 'main', 'Battery|Button|Connector', ''],
+    ['nowae/kicad-packages3d (CC0)', 'nowae/kicad-packages3d', 'main', 'Board|Button|LED', ''],
+    # Würth's own terms let its models be downloaded and used in designs, not passed on unchanged: so fetched from Würth like the rest, never kept
+    ['Würth Elektronik KiCad library (Würth licence terms)', 'WurthElektronik/KiCad-Library', 'master', '^3dmodels/(Switch|LED|ICLED|Display)', ''],
+]
+# not case parts in any library: the bare chips, passives and pin headers
+CHIPS = re.compile(r'(^|/)(C_|R_|L_|D_|c_elec|Capacitor|Resistor|Inductor|Coil|Diode|Crystal|Clock|Housing|Package|Pin_?Header|PinHeader|Transformer|Ferrite|Tantalum|SO[TP]?-?\d|SOIC|QFN|DFN|TSSOP|[0-9x]+_(SMD|PTH)_Pin|[12]x\d\d_)', re.I)
+
+
+def more(cache):
+    """public/more.json: [[credit, where its files are, [[path, long, wide, thick], ...]], ...]. A name already on the shelf is not taken twice:
+    the first library to have it keeps it, so an old link still means the part it meant."""
+    head = {'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN']} if os.environ.get('GITHUB_TOKEN') else {}
+    name = lambda p: re.sub(r'\.(step|stp)$', '', p.split('/')[-1], flags=re.I)
+    seen = {name(r[0]) for r in json.loads((OUT / 'adafruit.json').read_text())}
+    out = []
+    for credit, repo, ref, take, leave, *host in MORE:
+        tree = json.load(urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{repo}/git/trees/{ref}?recursive=1', headers=head)))
+        assert not tree['truncated'], repo
+        paths = sorted(e['path'] for e in tree['tree'] if e['path'].lower().endswith(('.step', '.stp')) and '#' not in e['path']
+                       and re.search(take, e['path']) and not (leave and re.search(leave, e['path'], re.I)) and not CHIPS.search(e['path']))
+        base = f'{(host or [RAW])[0]}{repo}/{ref}/'
+        files = [cache / repo / p for p in paths]
+        with ThreadPoolExecutor(8) as pool: list(pool.map(fetch, [(base + urllib.parse.quote(p), f) for p, f in zip(paths, files)]))
+        with ProcessPoolExecutor(4) as pool: sizes = list(pool.map(measure, files))
+        rows = []
+        for p, s in zip(paths, sizes):
+            if s[0] > 0 and FITS(*s) and not JUNK.search(p) and name(p) not in seen: seen.add(name(p)); rows.append([p, *s])
+        print(f'{len(rows)} of {len(paths)} kept: {credit}')
+        out.append([credit, base, rows])
+    (OUT / 'more.json').write_text(json.dumps(out, separators=(',', ':'), ensure_ascii=False))
+
+
 def get(url):
     """GitLab's API rate-limits (429): wait as long as it asks (or longer each time) and try again."""
     for tries in range(10):
@@ -81,6 +136,7 @@ def measure(file):
 
 if __name__ == '__main__':
     source, cache = sys.argv[1], Path(sys.argv[2]) / sys.argv[1]
+    if source == 'more': more(cache); sys.exit()
     paths, url, junk = {'adafruit': adafruit, 'kicad': kicad}[source]()
     files = [cache / p for p in paths]
     with ThreadPoolExecutor(2) as pool: list(pool.map(fetch, [(url(p), f) for p, f in zip(paths, files)]))

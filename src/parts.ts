@@ -266,6 +266,11 @@ let stocked: Promise<Item[]> | undefined;
 export const stock = () => stocked ??= (async () => {
   const lists = await Promise.all(SOURCES.map(async ([file, url, named]) =>
     ((await fetch(import.meta.env.BASE_URL + file).then(r => r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : [], () => [])) as (string | [string, ...number[]])[]).map(row => [row].flat() as [string, ...number[]]).map(([path, ...size]) => [named(path), url(path), size.join(' × ')] as const)));
+  // every other open library, in one index: [its credit, where its files are, its parts] (MORE in tools/shelf.py, where each licence is named)
+  for (const [from, base, rows] of await fetch(import.meta.env.BASE_URL + 'more.json').then(r => r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : [], () => []) as [string, string, [string, ...number[]][]][]) {
+    FROM.push(from);
+    lists.push(rows.map(([path, ...size]) => [title(path), base + encodeURI(path), size.join(' × ')] as const));
+  }
   for (const [name, url] of [...lists.flat(), ...DEVICES, ...Object.entries(TACTS).map(([name, f]) => [name, SOURCES[2][1](`Button_Switch_THT.3dshapes/${f}.step`)])]) shelf.set(name, url);
   return [...lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] }))), ...DEVICES.map(([name, , size, from]) => ({ name, size, from }))];   // the index carries each part's size (tools/shelf.py)
 })();
