@@ -6,7 +6,7 @@
 <meta name="description" content="Printable keyboard cases shaped to your hand or a known split board, and enclosures for any parts. Runs in the browser.">
 <link rel="stylesheet" href="/src/styles/theme.css">
 <link rel="stylesheet" href="/src/styles/ui.css">
-<body data-step="layout">
+<body data-step="make">
 <div id="hud">
   <nav id="rail" aria-label="Steps">
     <svg class="logo" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" role="img" aria-label="shellsmith"><path d="M3 9l9-5 9 5-9 5z"/><path d="M3 9v6l9 5 9-5V9"/></svg>
@@ -16,13 +16,13 @@
     <button data-go="case"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14l9-8 9 8-9 5z"/></svg>Case</button>
     <button data-go="parts"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3"/></svg>Parts</button>
     <button data-go="export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Export</button>
-    <a class="me" href="https://github.com/williavs" target="_blank" rel="noopener" title="Made by Willy"><img src="/willy.png" alt="Willy, in 8-bit">Willy</a>
+    <a class="feedback" href="https://github.com/williavs/shellsmith/issues/new?labels=feedback&amp;title=Feedback%3A%20" target="_blank" rel="noopener" title="Something broken, or something you want? Open an issue on GitHub">Feedback</a>
+  <a class="me" href="https://github.com/williavs" target="_blank" rel="noopener" title="Made by Willy"><img src="/willy.png" alt="Willy, in 8-bit">Willy</a>
   </nav>
   <aside>
     <header>
       <h1>shellsmith</h1>
-      <p data-only="kb">Printable cases for split keyboards, shaped to your hand or to a board you know.</p>
-      <p data-only="box">A printed case for any parts you put in: the case grows round them.</p>
+      <p>Printable cases for what you build: keyboards fitted to your hand, or enclosures that grow round your parts.</p>
     </header>
 
     <section data-step="make">
@@ -175,14 +175,16 @@
   <div id="empty" hidden>No parts yet: this is the smallest case. Add a power setup or search the shelf under <b>Parts</b>, or drop a STEP file here, and it grows round them.</div>
   <div id="hint" hidden>Click two points on the model. Esc to stop.</div>
   <section id="welcome" hidden aria-labelledby="welcomeTitle">
-    <h2 id="welcomeTitle">A keyboard case that fits you</h2>
+    <h2 id="welcomeTitle">A printable case for whatever you're building</h2>
+    <p>Shellsmith shapes cases in your browser: a split keyboard fitted to your hand, or an enclosure that grows round the parts you put in it, from boards and screens to buttons and batteries.</p>
     <ol>
-      <li>Start from a board you know under <b>Layout</b>, or fit one to your hand.</li>
-      <li>Shape the <b>Case</b>: it rebuilds in a moment.</li>
-      <li>Add <b>Parts</b>, then <b>Export</b> and print.</li>
+      <li>Pick what you're making under <b>Make</b>.</li>
+      <li>Add your <b>Parts</b> from a shelf of real models, or drop in your own STEP file. For a keyboard, start from a board you know or fit the keys to your hand.</li>
+      <li>Shape the <b>Case</b>, then <b>Export</b> and print.</li>
     </ol>
+    <p>This is an experiment, a toy I made with some spare tokens. Expect rough edges and changes. If something breaks or you want something, <a href="https://github.com/williavs/shellsmith/issues/new?labels=feedback&amp;title=Feedback%3A%20" target="_blank" rel="noopener">tell me</a>. Willy</p>
     <p class="keys">Drag to turn, right-drag to pan, scroll to zoom. <b>Display</b> has x-ray, section and exploded views; <b>?</b> brings this back.</p>
-    <button id="welcomeGo" class="primary go">Got it</button>
+    <button id="welcomeGo" class="primary go">Start</button>
   </section>
   <div id="stat"></div>
   <div id="building" role="status">Building the case…</div>

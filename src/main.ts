@@ -330,5 +330,5 @@ function fresh(to: 'kb' | 'box'): Promise<'keep' | 'save' | 'go'> {
 }
 for (const [id, v] of [['#freshKeep', 'keep'], ['#freshSave', 'save'], ['#freshGo', 'go']]) $(id).onclick = () => freshDlg.close(v);
 
-// a first visit with no design in its link opens on a board people know, not a blank fitted layout (no parts: they are fetched only when asked for)
+// a first visit starts at the first step (Make), with a board people know on screen rather than the bare fitted layout (no parts: they are fetched only when asked for)
 if (location.hash.length < 2) choose('crkbd/rev1', false); else rebuild();
