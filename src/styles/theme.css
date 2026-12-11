@@ -2,29 +2,29 @@
    the scene reads the scene ones at start (themed() in view.ts). A new look is a new copy of this file. */
 :root {
   color-scheme: light;
-  --font: Verdana, Geneva, sans-serif;
+  --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: ui-monospace, Menlo, monospace;
-  --text: 13px;
-  --text-sm: 11px;
-  --heading: 15px;
+  --text: 14px;
+  --text-sm: 12px;
+  --heading: 17px;
 
-  --bg: #f6f6ef;        /* page and panels */
+  --bg: #f6f8f8;        /* page and panels */
   --field: #ffffff;     /* inputs, buttons, lists */
-  --bar: #ff6600;       /* the steps rail, primary actions */
-  --on-bar: #000000;
-  --ink: #000000;
-  --dim: #666666;       /* secondary text: #828282 reads too faint on --bg */
-  --line: #c8c8bc;      /* every border */
-  --hover: #ececdf;
+  --primary: #4ecdc4;   /* primary actions, the step you are on */
+  --on-primary: #0c2c2a;
+  --ink: #1d2626;
+  --dim: #5c6868;       /* secondary text */
+  --line: #d3dcdc;      /* every border */
+  --hover: #e6f4f3;
   --bad: #b3261e;
-  --shade: #d6d6cb;     /* a slider's out-of-reach track */
+  --shade: #dfe6e6;     /* a slider's out-of-reach track */
   --scrim: rgb(0 0 0 / .25);  /* behind a dialog */
 
-  --accent: #ff6600;    /* picked key, measure marks */
-  --accent-deep: #c24e00;
-  --on-accent: #000000;
+  --accent: #4ecdc4;    /* picked key, measure marks */
+  --accent-deep: #25847e;
+  --on-accent: #0c2c2a;
 
   /* the scene */
-  --base: #f6f6ef;
+  --base: #f6f8f8;
   --case: #d5dae1; --bottom: #9aa1ab; --print: #b8bec7; --pcb: #2f8a5f; --grid: #8a919b; --cap: #f1f3f6; --legend: #3d4451;
 }
