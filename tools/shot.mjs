@@ -22,7 +22,8 @@ sock.onmessage = e => {
 const call = (method, params = {}) => new Promise(r => { waiting.set(++id, r); sock.send(JSON.stringify({ id, method, params })); });
 const run = async expr => { const m = await call("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }); return m.result ?? { exceptionDetails: { text: JSON.stringify(m.error) } }; };
 await call('Runtime.enable');
-await call('Emulation.setDeviceMetricsOverride', { width: +w, height: +h, deviceScaleFactor: 1, mobile: false });
+await call('Emulation.setDeviceMetricsOverride', { width: +w, height: +h, deviceScaleFactor: 1, mobile: !!process.env.TOUCH });
+if (process.env.TOUCH) await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });   // TOUCH=1: a phone, so (pointer: coarse) matches
 await call('Page.navigate', { url });
 const built = `new Promise((r, x) => { const t = Date.now(), f = () => document.querySelector('#stat')?.textContent ? r(1) : Date.now() - t > 60000 ? x('no build in 60 s') : setTimeout(f, 200); f(); })`;
 const wait = await run(built);
