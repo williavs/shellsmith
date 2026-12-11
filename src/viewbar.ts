@@ -94,3 +94,12 @@ addEventListener('keydown', e => {
 });
 
 apply(); pressed('#ortho', V.ortho); draw();
+
+// a touch screen has no hover: a tapped control's title (what it does, in full) shows for a moment at the foot of the screen
+const tip = $('#tip'); let tipFor = 0;
+if (matchMedia('(pointer: coarse)').matches) addEventListener('click', e => {
+  const t = e.target instanceof Element ? e.target.closest<HTMLElement>('[title]') : null;
+  if (!t?.title) return;
+  tip.textContent = t.title.replace(/ \([^)]{1,9}\)$/, '');   // its keyboard shortcut is no use here
+   tip.hidden = false; clearTimeout(tipFor); tipFor = window.setTimeout(() => { tip.hidden = true; }, 4000);
+});

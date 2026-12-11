@@ -17,6 +17,7 @@ export function editKeys(now = !on) {
 }
 btn.onclick = () => editKeys();
 $('#editReset').onclick = () => { S.p.edits = []; rebuild(); };
+for (const b of hint.querySelectorAll<HTMLButtonElement>('[data-nudge]')) b.onclick = () => { const [x, y, r] = b.dataset.nudge!.split(',').map(Number); nudge(x, y, r); };   // the same moves as the keys, for a touch screen
 onBuilt.push(() => { btn.disabled = onPcb(S.p); if (on && btn.disabled) editKeys(false); });   // on its own PCB the board puts the keys
 
 canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
@@ -46,7 +47,9 @@ addEventListener('keydown', e => {
   e.preventDefault(); e.stopImmediatePropagation();                                            // the view's own keys (viewbar.ts) wait
 }, { capture: true });
 // the picked key lit in the hand it was picked in, every pass: caps are made anew on every build, so this asks nothing of them
+const pad = [...hint.querySelectorAll<HTMLButtonElement>('[data-nudge]')];
 onHand.push(hand => {
+  for (const b of pad) b.disabled = key === undefined;
   for (const c of caps.children as THREE.Mesh[]) {
     c.userData.was ??= c.material;
     c.material = on && c.userData.key === key && hand === left ? lit : c.userData.was;

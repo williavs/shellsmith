@@ -16,7 +16,7 @@
     <button data-go="case"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14l9-8 9 8-9 5z"/></svg>Case</button>
     <button data-go="parts"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3"/></svg>Parts</button>
     <button data-go="export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Export</button>
-    <a class="feedback" href="https://github.com/williavs/shellsmith/issues/new?labels=feedback&amp;title=Feedback%3A%20" target="_blank" rel="noopener" title="Something broken, or something you want? Open an issue on GitHub">Feedback</a>
+    <a class="feedback" href="https://github.com/williavs/shellsmith/issues/new?labels=feedback&amp;title=Feedback%3A%20" target="_blank" rel="noopener" title="Something broken, or something you want? Open an issue on GitHub" aria-label="Feedback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Feedback</span></a>
   <a class="me" href="https://github.com/williavs" target="_blank" rel="noopener" title="Made by Willy"><img src="/willy.png" alt="Willy, in 8-bit">Willy</a>
   </nav>
   <aside>
@@ -44,7 +44,14 @@
       <button id="relock" hidden></button>
       <div class="field" data-only="kb">
         <button id="editKeys" aria-pressed="false" title="Pick a key on the model and move it (E)">Edit keys on the model</button>
-        <p id="editHint" hidden>Click a key. Arrows move it 0.5 mm (Shift: 5 mm), [ and ] turn it 1°. Both halves move together. Esc to stop. <button id="editReset">Put every key back</button></p>
+        <div id="editHint" class="field" hidden>
+          <p>Pick a key on the model, then move it 0.5 mm or turn it 1° at a time (keyboard: arrows, Shift for 5 mm, [ and ] to turn). Both halves move together.</p>
+          <div class="pad" role="group" aria-label="Move the picked key">
+            <button data-nudge="0,0,1" aria-label="Turn left 1°">⟲</button><button data-nudge="0,0.5,0" aria-label="Up 0.5 mm">↑</button><button data-nudge="0,0,-1" aria-label="Turn right 1°">⟳</button>
+            <button data-nudge="-0.5,0,0" aria-label="Left 0.5 mm">←</button><button data-nudge="0,-0.5,0" aria-label="Down 0.5 mm">↓</button><button data-nudge="0.5,0,0" aria-label="Right 0.5 mm">→</button>
+          </div>
+          <button id="editReset">Put every key back</button>
+        </div>
       </div>
       <div id="sl-layout" class="field"></div>
     </section>
@@ -173,6 +180,7 @@
   <div id="readout" hidden></div>
   <div id="loading" role="status" hidden><span></span><progress max="1" value="0"></progress></div>
   <div id="empty" hidden>No parts yet: this is the smallest case. Add a power setup or search the shelf under <b>Parts</b>, or drop a STEP file here, and it grows round them.</div>
+  <div id="tip" role="status" hidden></div>
   <div id="hint" hidden>Click two points on the model. Esc to stop.</div>
   <section id="welcome" hidden aria-labelledby="welcomeTitle">
     <h2 id="welcomeTitle">A printable case for whatever you're building</h2>
