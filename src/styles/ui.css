@@ -213,6 +213,7 @@ body:not(.ready) #building { left: 50%; top: 50%; transform: translate(-50%, -50
   #rail { flex-direction: row; padding: 4px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); } #rail .feedback { margin: 0; align-self: center; padding: 0 8px; } #rail .feedback span { display: none; } #rail button { font-size: 11px; } #rail .me { padding: 0 6px; font-size: 0; } #rail button { border-left: 0; border-bottom: 2px solid transparent; } #rail button[aria-current] { border-bottom-color: var(--accent-deep); } #rail .logo { display: none; } #rail button { flex: 1 1 0; min-width: 0; width: auto; min-height: 44px; }   /* the steps share the width with feedback and Willy, nothing scrolls */
   aside { border-right: 0; min-height: 0; } #stat { top: 60px; font-size: var(--text-sm); } #building { top: 80px; } #bar { left: 8px; right: 8px; bottom: 8px; gap: 4px; } #bar .seg { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }   /* the looks scroll in their own strip */
   #display { left: 8px; right: 8px; width: auto; top: auto; bottom: 8px; max-height: 60%; z-index: 1; }   /* a sheet over the lower part, the model still showing above */ #welcome .keys { display: none; } #tools { top: 12px; right: 12px; }
+  body:not([data-step=make]) aside > header { display: none; }   /* the panel is short on a phone: the name and line show on the first step only */
 }
 @media (max-width: 760px) {
   #shelfDlg { width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; }
@@ -227,6 +228,7 @@ body:not(.ready) #building { left: 50%; top: 50%; transform: translate(-50%, -50
   button, select, input:not([type]), input[type=number], .dd, #parts li .dd, #display label .dd { min-height: 44px; }
   .seg button, .chips button, #rail button { min-height: 44px; }
   .count button { width: 44px; min-height: 44px; } .count input[type=number] { min-height: 44px; }
+  input, select, textarea { font-size: 16px; }   /* iPhone Safari zooms the page into any field under 16 px when it is tapped */
   input[type=checkbox] { width: 22px; height: 22px; }
   input[type=range] { height: 6px; margin: 14px 0; } input[type=range]::-webkit-slider-thumb { width: 22px; height: 28px; } input[type=range]::-moz-range-thumb { width: 22px; height: 28px; }
 }
