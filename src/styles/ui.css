@@ -61,7 +61,7 @@ input[type=color] { width: 32px; height: 24px; padding: 0; border: 1px solid var
 /* feedback, who made it, the coffee link */
 #rail .feedback { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: var(--text-sm); color: var(--dim); text-decoration: none; }
 #rail .feedback svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
-#rail .feedback:hover { color: var(--ink); }
+#rail .feedback:hover { color: var(--ink); } #rail .coffee { margin-top: 10px; }
 #rail .me { padding-top: 10px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: var(--text-sm); color: var(--dim); text-decoration: none; }
 #rail .me img { width: 40px; height: 40px; border-radius: 50%; image-rendering: pixelated; }
 #rail .me:hover { color: var(--ink); } #rail .me:hover img { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -210,11 +210,12 @@ body:not(.ready) #building { left: 50%; top: 50%; transform: translate(-50%, -50
 @media (max-width: 700px) {
   body { grid-template: 55dvh 45dvh / 1fr; } main { order: -1; }
   #hud { grid-template-columns: 1fr; grid-template-rows: auto 1fr; min-height: 0; }
-  #rail { flex-direction: row; padding: 4px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); } #rail .feedback { margin: 0; align-self: center; padding: 0 8px; } #rail .feedback span { display: none; } #rail button { font-size: 11px; } #rail .me { padding: 0 6px; font-size: 0; } #rail button { border-left: 0; border-bottom: 2px solid transparent; } #rail button[aria-current] { border-bottom-color: var(--accent-deep); } #rail .logo { display: none; } #rail button { flex: 1 1 0; min-width: 0; width: auto; min-height: 44px; }   /* the steps share the width with feedback and Willy, nothing scrolls */
+  #rail { flex-direction: row; padding: 4px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); } #rail .feedback { margin: 0; align-self: stretch; justify-content: center; padding: 0 4px; min-width: 44px; } #rail .me img { width: 32px; height: 32px; }   /* tall as the rail for a finger, narrow so the six steps keep room for their names */ #rail .feedback span { display: none; } #rail button { font-size: 11px; } #rail .me { padding: 0 2px; font-size: 0; justify-content: center; align-self: stretch; } #rail button { border-left: 0; border-bottom: 2px solid transparent; } #rail button[aria-current] { border-bottom-color: var(--accent-deep); } #rail .logo { display: none; } #rail button { flex: 1 1 0; min-width: 0; width: auto; min-height: 44px; }   /* the steps share the width with feedback and Willy, nothing scrolls */
   aside { border-right: 0; min-height: 0; } #stat { top: 60px; font-size: var(--text-sm); } #building { top: 80px; } #bar { left: 8px; right: 8px; bottom: 8px; gap: 4px; } #bar .seg { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }   /* the looks scroll in their own strip */
   #display { left: 8px; right: 8px; width: auto; top: auto; bottom: 8px; max-height: 60%; z-index: 1; }   /* a sheet over the lower part, the model still showing above */ #welcome .keys { display: none; } #tools { top: 12px; right: 12px; }
   body:not([data-step=make]) aside > header { display: none; }   /* the panel is short on a phone: the name and line show on the first step only */
 }
+@media (max-width: 360px) { #rail button { font-size: 10px; } #rail .feedback { min-width: 0; } }   /* the smallest phones: six step names, feedback, coffee and Willy in 320 px */
 @media (max-width: 760px) {
   #shelfDlg { width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; }
   .shelf { grid-template: auto 230px 1fr / 1fr; gap: 8px; padding: 0 12px 12px; }
