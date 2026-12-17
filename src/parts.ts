@@ -2,10 +2,10 @@
 // The STEP reader (7 MB) loads on the first part.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SWITCHES, label } from './geom';
+import { SWITCHES, label, type Bit } from './geom';
 import { onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, type Placed, type Spot } from './state';
-import { glassOf, holesOf, run, wants } from './kind';
+import { bitsOf, glassOf, holesOf, run, wants, type Solid } from './kind';
 import { OUT, arrange, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
@@ -27,7 +27,7 @@ onBuilt.push(() => {
 let ids = 0;
 // STEP files are read off the page (occt.ts, which loads the reader on the first part). Shelf parts are fetched and read once, by name:
 // a reseat or a preset switch puts the same ones back. A file dropped in is read each time, never kept
-type Read = { pos: Float32Array; idx: Uint32Array; color: Float32Array } | undefined;
+type Read = { pos: Float32Array; idx: Uint32Array; color: Float32Array; solids?: Solid[] } | undefined;
 let occt: Worker | undefined, asks = 0;
 const answers = new Map<number, (r: Read) => void>(), shelved = new Map<string, Promise<Read>>();
 const read = async (file: File, only?: string) => {
@@ -43,6 +43,7 @@ const read = async (file: File, only?: string) => {
 export function toGeo(res: NonNullable<Read>, lie = true) {
   const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(res.pos.slice(), 3))
     .setAttribute('color', new THREE.BufferAttribute(res.color, 3)).setIndex(new THREE.BufferAttribute(res.idx, 1));
+  if (res.solids) geo.userData.solids = res.solids;
   geo.center().computeBoundingBox();
   const size = geo.boundingBox!.getSize(new THREE.Vector3());
   if (!lie) return geo;
@@ -62,6 +63,8 @@ async function addStep(name: string, reading: Promise<Read>, opt: Spot = {}) {
 // parts that fix through a panel with a nut: [thread diameter, thread length from tip to shoulder], measured off the catalog STEP
 // (3692: 6.3 thread, 4 long, on an 8 mm body; Adafruit_CAD_Parts, sliced 2026-12-01)
 const MOUNTS: Record<string, number[]> = { '3692 TRS Jack': [6.3, 4] };
+const WALLS: Record<number, string> = { [-2]: 'end A', [-3]: 'end B', [-7]: 'side A', [-8]: 'side B' };
+const BITS: Record<Bit['kind'], [string, string]> = { socket: ['Socket', 'Sockets'], button: ['Button', 'Buttons'], switch: ['Switch', 'Switches'], light: ['Light', 'Lights'], mic: ['Mic', 'Mics'], sensor: ['Sensor', 'Sensors'], sound: ['Sound', 'Sounds'], card: ['Card', 'Cards'] };
 
 function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind }: Spot = {}) {
   const geo = mesh.geometry;
@@ -70,7 +73,8 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, glass: geo.index ? glassOf(geo) : undefined, holes: holesOf(geo), under: underside(geo), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
+  const found = !loose && stem === undefined ? bitsOf(geo, geo.userData.solids as Solid[] | undefined, port) : undefined;
+  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, glass: found?.glass ?? (geo.index ? glassOf(geo) : undefined), holes: holesOf(geo), bits: found?.bits.length ? found.bits : undefined, under: underside(geo), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
     drop: () => { select(); plate.remove(mesh); geo.dispose(); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
@@ -85,9 +89,30 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   where.onclick = e => e.stopPropagation();
   where.onchange = () => { q.side = +where.value; rebuild(); draw(); };
   hole.onclick = e => e.stopPropagation();
+  const extra = Object.assign(document.createElement('div'), { className: 'bits', onclick: (e: Event) => e.stopPropagation() });
+  Object.assign(extra.style, { gridColumn: '1 / 4', display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: '0.85em' });
+  // ponytail: bit on/off toggles are not saved in the link
+  const showBits = () => {
+    const live = (q.bits ?? []).filter(b => !(b.wall && b.wall === q.port));
+    extra.replaceChildren();
+    extra.hidden = !live.length;
+    if (!live.length) return;
+    extra.append('Also opens:');
+    const groups = new Map<string, Bit[]>();
+    for (const b of live) { const k = `${b.kind}:${b.wall ?? ''}`; groups.set(k, [...groups.get(k) ?? [], b]); }
+    for (const group of groups.values()) {
+      const b = group[0], [one, many] = BITS[b.kind], edge = b.wall ? `, ${WALLS[b.wall]}` : '';
+      const text = group.length > 1 ? `${many}${edge} (${group.length})` : `${one}${edge}`;
+      const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: group.some(g => g.on !== false) });
+      cb.onchange = () => { for (const g of group) g.on = cb.checked; rebuild(); };
+      const lab = document.createElement('label');
+      Object.assign(lab.style, { display: 'inline-flex', gap: '4px', alignItems: 'center' });
+      lab.append(cb, text); extra.append(lab);
+    }
+  };
   // a new kind of opening is a new place: out through a wall it turns to face one, up through the top it comes out from under the keys
   // (a light with no opening hides under the keys, under its clear switch)
-  hole.onchange = () => { const was = q.port; q.port = +hole.value; if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem }); rebuild(); draw(); };
+  hole.onchange = () => { const was = q.port; q.port = +hole.value; showBits(); if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem }); rebuild(); draw(); };
   // the name gets a line to itself (minus the shelf's product number), the controls the line under it
   const size = geo.boundingBox!.getSize(new THREE.Vector3()).toArray().map(v => v.toFixed(0)).join(' × ');
   // turn and flip right on its row: a part is turned where it is listed, not by first picking it and finding the buttons below
@@ -95,8 +120,9 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   const tools = document.createElement('div');
   tools.className = 'tools';
   tools.append(tool('↻', 'Turn a quarter (R)', 'r'), tool('⇅', 'Flip over (F)', 'f'), x);
-  li.append(Object.assign(document.createElement('span'), { textContent: label(name), title: `${name}, ${size} mm` }), tools, hole, where);
+  li.append(Object.assign(document.createElement('span'), { textContent: label(name), title: `${name}, ${size} mm` }), tools, hole, where, extra);
   dropdown(hole); dropdown(where);
+  showBits();
   li.onclick = () => select(q);
   x.onclick = e => { e.stopPropagation(); q.drop(); };
   list.append(li);

@@ -3,9 +3,10 @@
 // how much of it counts for the outline ("shy") so its socket ends level with the wall's outside. Shared by the keyboard (geom.ts) and
 // the enclosure (box.ts). Pure, like geom.ts.
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
-import type { Part } from './geom.ts';
+import type { Bit, Part } from './geom.ts';
 
 type V3 = [number, number, number];
+export type Opening = { part: Part; solid: Manifold; code?: number; bit?: Bit; up: boolean };
 export const CLEAR = 0.4, BIG = 400, SKIN = 1.2;      // air round a part; a far distance; the wall left between a panel-mount part's shoulder and its nut
 /** Openings over a display: a window; a window with a recess round it for a 1 mm clear pane; a window with a 45 degree bevel (the enclosure dresses the last two). */
 export const WINDOWS = [-1, -9, -10];
@@ -44,12 +45,28 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     return CrossSection.union(CrossSection.compose(cells).intersect(win).decompose().filter(c => c.area() > 0.98 * cell.area()));   // whole cells only: no slivers on the outline
   };
   /** For a part that opens through a wall: is that along its own x, and toward + or -. */
-  const facing = (q: Part) => { const b = q.hull!.boundingBox(); return { b, onX: (q.port! > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), s: q.port === -2 || q.port === -7 ? 1 : -1 }; };
+  const facing = (q: Part, code = q.port!) => { const b = q.hull!.boundingBox(); return { b, onX: (code > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), s: code === -2 || code === -7 ? 1 : -1 }; };
   const out = (q: Part) => [-2, -3, -7, -8].includes(q.port ?? 0);
+  const wallSides = (q: Part) => [...new Set([...(out(q) ? [q.port!] : []), ...(q.bits ?? []).filter(b => b.on !== false && b.wall).map(b => b.wall!)])];
   /** The part less the last `by` mm of its open end, in the plate's frame, with its clearance: nothing if that is all of it. */
-  const back = (q: Part, by: number) => {
-    const { b, onX, s } = facing(q), end = s > 0 ? b.max[onX ? 0 : 1] : -b.min[onX ? 0 : 1], rest = q.hull!.trimByPlane(onX ? [-s, 0, 0] : [0, -s, 0], by - end);
+  const back = (q: Part, by: number, code = q.port!) => {
+    const { b, onX, s } = facing(q, code), end = s > 0 ? b.max[onX ? 0 : 1] : -b.min[onX ? 0 : 1], rest = q.hull!.trimByPlane(onX ? [-s, 0, 0] : [0, -s, 0], by - end);
     return rest.isEmpty() ? undefined : rest.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true));
+  };
+  const backSides = (q: Part) => {
+    const codes = wallSides(q);
+    if (!codes.length) return undefined;
+    let rest = q.hull!;
+    for (const code of codes) {
+      // a bit's socket stands in the wall only as far as it stands past its board: one flush with the board's edge (a CYD's USB-C) puts the
+      // board's edge at the wall's inside, not a wall's thickness into it, so the wall keeps all but the socket's own opening
+      const own = code === q.port ? undefined : Math.min(...(q.bits ?? []).filter(t => t.on !== false && t.wall === code).map(t => t.past ?? Infinity));
+      const { b, onX, s } = facing(q, code), by = Math.min(own ?? Infinity, wall + 2 * CLEAR + (q.mount && code === q.port ? q.mount[1] - SKIN - CLEAR : 0));
+      const end = s > 0 ? b.max[onX ? 0 : 1] : -b.min[onX ? 0 : 1];
+      rest = rest.trimByPlane(onX ? [-s, 0, 0] : [0, -s, 0], by - end);
+      if (rest.isEmpty()) return undefined;
+    }
+    return rest.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true));
   };
   /** A panel-mount part's threaded nose as a rod along its axis, from just behind its shoulder: the hole it needs, `long` mm of it. */
   const rod = (q: Part, long: number) => {
@@ -104,10 +121,46 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     const tip = nose(q).rotate(up), face = tip.project(), z = tip.boundingBox().max[2];
     return face.offset(1.5).extrude(60).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
   };
-  const ports = parts.filter(q => q.port).map(q => port(q).transform(q.matrix as never));
+  const poly = (plan: number[]) => {
+    const pts: [number, number][] = [];
+    for (let i = 0; i + 1 < plan.length; i += 2) pts.push([plan[i], plan[i + 1]]);
+    return pts.length >= 3 ? new CrossSection([pts], 'EvenOdd') : CrossSection.union([]);
+  };
+  const center = (plan: number[]): [number, number] => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i + 1 < plan.length; i += 2) { x0 = Math.min(x0, plan[i]); x1 = Math.max(x1, plan[i]); y0 = Math.min(y0, plan[i + 1]); y1 = Math.max(y1, plan[i + 1]); }
+    return [(x0 + x1) / 2, (y0 + y1) / 2];
+  };
+  const cutBit = (q: Part, bit: Bit) => {
+    if (bit.wall !== undefined) {
+      const { onX, s } = facing(q, bit.wall), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0], cs = poly(bit.plan);
+      if (cs.isEmpty()) return none;
+      const tip = cs.extrude(Math.max(0.5, bit.hi - bit.lo)).translate([0, 0, bit.lo]).rotate(up), face = tip.project(), tb = tip.boundingBox();
+      const from = Math.min(tb.min[2], tb.max[2] - wall - 2);
+      return face.offset(1.5).extrude(60).translate([0, 0, from]).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, tb.max[2]])).rotate(up.map(v => -v) as V3);
+    }
+    if (bit.kind === 'light' || bit.kind === 'mic' || bit.kind === 'sensor') {
+      const [cx, cy] = center(bit.plan), r = bit.kind === 'light' ? 0.8 : bit.kind === 'mic' ? 0.6 : 1;
+      return Number.isFinite(cx) ? Manifold.cylinder(60, r, r, 32).translate([cx, cy, bit.lo]) : none;
+    }
+    const cs = poly(bit.plan);
+    if (cs.isEmpty()) return none;
+    if (bit.kind === 'sound') { const g = grill(cs, -4); return g.isEmpty() ? none : g.extrude(60).translate([0, 0, bit.lo]); }
+    return cs.offset(0.4, 'Round').extrude(60).translate([0, 0, bit.lo]);
+  };
+  const opens: Opening[] = [];
+  for (const q of parts) {
+    if (q.port) opens.push({ part: q, solid: port(q).transform(q.matrix as never), code: q.port, up: faceUp(q.port) });
+    for (const bit of q.bits ?? []) {
+      if (bit.on === false || bit.wall && bit.wall === q.port) continue;
+      const solid = cutBit(q, bit);
+      if (!solid.isEmpty()) opens.push({ part: q, solid: solid.transform(q.matrix as never), bit, up: !bit.wall });
+    }
+  }
+  const ports = opens.filter(o => o.code !== undefined).map(o => o.solid);
   // a socket, jack or lever wants to be level with the OUTSIDE of the wall. The wall is drawn round what the parts need, so for the outline
   // such a part counts as ending a wall's thickness short ("shy"); the end that then stands in the wall is its "nose"
   // (a panel-mount part stands SKIN of wall in front of its shoulder instead, its thread out past that for the nut)
-  const shy = parts.map((q, i) => out(q) && back(q, wall + 2 * CLEAR + (q.mount ? q.mount[1] - SKIN - CLEAR : 0)) || grown[i]);
-  return { hulls, grown, ports, shy, rod, threaded, none, tall };
+  const shy = parts.map((q, i) => backSides(q) || grown[i]);
+  return { hulls, grown, ports, opens, shy, rod, threaded, none, tall };
 }

@@ -13,7 +13,7 @@ import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
-import { holesOf, wants } from './src/kind.ts';
+import { bitsOf, holesOf, wants, type Solid } from './src/kind.ts';
 import { limits } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -486,4 +486,51 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     if (b.parts.some(([p]) => BATTERY.test(p))) assert.ok(b.parts.some(([p]) => CHARGES.has(p)), `${name}: has a battery without a charger`);
   }
   console.log(`ok  every build with a battery has a charger (${Object.keys(BUILDS).length} builds)`); }
+{ // multi-opening part: a 40x30x1.6 board with a USB-C overhanging +x by 0.5, a 6x6x3.5 tactile button, an 0805 LED and a 30x20x2 display on top.
+  // Named solids find every bit and make the display the window; unnamed, the shape fallback still finds the button above the display and the USB at the edge.
+  const pieces: [string, THREE.BufferGeometry][] = [
+    ['Board', new THREE.BoxGeometry(40, 30, 1.6).translate(0, 0, 0.8)],
+    ['USB_C_CUSB31', new THREE.BoxGeometry(9, 7.5, 3.2).translate(16, 0, 3.2)],
+    ['6MM_SMT', new THREE.BoxGeometry(6, 6, 3.5).translate(15, 10, 3.35)],
+    ['CHIPLED_0805', new THREE.BoxGeometry(1.6, 0.8, 0.6).translate(15, -10, 1.9)],
+    ['JD-T1800', new THREE.BoxGeometry(30, 20, 2).translate(-3, 0, 2.6)],
+  ];
+  const solids: Solid[] = [];
+  let start = 0;
+  for (const [name, g] of pieces) { const count = g.attributes.position.count; solids.push({ name, start, count }); start += count; }
+  const geo = mergeGeometries(pieces.map(([, g]) => g));
+  const named = bitsOf(geo, solids, -1);
+  const sock = named.bits.find(b => b.kind === 'socket'), btn = named.bits.find(b => b.kind === 'button'), led = named.bits.find(b => b.kind === 'light');
+  assert.ok(sock && sock.wall === -2, `named USB socket not found on +x (-2): ${JSON.stringify(named.bits)}`);
+  assert.ok(btn && btn.wall === undefined, `named top button not found: ${JSON.stringify(named.bits)}`);
+  assert.ok(led && led.wall === undefined, `named top light not found: ${JSON.stringify(named.bits)}`);
+  assert.ok(named.glass && named.glass.length > 0, 'named display gave no window glass');
+  const gx = [...named.glass].filter((_, i) => i % 2 === 0), gy = [...named.glass].filter((_, i) => i % 2 === 1);
+  assert.ok(Math.abs(Math.max(...gx) - Math.min(...gx) - 30) < 0.01 && Math.abs(Math.max(...gy) - Math.min(...gy) - 20) < 0.01, 'display glass is not the 30x20 screen');
+  console.log('ok  bitsOf named solids: finds USB wall bit (-2), top button, top light, and display window');
+  // same shapes unnamed: shape fallback finds the button standing higher than the display and the overhanging USB at the +x edge
+  const unnamed = bitsOf(geo, solids.map(s => ({ ...s, name: '' })), -1);
+  const uSock = unnamed.bits.find(b => b.kind === 'socket'), uBtn = unnamed.bits.find(b => b.kind === 'button');
+  assert.ok(uSock && uSock.wall === -2, `unnamed USB socket not found on +x (-2): ${JSON.stringify(unnamed.bits)}`);
+  assert.ok(uBtn && uBtn.wall === undefined, `unnamed button above display not found: ${JSON.stringify(unnamed.bits)}`);
+  assert.ok(unnamed.glass && unnamed.glass.length > 0, 'unnamed shape fallback gave no display glass');
+  const ux = [...unnamed.glass].filter((_, i) => i % 2 === 0), uy = [...unnamed.glass].filter((_, i) => i % 2 === 1);
+  assert.ok(Math.abs(Math.max(...ux) - Math.min(...ux) - 30) < 0.01 && Math.abs(Math.max(...uy) - Math.min(...uy) - 20) < 0.01, 'unnamed glass is not the 30x20 screen');
+  console.log('ok  bitsOf shape fallback: finds taller button above glass, overhanging USB socket, and display window');
+  // run box() on that part (port -1): probes through the wall at the USB, up over the button, and up over the LED intersect nothing of the case
+  const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1];
+  const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [{ id: 1, name: 'device', port: -1, matrix: I, points: geo.attributes.position.array as Float32Array, glass: named.glass, bits: named.bits }]);
+  assert.deepEqual(r.warn, [], `multi-opening box warnings: ${r.warn}`);
+  const at = r.parts[0].matrix, whole = r.solid.add(r.base);
+  const usbProbe = m.Manifold.cube([20, 4, 2], true).translate([28, 0, 3.2]).transform(at as never);
+  const btnProbe = m.Manifold.cube([4, 4, 20], true).translate([15, 10, 15.2]).transform(at as never);
+  const ledProbe = m.Manifold.cube([0.8, 0.8, 20], true).translate([15, -10, 12.3]).transform(at as never);
+  const screenProbe = m.Manifold.cube([10, 10, 20], true).translate([-3, 0, 14]).transform(at as never);
+  const roofProbe = m.Manifold.cube([2, 2, 20], true).translate([-15, 13, 14]).transform(at as never);
+  assert.ok(usbProbe.intersect(whole).volume() < 1e-3, `USB wall opening blocked: ${usbProbe.intersect(whole).volume().toFixed(2)} mm³`);
+  assert.ok(btnProbe.intersect(r.solid).volume() < 1e-3, `button opening blocked: ${btnProbe.intersect(r.solid).volume().toFixed(2)} mm³`);
+  assert.ok(ledProbe.intersect(r.solid).volume() < 1e-3, `LED opening blocked: ${ledProbe.intersect(r.solid).volume().toFixed(2)} mm³`);
+  assert.ok(screenProbe.intersect(r.solid).volume() < 1e-3, `screen window blocked: ${screenProbe.intersect(r.solid).volume().toFixed(2)} mm³`);
+  assert.ok(roofProbe.intersect(r.solid).volume() > 5, 'roof probe proves nothing: case top missing over bare board');
+  console.log('ok  box() cuts USB wall opening, top button, top LED, and display window clean'); }
 console.log('all checks passed');

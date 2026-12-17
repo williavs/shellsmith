@@ -48,7 +48,7 @@ export const BUILDS: Record<string, Build> = {
   },
   'Weather display (Cheap Yellow Display)': {
     parts: [['Cheap Yellow Display (CYD) 2.8in, USB-C, GrabCAD']],
-    note: 'The CYD’s screen through the top. Its USB-C, on the board’s end, has no hole yet: a part gets one opening, and this one’s is the window, so drill one or cut it in your slicer. The CYD model is on your own shelf (GrabCAD): this build is not offered without it. From Willy’s bench: home-weather.',
+    note: 'The CYD’s screen through the top; its USB-C and micro-USB, on the back of its board at one end, through that end wall: either powers it. The CYD model is on your own shelf (GrabCAD): this build is not offered without it. From Willy’s bench: home-weather.',
   },
   'Voice assistant (Pi Zero 2 W, Whisplay HAT, PiSugar 3, 2500 mAh)': {
     parts: [['328 2500mAh battery', 0], ['PiSugar 3 battery board', -3, 0, 1, true], ['Raspberry Pi Zero 2 W', 0, 1, 0.5], ['PiSugar Whisplay HAT', -1, 2, 5]],

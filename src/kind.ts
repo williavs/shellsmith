@@ -1,6 +1,9 @@
 // What a part is, so it can be given the right opening and place when it is added: guessed from its name, measured off its shape.
 import * as THREE from 'three';
+import type { Bit } from './geom.ts';
 import type { Spot } from './state';
+
+export type Solid = { name: string; start: number; count: number };
 
 // ponytail: what a part is, guessed from its name, first match wins. The opening is one click to change, and changing it moves the part.
 // Tag the shelf index by hand if the guesses annoy.
@@ -53,8 +56,10 @@ function screenUp(geo: THREE.BufferGeometry) {
   if (down > up) { geo.rotateX(Math.PI); geo.computeBoundingBox(); }
 }
 /** Its top faces seen from above, as 2D triangles (x, y three times each): the faces looking up within 1.2 mm of its top. A display's glass is
- *  one island of them, a button's cap another, so a window can open over each and not over the board between (openings.ts) */
-export function glassOf(geo: THREE.BufferGeometry) {
+ *  one island of them, a button's cap another, so a window can open over each and not over the board between (openings.ts).
+ *  When `solids` carries a named display solid or the shape fallback finds a screen under taller buttons, that glass wins. */
+export function glassOf(geo: THREE.BufferGeometry, solids?: Solid[]) {
+  if (solids) { const g = bitsOf(geo, solids).glass; if (g?.length) return g; }
   const p = geo.attributes.position, idx = geo.index!, top = geo.boundingBox!.max.z - 1.2, out: number[] = [];
   const a = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3();
   for (let t = 0; t < idx.count; t += 3) {
@@ -63,6 +68,283 @@ export function glassOf(geo: THREE.BufferGeometry) {
     if (z > 1e-6 && a.z > top && c.z > top && d.z > top) out.push(a.x, a.y, c.x, c.y, d.x, d.y);
   }
   return new Float32Array(out);
+}
+
+// Named solids on Adafruit / KiCad STEPs carry their footprint name: first match wins. Displays are checked before lights so 'OLED' is not taken for an LED.
+const BOARD_RE = /board|pcb/i;
+const DISPLAY_RE = /jd-t|tft|lcd|oled|epd|display|ili9|st77/i;
+const BIT_RULES: [Bit['kind'], RegExp][] = [
+  ['socket', /usb|uconn|micro ?sd|sd.?card|tf.?card|jack|pj-?3|trrs|hdmi|barrel|rj45/i],
+  ['button', /btn|button|tact|kmr|evq|6mm_smt|skrp|pts\d|sw_?push/i],
+  ['switch', /spdt|slide|ss-?12|js20|mss/i],
+  ['light', /led|neopixel|ws2812|sk6812|apa102/i],
+  ['mic', /\bmic|ics-?4|sph0|inmp|mems/i],
+  ['sensor', /\bals\b|als-|ldr|pt26|photo|vcnl|apds/i],
+  ['sound', /buzzer|speaker/i],
+];
+
+type Box = { min: [number, number, number]; max: [number, number, number]; dx: number; dy: number; dz: number; area: number };
+const wallCode = (longX: boolean, axis: 0 | 1, sign: 1 | -1): -2 | -3 | -7 | -8 => (axis === 0) === longX ? (sign > 0 ? -2 : -3) : (sign > 0 ? -7 : -8);
+const rectPlan = (x0: number, x1: number, y0: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y1];
+const boxesTouch = (a: [number, number, number, number], b: [number, number, number, number], pad = 0) => a[0] <= b[1] + pad && b[0] <= a[1] + pad && a[2] <= b[3] + pad && b[2] <= a[3] + pad;
+function hull2D(pts: [number, number][]): number[] {
+  const s = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const h: [number, number][] = [];
+  for (const half of [s, [...s].reverse()]) {
+    const from = h.length;
+    for (const q of half) { while (h.length - from >= 2 && cross(h[h.length - 2], h[h.length - 1], q) <= 1e-9) h.pop(); h.push(q); }
+    h.pop();
+  }
+  return h.length >= 3 ? h.flat() : [];
+}
+/** A part's extra openings beyond its main `port`, and its display glass when one is identified: by solid name first, else by shape
+ *  (islands higher than the screen for buttons, overhanging blocks at the four board edges for sockets). Called after wants() has turned `geo`. */
+export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0): { bits: Bit[]; glass?: Float32Array } {
+  geo.computeBoundingBox();
+  const p = geo.attributes.position as THREE.BufferAttribute, idx = geo.index, b = geo.boundingBox!;
+  const partDx = b.max.x - b.min.x, partDy = b.max.y - b.min.y, longX = partDx > partDy;
+  const triCount = idx ? idx.count : p.count, vi = (k: number) => idx ? idx.getX(k) : k;
+  const sboxes: (Box | undefined)[] = solids.map(s => {
+    if (!s.count) return undefined;
+    const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (let v = s.start; v < s.start + s.count; v++) {
+      const x = p.getX(v), y = p.getY(v), z = p.getZ(v);
+      if (x < min[0]) min[0] = x; if (x > max[0]) max[0] = x;
+      if (y < min[1]) min[1] = y; if (y > max[1]) max[1] = y;
+      if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
+    }
+    const dx = max[0] - min[0], dy = max[1] - min[1], dz = max[2] - min[2];
+    return { min, max, dx, dy, dz, area: dx * dy };
+  });
+  // the board itself is never a bit: named board|pcb first, else the biggest-area thin solid (a PCB is 0.8 to 2.4 mm; 3.5 leaves margin)
+  const boardSet = new Set<number>();
+  let boardIdx = -1;
+  solids.forEach((s, i) => { if (sboxes[i] && BOARD_RE.test(s.name)) { boardSet.add(i); if (boardIdx < 0 || sboxes[i]!.area > sboxes[boardIdx]!.area) boardIdx = i; } });
+  if (boardIdx < 0) {
+    solids.forEach((_, i) => { const sb = sboxes[i]; if (sb && sb.dz <= 3.5 && sb.area >= 0.35 * partDx * partDy && (boardIdx < 0 || sb.area > sboxes[boardIdx]!.area)) boardIdx = i; });
+    if (boardIdx >= 0) boardSet.add(boardIdx);
+  }
+  const B = boardIdx >= 0 ? sboxes[boardIdx]! : undefined;
+  const bx0 = B ? B.min[0] : b.min.x + run(geo, 0, -1, ([across]) => across < 0.8);
+  const bx1 = B ? B.max[0] : b.max.x - run(geo, 0, 1, ([across]) => across < 0.8);
+  const by0 = B ? B.min[1] : b.min.y + run(geo, 1, -1, ([across]) => across < 0.8);
+  const by1 = B ? B.max[1] : b.max.y - run(geo, 1, 1, ([across]) => across < 0.8);
+  // without a separate board solid, find the board's top face from the widest horizontal slab (down face + up face 0.6 to 3.2 mm apart) below the top
+  let boardTop = B?.max[2];
+  if (boardTop === undefined && triCount >= 3) {
+    type Plane = { area: number; x0: number; x1: number; y0: number; y1: number };
+    const upP = new Map<number, Plane>(), dnP = new Map<number, Plane>();
+    const addP = (m: Map<number, Plane>, z: number, area: number, ax: number, ay: number, cx: number, cy: number, dx: number, dy: number) => {
+      const k = Math.round(z * 10) / 10, cur = m.get(k) ?? { area: 0, x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+      cur.area += area; cur.x0 = Math.min(cur.x0, ax, cx, dx); cur.x1 = Math.max(cur.x1, ax, cx, dx); cur.y0 = Math.min(cur.y0, ay, cy, dy); cur.y1 = Math.max(cur.y1, ay, cy, dy);
+      m.set(k, cur);
+    };
+    for (let t = 0; t < triCount; t += 3) {
+      const i0 = vi(t), i1 = vi(t + 1), i2 = vi(t + 2);
+      const ax = p.getX(i0), ay = p.getY(i0), az = p.getZ(i0), cx = p.getX(i1), cy = p.getY(i1), cz = p.getZ(i1), dx = p.getX(i2), dy = p.getY(i2), dz = p.getZ(i2);
+      const ux = cx - ax, uy = cy - ay, uz = cz - az, vx = dx - ax, vy = dy - ay, vz = dz - az;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz);
+      if (len > 1e-6 && Math.abs(nz) / len > 0.98) addP(nz > 0 ? upP : dnP, (az + cz + dz) / 3, len / 2, ax, ay, cx, cy, dx, dy);
+    }
+    const partArea = partDx * partDy;
+    let best = 0;
+    for (const [zt, u] of upP) {
+      if (zt >= b.max.z - 0.3 || (u.x1 - u.x0) * (u.y1 - u.y0) < 0.3 * partArea) continue;
+      for (const [zb, d] of dnP) {
+        const thick = zt - zb;
+        if (thick >= 0.6 && thick <= 3.2 && u.area + d.area > best) { best = u.area + d.area; boardTop = zt; }
+      }
+    }
+  }
+  const faceZ = boardTop ?? (b.min.z + b.max.z) / 2;
+  const bits: Bit[] = [];
+  let glass: Float32Array | undefined;
+  let matched = false;
+
+  // ---- named solids pass
+  if (solids.some(s => s.name.trim())) {
+    const dispSolids: { s: Solid; top: number }[] = [];
+    const hits: { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number }[] = [];
+    for (let i = 0; i < solids.length; i++) {
+      if (boardSet.has(i)) continue;
+      const s = solids[i], sb = sboxes[i];
+      if (!sb || !s.name.trim()) continue;
+      if (DISPLAY_RE.test(s.name)) {
+        if (sb.max[2] > faceZ + 0.05) { dispSolids.push({ s, top: sb.max[2] }); matched = true; }
+        continue;
+      }
+      const rule = BIT_RULES.find(([, re]) => re.test(s.name));
+      if (!rule) continue;
+      const kind = rule[0];
+      const near = [
+        { d: bx1 - sb.max[0], axis: 0 as const, sign: 1 as const },
+        { d: sb.min[0] - bx0, axis: 0 as const, sign: -1 as const },
+        { d: by1 - sb.max[1], axis: 1 as const, sign: 1 as const },
+        { d: sb.min[1] - by0, axis: 1 as const, sign: -1 as const },
+      ].sort((x, y) => x.d - y.d)[0];
+      let wall: -2 | -3 | -7 | -8 | undefined;
+      if (kind === 'socket') {
+        if (near.d > 1.5) continue;                                        // inboard socket: cable stays inside
+        wall = wallCode(longX, near.axis, near.sign);
+      } else if (kind === 'button') {
+        if (near.d < -0.1) wall = wallCode(longX, near.axis, near.sign);   // side button overhanging the board edge
+        else if (sb.max[2] <= faceZ + 0.05) continue;                      // underside
+      } else if (kind === 'switch') {
+        if (near.d <= 1.5) wall = wallCode(longX, near.axis, near.sign);
+        else if (sb.max[2] <= faceZ + 0.05) continue;
+      } else {
+        if (sb.max[2] <= faceZ + 0.05) continue;                           // light / mic / sensor / sound on the underside
+      }
+      matched = true;
+      const pts: [number, number][] = [];
+      for (let v = s.start; v < s.start + s.count; v++) pts.push([p.getX(v), p.getY(v)]);
+      const box: [number, number, number, number] = [sb.min[0], sb.max[0], sb.min[1], sb.max[1]];
+      // merge multi-body solids of the same component (e.g. switch body + plunger, USB shell + tongue) when their footprints overlap
+      const same = hits.find(h => h.kind === kind && h.wall === wall && boxesTouch(h.box, box));
+      if (same) {
+        same.box = [Math.min(same.box[0], box[0]), Math.max(same.box[1], box[1]), Math.min(same.box[2], box[2]), Math.max(same.box[3], box[3])];
+        same.lo = Math.min(same.lo, sb.min[2]); same.hi = Math.max(same.hi, sb.max[2]); same.pts.push(...pts);
+        same.past = Math.max(same.past, wall ? -near.d : 0);
+      } else hits.push({ kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? Math.max(0, -near.d) : 0 });
+    }
+    if (dispSolids.length && triCount >= 3) {
+      const out: number[] = [];
+      for (let t = 0; t < triCount; t += 3) {
+        const i0 = vi(t), i1 = vi(t + 1), i2 = vi(t + 2);
+        const d = dispSolids.find(({ s }) => i0 >= s.start && i0 < s.start + s.count);
+        if (!d) continue;
+        const ax = p.getX(i0), ay = p.getY(i0), az = p.getZ(i0), cx = p.getX(i1), cy = p.getY(i1), cz = p.getZ(i1), dx = p.getX(i2), dy = p.getY(i2), dz = p.getZ(i2);
+        if ((cx - ax) * (dy - ay) - (cy - ay) * (dx - ax) > 1e-6 && az > d.top - 1.2 && cz > d.top - 1.2 && dz > d.top - 1.2) out.push(ax, ay, cx, cy, dx, dy);
+      }
+      if (out.length) glass = new Float32Array(out);
+    }
+    for (const h of hits) {
+      const plan = hull2D(h.pts);
+      bits.push({ kind: h.kind, plan: plan.length ? plan : rectPlan(h.box[0], h.box[1], h.box[2], h.box[3]), lo: h.lo, hi: h.hi, ...(h.wall ? { wall: h.wall, past: h.past } : {}), on: true });
+    }
+  }
+
+  // ---- shape fallback when all solids are unnamed or nothing matched
+  if (!matched) {
+    // (b) sockets at each of the four board edges: anything on the board's top face reaching within 0.5 mm of the edge or past it, 5 to 16 mm
+    // across and 2.5 to 9 mm tall. Flush counts: the CYD's USB-C ends 0.00 mm from its board's edge (GrabCAD file, measured 2026-12-17); the board's
+    // own faces are left out by height (above its top or under a 1.6 mm board's bottom: a CYD's sockets are on its back, its screen up), not by
+    // sticking past, so they cannot swallow the socket into one edge-long run
+    // Grouped by triangle span along the edge (not bare vertices: a box face has vertices only at its two corners).
+    const edgeBoxes: [number, number, number, number][] = [];
+    for (const [axis, sign, edge, opp] of [[0, 1, bx1, bx0], [0, -1, bx0, bx1], [1, 1, by1, by0], [1, -1, by0, by1]] as const) {
+      type Span = { stick: number; cLo: number; cHi: number; zLo: number; zHi: number };
+      const spans: Span[] = [];
+      for (let t = 0; t < triCount; t += 3) {
+        let stick = -Infinity, cLo = Infinity, cHi = -Infinity, zLo = Infinity, zHi = -Infinity;
+        for (let k = 0; k < 3; k++) {
+          const v = vi(t + k), x = p.getX(v), y = p.getY(v), z = p.getZ(v);
+          const at = axis === 0 ? x : y, cv = axis === 0 ? y : x;
+          stick = Math.max(stick, sign * (at - edge));
+          cLo = Math.min(cLo, cv); cHi = Math.max(cHi, cv); zLo = Math.min(zLo, z); zHi = Math.max(zHi, z);
+        }
+        if (stick > -0.5 && (zHi > faceZ + 0.15 || zLo < faceZ - 1.75)) spans.push({ stick, cLo, cHi, zLo, zHi });
+      }
+      if (!spans.length) continue;
+      spans.sort((u, w) => u.cLo - w.cLo);
+      const clusters: Span[] = [spans[0]];
+      for (let k = 1; k < spans.length; k++) {
+        const prev = clusters.at(-1)!, cur = spans[k];
+        if (cur.cLo <= prev.cHi + 0.5) {
+          prev.stick = Math.max(prev.stick, cur.stick); prev.cHi = Math.max(prev.cHi, cur.cHi);
+          prev.zLo = Math.min(prev.zLo, cur.zLo); prev.zHi = Math.max(prev.zHi, cur.zHi);
+        } else clusters.push(cur);
+      }
+      for (const cl of clusters) {
+        const across = cl.cHi - cl.cLo, tall = cl.zHi - cl.zLo;
+        if (cl.stick > -0.5 && across >= 5 && across <= 16 && tall >= 2.5 && tall <= 9) {
+          const inner = sign > 0 ? Math.max(opp, edge - 4) : Math.min(opp, edge + 4), outer = edge + sign * cl.stick;
+          const x0 = axis === 0 ? Math.min(inner, outer) : cl.cLo, x1 = axis === 0 ? Math.max(inner, outer) : cl.cHi;
+          const y0 = axis === 0 ? cl.cLo : Math.min(inner, outer), y1 = axis === 0 ? cl.cHi : Math.max(inner, outer);
+          edgeBoxes.push([x0, x1, y0, y1]);
+          bits.push({ kind: 'socket', plan: rectPlan(x0, x1, y0, y1), lo: cl.zLo, hi: cl.zHi, wall: wallCode(longX, axis, sign), past: Math.max(0, cl.stick), on: true });
+        }
+      }
+    }
+
+    // (a) buttons above the glass: up-facing flat faces at every height above the board's top face, grouped into islands
+    if (boardTop !== undefined && triCount >= 3) {
+      type Tri = { z: number; hi: number; area: number; ax: number; ay: number; cx: number; cy: number; dx: number; dy: number; i0: number };
+      const tris: Tri[] = [];
+      for (let t = 0; t < triCount; t += 3) {
+        const i0 = vi(t), i1 = vi(t + 1), i2 = vi(t + 2);
+        const ax = p.getX(i0), ay = p.getY(i0), az = p.getZ(i0), cx = p.getX(i1), cy = p.getY(i1), cz = p.getZ(i1), dx = p.getX(i2), dy = p.getY(i2), dz = p.getZ(i2);
+        if (Math.min(az, cz, dz) <= boardTop + 0.15) continue;
+        const ux = cx - ax, uy = cy - ay, uz = cz - az, vx = dx - ax, vy = dy - ay, vz = dz - az;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz);
+        if (len > 1e-6 && nz / len > 0.98) tris.push({ z: (az + cz + dz) / 3, hi: Math.max(az, cz, dz), area: len / 2, ax, ay, cx, cy, dx, dy, i0 });
+      }
+      if (tris.length) {
+        tris.sort((u, w) => u.z - w.z);
+        const bands: Tri[][] = [[tris[0]]];
+        for (let k = 1; k < tris.length; k++) {
+          if (tris[k].z - tris[k - 1].z > 0.25) bands.push([tris[k]]); else bands.at(-1)!.push(tris[k]);
+        }
+        type Isle = { area: number; z: number; hi: number; lo: number; box: [number, number, number, number]; tris: number[]; pts: [number, number][] };
+        const islands: Isle[] = [];
+        for (const band of bands) {
+          const par = band.map((_, i) => i), find = (i: number): number => par[i] === i ? i : (par[i] = find(par[i]));
+          const unite = (a: number, b: number) => { const ra = find(a), rb = find(b); if (ra !== rb) par[rb] = ra; };
+          const seen = new Map<string, number>();
+          band.forEach((tr, k) => {
+            for (const [x, y] of [[tr.ax, tr.ay], [tr.cx, tr.cy], [tr.dx, tr.dy]]) {
+              const key = `${Math.round(x * 20)},${Math.round(y * 20)}`, prev = seen.get(key);
+              if (prev !== undefined) unite(prev, k); else seen.set(key, k);
+            }
+          });
+          const comps = new Map<number, Isle>();
+          band.forEach((tr, k) => {
+            const r = find(k), cur = comps.get(r) ?? { area: 0, z: 0, hi: -Infinity, lo: boardTop!, box: [Infinity, -Infinity, Infinity, -Infinity], tris: [], pts: [] };
+            cur.area += tr.area; cur.z += tr.z * tr.area; cur.hi = Math.max(cur.hi, tr.hi);
+            cur.box = [Math.min(cur.box[0], tr.ax, tr.cx, tr.dx), Math.max(cur.box[1], tr.ax, tr.cx, tr.dx), Math.min(cur.box[2], tr.ay, tr.cy, tr.dy), Math.max(cur.box[3], tr.ay, tr.cy, tr.dy)];
+            cur.tris.push(tr.ax, tr.ay, tr.cx, tr.cy, tr.dx, tr.dy);
+            cur.pts.push([tr.ax, tr.ay], [tr.cx, tr.cy], [tr.dx, tr.dy]);
+            comps.set(r, cur);
+          });
+          // merge coplanar pieces of one component in the same height band whose 2D boxes overlap
+          const merged: Isle[] = [];
+          for (const c of comps.values()) {
+            c.z /= c.area;
+            const hit = merged.find(m => boxesTouch(m.box, c.box, 0.15));
+            if (hit) {
+              hit.z = (hit.z * hit.area + c.z * c.area) / (hit.area + c.area); hit.area += c.area; hit.hi = Math.max(hit.hi, c.hi);
+              hit.box = [Math.min(hit.box[0], c.box[0]), Math.max(hit.box[1], c.box[1]), Math.min(hit.box[2], c.box[2]), Math.max(hit.box[3], c.box[3])];
+              hit.tris.push(...c.tris); hit.pts.push(...c.pts);
+            } else merged.push(c);
+          }
+          islands.push(...merged);
+        }
+        // biggest island is the glass; tie-break nearly equal areas (stacked layers of an LCD) by highest z
+        islands.sort((u, w) => Math.abs(w.area - u.area) > 0.01 * Math.max(w.area, u.area) ? w.area - u.area : w.z - u.z);
+        const main = islands[0], boardArea = Math.max(1, (bx1 - bx0) * (by1 - by0));
+        if (main && main.area >= 0.2 * boardArea) {
+          glass = new Float32Array(main.tris);
+          const btns: Isle[] = [];
+          for (const isle of islands.slice(1)) {
+            if (isle.z <= main.z + 0.2 || isle.area < 1.5 || isle.area >= 60) continue;
+            if (edgeBoxes.some(eb => boxesTouch(eb, isle.box))) continue;            // already a wall socket
+            const hit = btns.find(bt => boxesTouch(bt.box, isle.box));               // body + plunger stacked on one button
+            if (hit) {
+              hit.hi = Math.max(hit.hi, isle.hi); hit.pts.push(...isle.pts);
+              hit.box = [Math.min(hit.box[0], isle.box[0]), Math.max(hit.box[1], isle.box[1]), Math.min(hit.box[2], isle.box[2]), Math.max(hit.box[3], isle.box[3])];
+            } else btns.push({ ...isle, pts: [...isle.pts] });
+          }
+          for (const bt of btns) {
+            const plan = hull2D(bt.pts);
+            bits.push({ kind: 'button', plan: plan.length ? plan : rectPlan(bt.box[0], bt.box[1], bt.box[2], bt.box[3]), lo: boardTop, hi: bt.hi, on: true });
+          }
+        }
+      }
+    }
+  }
+
+  return { bits: bits.filter(bit => !(bit.wall && bit.wall === port)), glass };
 }
 /** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
  *  everything from that end down to there spans (as shares, lower axis first). */

@@ -5,7 +5,7 @@
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import { label, mesh, type Params, type Part } from './geom.ts';
 import { fit } from './fit.ts';
-import { faceUp, openings } from './openings.ts';
+import { openings } from './openings.ts';
 import { bounds, ceiling, hang, hangs, holders, standoffs } from './mount.ts';
 import { clip, clipSpots } from './clips.ts';
 import { SCREWS, into, screw, screwSpots } from './screws.ts';
@@ -19,7 +19,7 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   const { Manifold: M, CrossSection: CS } = m, warn: string[] = [], slide = p.lid === 'slide';
   // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
   const H = given.length ? ceiling(m, given, p.headroom) : EMPTY[2], parts = hang(m, given, H);
-  const { hulls, grown, ports, shy, rod, threaded, none, tall } = openings(m, parts, p);
+  const { hulls, grown, opens, shy, rod, threaded, none, tall } = openings(m, parts, p), ports = opens.map(o => o.solid);
   // a knob or button stands up through the top. A fingertip (8 mm round) dips w²/64 into a hole w wide: 0.25 mm into a 4 mm plunger's, 2 mm into
   // a 12 mm cap's. A top further under the outside than that (a 4.3 mm tactile switch under a 2.4 mm top) cannot be pushed
   parts.forEach((q, i) => {
@@ -101,7 +101,7 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
     // the wall under a socket, less the socket and its opening: only what stands on the floor. aloft is found on the full plan, and a piece
     // held up there by its edge alone floats once the plan is drawn in by the fit (a 397 mm³ block over the RAK19003's end)
     if (noses.length) plate = plate.add(M.union(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([cut, aloft])).decompose().filter(l => l.boundingBox().min[2] < 0.01)));
-    plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...ports.filter((_, i) => faceUp(parts.filter(q => q.port)[i].port))]));
+    plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...opens.filter(o => o.up).map(o => o.solid)]));
     fixed.push(...fixings.map(f => f.room), tall(ring.offset(0.6)));
     lid = plate;
   }
@@ -112,11 +112,11 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   const hold = holders(m, parts, H, p.tol, !slide, tall(inner).translate([0, 0, -200]), M.union([none, ...hulls, ...fixed]), held.held);
   body = body.add(M.union([none, ...hold.rims]));
   // a display's window dressed in the top face: a recess round it for a clear pane, or a 45 degree bevel. ponytail: for a part facing up only
-  const top = slide ? H + 2 * fit('slide', p.tol) + LID : H + p.wall, withPorts = parts.filter(q => q.port);
-  const dress = M.union([none, ...ports.flatMap((port, i) => {
-    const kind = withPorts[i].port, win = port.project();
-    if (kind === -9) return [win.offset(2, 'Round').extrude(PANE + 1).translate([0, 0, top - PANE])];
-    if (kind === -10) return [M.hull([win.extrude(0.01).translate([0, 0, top - BEVEL]), win.offset(BEVEL + 1, 'Round').extrude(0.01).translate([0, 0, top + 1])])];
+  const top = slide ? H + 2 * fit('slide', p.tol) + LID : H + p.wall;
+  const dress = M.union([none, ...opens.flatMap(o => {
+    const win = o.solid.project();
+    if (o.code === -9) return [win.offset(2, 'Round').extrude(PANE + 1).translate([0, 0, top - PANE])];
+    if (o.code === -10) return [M.hull([win.extrude(0.01).translate([0, 0, top - BEVEL]), win.offset(BEVEL + 1, 'Round').extrude(0.01).translate([0, 0, top + 1])])];
     return [];
   })]);
   body = body.subtract(M.union([none, ...grown, ...ports, ...(slide ? [] : [dress])]));

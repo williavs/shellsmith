@@ -36,6 +36,9 @@ function facing(port: number, size: THREE.Vector3) {
   return onX ? sign * Math.PI / 2 : sign > 0 ? 0 : Math.PI;
 }
 
+/** The wall opening a part faces out through: its main wall port, or its first active wall bit (e.g. a display's USB-C). */
+const wallPort = (q: { port: number; bits?: { wall?: number; on: boolean }[] }) => OUT.includes(q.port) ? q.port : q.bits?.find(b => b.on !== false && b.wall)?.wall ?? 0;
+
 /** An enclosure's parts packed as small as they go: those with a socket in a row along the back wall, looking out; what does not fit there
  *  along the front, looking out the front; the rest in rows between, longest first, each turned the way that fits. Every width from the
  *  widest part to all in one row is tried, and the smallest footprint wins. ponytail: rows, not a full 2D pack; sockets on the back and front
@@ -52,7 +55,7 @@ export function arrange(gap = 3) {
   const stacks = new Map<number, typeof parts>();
   parts.forEach((q, i) => stacks.set(top(i), [...stacks.get(top(i)) ?? [], q]));
   const all = [...stacks.values()].map(qs => {
-    const lead = qs.find(q => OUT.includes(q.port)) ?? qs.reduce((a, b) => area(plan[parts.indexOf(b)]) > area(plan[parts.indexOf(a)]) ? b : a);
+    const lead = qs.find(q => !!wallPort(q)) ?? qs.reduce((a, b) => area(plan[parts.indexOf(b)]) > area(plan[parts.indexOf(a)]) ? b : a);
     const R = lead.mesh.rotation.z, c = Math.cos(-R), sn = Math.sin(-R), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
     const members = qs.map(q => {
       const dx = q.mesh.position.x - lead.mesh.position.x, dy = q.mesh.position.y - lead.mesh.position.y, rel = q.mesh.rotation.z - R, sz = q.mesh.geometry.boundingBox!.getSize(new THREE.Vector3());
@@ -61,8 +64,8 @@ export function arrange(gap = 3) {
       return { q, off, rel };
     });
     const size = new THREE.Vector3(hi[0] - lo[0], hi[1] - lo[1], 0), mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
-    const turn = facing(lead.port, lead.mesh.geometry.boundingBox!.getSize(new THREE.Vector3())), side = Math.abs(Math.sin(turn)) > 0.5;
-    return { members, mid, size, turn, out: OUT.includes(lead.port), w: side ? size.y : size.x, d: side ? size.x : size.y };
+    const wp = wallPort(lead), turn = facing(wp, lead.mesh.geometry.boundingBox!.getSize(new THREE.Vector3())), side = Math.abs(Math.sin(turn)) > 0.5;
+    return { members, mid, size, turn, out: !!wp, w: side ? size.y : size.x, d: side ? size.x : size.y };
   });
   const out = all.filter(a => a.out).sort((a, b) => b.w - a.w), inner = all.filter(a => !a.out).sort((a, b) => Math.max(b.size.x, b.size.y) - Math.max(a.size.x, a.size.y));
   if (!all.length) return;
