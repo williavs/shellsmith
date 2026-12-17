@@ -9,6 +9,7 @@ import { label, onPcb } from './geom';
 import { $, S, parts, whole } from './state';
 import { arrange } from './spot';
 import { segment } from './ui';
+import { BUILDS } from './builds';
 
 type Kit = { parts: [shelf: string, port?: number, role?: 'mcu' | 'jack', behind?: number][]; note: string };   // no port: the part's kind decides (kind.ts)
 export const DECK = 'Typing deck (Feather nRF52840, 2.9 in e-ink, 3 AA)';
@@ -122,34 +123,6 @@ onBuilt.push(() => {
 });
 pick.onchange = () => { const name = pick.value; pick.selectedIndex = 0; setup(name); };   // an enclosure's: each a different source, so a list
 
-// Builds: a whole device people make, put in at once and arranged. Each part: [shelf name, opening (none: its kind decides), the part it
-// stacks on (an index into this list), the gap from that part's top, flush: its edge at the end of the part under it that has the socket (a ring
-// over a QT Py: the ring reaches back, the USB still meets the wall)]. ponytail: stack gaps are the usual headers less the part below's tallest
-// socket (a Feather's USB stands 3.3 over its board, its female headers 8.5), not read off any one build
-// flip: turned over before it is stacked (a BFF under its QT Py: its parts face away from the QT Py, its battery socket down)
-type Build = { parts: [shelf: string, port?: number, on?: number, gap?: number, flush?: boolean, flip?: boolean][]; note: string };
-const BUILDS: Record<string, Build> = {
-  'ESP32 Marauder OG, on a battery': { parts: [['258 1200mAh lipo', 0], ['ESP32 Marauder OG', undefined, 0, 1], ['2090 2.8in TFT Cap Touch', -1, 1, 3], ['4410 Micro Lipo USBC'], ['805 slide switch', -8]],
-    note: 'A 1200 mAh battery taped under the Marauder board; on it, a 2.8in ILI9341 touch screen on its header, the screen through the top. The battery plugs into the USB-C charger; the charger’s BAT pad, through the slide switch, to the Marauder’s power-in pad (check your revision’s silkscreen).' },
-  'Pocket voice assistant (Whisplay HAT, Pi Zero 2 W, PiSugar 3)': { parts: [['258 1200mAh lipo', 0], ['PiSugar 3 battery board', -3, 0, 1], ['Raspberry Pi Zero 2 W', 0, 1, 0.5], ['PiSugar Whisplay HAT', -1, 2, 5]],
-    note: 'Bottom to top: the 1200 mAh battery (taped to the floor), the PiSugar 3 (its pogo pins on the Pi’s pads), the Pi Zero 2 W, the Whisplay HAT on the 40-pin header, its screen and buttons through the top. The battery plugs into the PiSugar; charge through its USB-C. The Pi Zero 2 W is Hasanain Shuja’s GrabCAD model, on your own shelf (tools/grabcad.mjs): no openly licensed one exists, so this build is not offered without it.' },
-  'LoRa GPS tracker (Feather M0 RFM95, GPS and OLED FeatherWings)': { parts: [['3898 400mAh Battery', 0], ['3178 Feather M0 RFM95', undefined, 0, 1], ['3133 Adafruit Ultimate GPS FeatherWing', 0, 1, 5], ['4650 OLED FeatherWing', -1, 2, 5]],
-    note: 'A stack on stacking headers, a 400 mAh battery taped under it: the Feather, the GPS wing, the OLED wing with its screen and buttons through the top. The battery plugs into the Feather, which charges it over its USB. The radio needs an antenna: a 78 mm wire for 915 MHz (82 mm for 868), or a uFL to SMA pigtail out through a hole.' },
-  'E-ink weather display (ESP32 Feather V2, 2.9in e-ink wing, BME280)': { parts: [['3898 400mAh Battery', 0], ['5400 ESP32 Feather V2', undefined, 0, 1], ['4778 2.9 inch E-Ink Featherwing', -1, 1, 5], ['Adafruit BME280', 2]],
-    note: 'A 400 mAh battery taped under the Feather; the Feather plugs into the back of the e-ink wing; the screen shows through the top. The BME280 sits under a 2 mm hole so it reads the room, not the case. The battery plugs into the Feather, which charges it over its USB.' },
-  'NeoPixel lamp (QT Py ESP32-S3, 24 NeoPixel ring)': { parts: [['5426 QT Py ESP32-S3', -2], ['24x NeoPixel Ring 1586', -9, 0, 2, true]],
-    note: 'The ring shines up through a window with a clear pane (print it in clear or white, or set a frosted pane in). The QT Py’s USB-C powers both: the ring’s 5V to the QT Py’s 5V, GND to GND, DIN to a data pin.' },
-  'LED matrix clock (Matrix Portal S3, 64x32 panel)': { parts: [['5778 Matrix Portal S3', 0], ['5036 RGB Matrix 64x32, 2.5 mm pitch', -1, 0], ['4090 USB C Breakout']],
-    note: 'A Tidbyt-style tile: the 64x32 panel’s face through the top, the case stood on its edge. The Matrix Portal plugs straight onto the HUB75 header in the middle of the panel’s back, too far in for its own USB-C to reach a wall, so power comes in through the USB-C breakout in the wall: its VBUS and GND to the panel’s power lead and to the Portal’s screw terminals (feeding 5 V in there is unverified: check Adafruit’s Matrix Portal S3 guide first). Use a 5 V supply of 2 A or more. To program the Portal, open the case and plug into its own USB-C. The Portal is laid under the panel’s back, so the case is deeper than the real stack (on the panel it sits among the standoffs).' },
-  'Keyboard handheld (Feather ESP32-S3, 2in TFT, BlackBerry Q10 keyboard)': { parts: [['258 1200mAh lipo', 0], ['5323 Feather ESP32-S3', undefined, 0, 1], ['4311 2in TFT IPS Display', -1], ['BlackBerry Q10 keyboard', -1], ['805 slide switch', -8]],
-    note: 'A 1200 mAh battery taped under the Feather; the 2in screen and the BlackBerry Q10 keyboard (as sold on a breakout, I2C) through the top, the Feather’s USB-C out through the wall. The screen takes 3V, GND and SPI; the keyboard 3V, GND, SDA and SCL. The battery’s red lead through the slide switch to the Feather’s JST socket; the Feather charges it over its USB. The keyboard is arturo182’s model of it (CERN-OHL).' },
-  'Plant monitor (QT Py ESP32-S3, Lipo Charger BFF, 500 mAh)': { parts: [['1578 500mAh battery', 0], ['5397 Lipo Charger BFF', undefined, 0, 1, false, true], ['5426 QT Py ESP32-S3', undefined, 1, 1.4]],   // 1.4: the header's 2.5 mm spacer between the boards, less the 1.1 the QT Py's diodes hang under its own (5426 STEP)
-    note: 'A 500 mAh battery under the Lipo Charger BFF, the QT Py on the BFF (the BFF solders to the QT Py’s back); the battery plugs into the BFF, which charges it over the QT Py’s USB-C, out through the wall. The soil sensor (Adafruit 4026, STEMMA) stays out in the pot: no opening here lets its probe through the case, so its STEMMA QT cable comes in through a hole you add (Hole, 2 mm, on any part, or drill it) to the QT Py’s STEMMA QT socket.' },
-  'Meshtastic pocket node (RAK19003 + RAK4631 WisBlock, 500 mAh)': { parts: [['1578 500mAh battery', 0], ['RAK19003 + RAK4631 WisBlock (Meshtastic)', -3, 0, 1], ['Connector Coaxial: SMA_Amphenol_132289_EdgeMount', -2], ['805 slide switch', -8]],
-    note: 'A 500 mAh battery taped under the WisBlock; the board’s USB-C out through one end wall, an SMA socket through the other for the antenna, on a u.FL to SMA pigtail from the RAK4631’s LoRa u.FL. Never power the radio up without the antenna on. The battery’s red lead goes through the slide switch to the base board’s battery socket; the board charges it over its USB-C. The board model is from the meshtastic/enclosures repository (CC BY 4.0): its licence is the contributors’ own declaration that the files are theirs to give.' },
-  'IoT button (QT Py ESP32-S3, NeoPixel button BFF)': { parts: [['5426 QT Py ESP32-S3'], ['5666 Iot Button NeoPixel BFF', undefined, 0, 1]],
-    note: 'The button BFF solders to the QT Py’s back, its button and NeoPixel up through the top; the QT Py’s USB-C out through the wall powers it.' },
-};
 const builds = $<HTMLSelectElement>('#build');
 builds.replaceChildren(new Option('Start from a build…'));
 // only the builds every part of which is on the shelf: one needing a part from your own shelf (a GrabCAD model) is not offered without it
@@ -174,12 +147,14 @@ async function putBuild(name: string) {
       q.mesh.rotation.z = under.mesh.rotation.z + (long(q.mesh) === long(under.mesh) ? 0 : Math.PI / 2);   // long side over long side: each file has its own axes
       q.mesh.position.set(under.mesh.position.x, under.mesh.position.y, q.mesh.position.z + box(under.mesh).max.z + gap - box(q.mesh).min.z);
       if (flush) {
-        // the socket's end of the part under it: along its long side, + for end A (-2), - for end B (-3) (spot.ts facing)
-        if (under.port !== -2 && under.port !== -3) throw new Error(`${shelf} is flush with a part with no socket at an end`);
-        const b = under.mesh.geometry.boundingBox!, s = under.port === -2 ? 1 : -1;
-        const dir = new THREE.Vector3(...(b.max.x - b.min.x > b.max.y - b.min.y ? [s, 0, 0] : [0, s, 0]) as [number, number, number]).applyEuler(under.mesh.rotation).round();
+        // the socket's end of the part under it, or of this part when that one has none (a SuperMini on a battery: its USB at the battery's
+        // edge, not 20 mm in): along its long side, + for end A (-2), - for end B (-3) (spot.ts facing)
+        const end = [under, q].find(x => x.port === -2 || x.port === -3);
+        if (!end) throw new Error(`${shelf} is flush with a part, but neither has a socket at an end`);
+        const b = end.mesh.geometry.boundingBox!, s = end.port === -2 ? 1 : -1;
+        const dir = new THREE.Vector3(...(b.max.x - b.min.x > b.max.y - b.min.y ? [s, 0, 0] : [0, s, 0]) as [number, number, number]).applyEuler(end.mesh.rotation).round();
         const reach = (m: THREE.Mesh) => { m.updateMatrix(); const box = m.geometry.boundingBox!.clone().applyMatrix4(m.matrix); return dir.dot(dir.x + dir.y > 0 ? box.max : box.min); };   // how far it reaches that way, in the plate's frame
-        q.mesh.position.addScaledVector(dir, reach(under.mesh) - reach(q.mesh));
+        q.mesh.position.addScaledVector(dir, end === q ? Math.max(0, reach(under.mesh) - reach(q.mesh)) : reach(under.mesh) - reach(q.mesh));   // its own socket only ever out: one already past the edge stays
       }
     }
     made.push(q);

@@ -26,6 +26,7 @@ import { mark, release, track } from './src/gc.ts';
 import { CLEAR, hullOf, openings } from './src/openings.ts';
 import { holders } from './src/mount.ts';
 import { clipSpots } from './src/clips.ts';
+import { BUILDS, BATTERY, CHARGES } from './src/builds.ts';
 
 const m = await Module(); m.setup(); track(m);
 // what a build makes is freed after it: a static, a method and a constructor are each seen (gc.ts once saw only the statics, and leaked 7 MB a build)
@@ -481,4 +482,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(l.pitch!.lo >= 18 - 0.05 && l.pitch!.low, `key spacing should stop where 18 mm caps touch, got ${l.pitch!.lo}`);
   assert.ok(Object.values(l).every(x => x!.lo <= x!.hi), 'a limit ran backwards');
   console.log('ok  layout sliders stop where caps would collide'); }
+{ for (const [name, b] of Object.entries(BUILDS)) {
+    if (b.parts.some(([p]) => BATTERY.test(p))) assert.ok(b.parts.some(([p]) => CHARGES.has(p)), `${name}: has a battery without a charger`);
+  }
+  console.log(`ok  every build with a battery has a charger (${Object.keys(BUILDS).length} builds)`); }
 console.log('all checks passed');
