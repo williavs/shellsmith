@@ -18,8 +18,9 @@ const WANTS: [RegExp, Spot][] = [
 ];
 // bare connectors, whose solder lugs and pins fool the shape test: the end looked at in the file
 const ENDS: Record<string, number> = { '3692 TRS Jack': -2, '805 slide switch': -8 };
-// whose shape test reads them upside down, looked at: the PyGamer's back carries more flat area than its screen
-const UPSIDE = new Set(['Adafruit PyGamer']);
+// whose shape test reads them upside down, looked at: the PyGamer's back carries more flat area than its screen; the PyBadge, CLUE, MagTag and
+// the TFT Bonnet came in PCB side up, their buttons or headers standing taller than the glass (2026-12-17, shot from above)
+const UPSIDE = new Set(['Adafruit PyGamer', '4200 PyBadge', '4500 CLUE nRF52840', '4800 MagTag', '4506 TFT Bonnet']);
 /** What a part wants by its kind: its opening, or that it stands up through the top. A socket's end and a knob's stem are read off its
  *  shape; a knob is also turned stem up, whichever way its file was drawn. */
 export function wants(name: string, geo: THREE.BufferGeometry): Spot {
