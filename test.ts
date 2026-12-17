@@ -485,7 +485,9 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
 { for (const [name, b] of Object.entries(BUILDS)) {
     if (b.parts.some(([p]) => BATTERY.test(p))) assert.ok(b.parts.some(([p]) => CHARGES.has(p)), `${name}: has a battery without a charger`);
   }
-  console.log(`ok  every build with a battery has a charger (${Object.keys(BUILDS).length} builds)`); }
+  console.log(`ok  every build with a battery has a charger (${Object.keys(BUILDS).length} builds)`);
+  for (const [name, b] of Object.entries(BUILDS)) for (const [p, , on] of b.parts) assert.ok(on === undefined || !BATTERY.test(b.parts[on][0]), `${name}: ${p} is stacked on a battery`);
+  console.log('ok  nothing in a build is stacked on a battery'); }
 { // multi-opening part: a 40x30x1.6 board with a USB-C overhanging +x by 0.5, a 6x6x3.5 tactile button, an 0805 LED and a 30x20x2 display on top.
   // Named solids find every bit and make the display the window; unnamed, the shape fallback still finds the button above the display and the USB at the edge.
   const pieces: [string, THREE.BufferGeometry][] = [

@@ -9,7 +9,7 @@ import { label, onPcb } from './geom';
 import { $, S, parts, whole } from './state';
 import { arrange } from './spot';
 import { segment } from './ui';
-import { BUILDS } from './builds';
+import { BATTERY, BUILDS } from './builds';
 
 type Kit = { parts: [shelf: string, port?: number, role?: 'mcu' | 'jack', behind?: number][]; note: string };   // no port: the part's kind decides (kind.ts)
 export const DECK = 'Typing deck (Feather nRF52840, 2.9 in e-ink, 3 AA)';
@@ -140,6 +140,7 @@ async function putBuild(name: string) {
     await fromShelf(shelf, port === undefined ? {} : { port });
     if (parts.length === n) throw new Error(`${shelf} did not load`);                // fail loud: a build missing a part is not that build
     const q = parts.at(-1)!, under = on === undefined ? undefined : made[on];
+    if (under && BATTERY.test(under.name)) throw new Error(`${shelf} is stacked on a battery: a battery holds nothing`);
     if (flip) q.mesh.rotateX(Math.PI);
     const box = (m: THREE.Mesh) => (m.updateMatrix(), m.geometry.boundingBox!.clone().applyMatrix4(m.matrix));   // as it stands, flipped or not
     if (under) {
