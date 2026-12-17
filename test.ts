@@ -63,6 +63,17 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
       -10.31231689453125, -14.9002103805542, 3.200000047683716, -16.112228393554688, 14.999937057495117, -2.309802293777466, 14.88779067993164, 15.000062942504883, -0.5000004768371582]) }]);
   assert.deepEqual(r.warn, []);   // the plate keeps its biggest piece whatever happens: the warning is what says it split
   console.log('ok  the wall under a socket on the plate stands on the floor: one bottom plate'); }
+// a socket on a board stacked under a bigger one (a Feather under an e-ink wing): the wall forms at the bigger board, 14 mm past the socket.
+// A USB-C plug's grip (12.35 x 6.5 at most, USB-C spec) has to reach the socket's face all the same: nothing of the case in its way
+{ const slab = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1];
+  const feather: Part = { id: 1, name: 'feather', port: -2, matrix: I, points: new Float32Array([...slab(-11, 11, -25, 25, 0, 1.6), ...slab(-4.47, 4.47, 24, 26, 1.6, 4.86)]) };
+  const wing: Part = { id: 2, name: 'wing', matrix: I, points: new Float32Array(slab(-30, 30, -25, 40, 8, 10)) };
+  const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [feather, wing]), at = r.parts.find(q => q.id === 1)!.matrix;
+  const plug = m.Manifold.cube([12.35, 40, 6.5], true).translate([0, 26 + 20.05, 3.23]).transform(at as never);
+  const hit = plug.intersect(r.solid).volume();
+  assert.ok(hit < 1e-3, `a USB-C plug cannot reach a socket 14 mm inside the wall: ${hit.toFixed(1)} mm³ of case in its way`);
+  console.log('ok  a socket set back behind a bigger board gets a pocket its plug reaches through'); }
 // a button too short to push is said, by how far a finger reaches into its hole: a 4.3 mm switch's plunger ends under a 2.4 mm top, an 8 mm one stands over it
 { const sw = (tall: number): Part => ({ id: 1, name: `switch ${tall}`, points: tact6(tall), stem: 4.1, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] });
   const said = (tall: number) => box(m, { ...DEFAULTS, mode: 'box' }, [sw(tall)]).warn.some(w => /too deep for a finger/.test(w));

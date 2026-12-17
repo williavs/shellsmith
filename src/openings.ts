@@ -97,7 +97,12 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     // out through a wall: stand that end (or side) up, take the outline seen from there plus 1.5 for a plug's body, lay it back down. Out of
     // an end that is the socket's outline, not the board's; out of a side, the whole part's (a slide switch's lever travels along it)
     const { onX, s } = facing(q), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0];
-    return ([-2, -3].includes(q.port!) ? nose(q) : q.hull!).rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
+    if (![-2, -3].includes(q.port!)) return q.hull!.rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
+    // a socket set back from the wall (a board stacked under a bigger one: the wall forms at that one) has a pocket from its face out, as wide
+    // as a plug's grip: a USB-C plug's is 12.35 x 6.5 at most (USB-C spec), 1.7 and 1.6 round its 8.94 x 3.26 socket, so 2.2 with air, square
+    // cornered as the grip is. A socket at the wall has its face outside it already: the pocket starts past the case and changes nothing
+    const tip = nose(q).rotate(up), face = tip.project(), z = tip.boundingBox().max[2];
+    return face.offset(1.5).extrude(60).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
   };
   const ports = parts.filter(q => q.port).map(q => port(q).transform(q.matrix as never));
   // a socket, jack or lever wants to be level with the OUTSIDE of the wall. The wall is drawn round what the parts need, so for the outline
