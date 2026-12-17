@@ -71,6 +71,9 @@ MORE = [
     ['Lambosaurus/KicadLib (MIT)', 'Lambosaurus/KicadLib', 'main', '^Step/(assembly|batt|conn|led|mech|mic|module|motor|relay|sensor|switch|transducer)/', '', LFS],
     ['Gekkio KiCad libraries (CC BY 4.0)', 'Gekkio/gekkio-kicad-libs', 'main', 'Battery|Button|Connector', ''],
     ['nowae/kicad-packages3d (CC0)', 'nowae/kicad-packages3d', 'main', 'Board|Button|LED', ''],
+    ['ATOOMNETKICAD, by Marc Ketel (CC BY-SA 4.0, designs exempt)', 'atoomnetmarc/ATOOMNETKICAD', 'main', '^3d models/', ''],   # his own FreeCAD models: the README says third-party ones were left out
+    ['atoomnetmarc/3d-models, by Marc Ketel (Apache-2.0)', 'atoomnetmarc/3d-models', 'main', '^Rocker switch', ''],   # the rest of the repo is household brackets
+    ['cloudrift-ai/aipc (MIT)', 'cloudrift-ai/aipc', 'main', '^parts/purchased/espressif-esp32-s3-devkitc-1/', ''],   # drawn by them from Espressif's v1.1 drawing; the repo's other parts are not electronics
     # Würth's own terms let its models be downloaded and used in designs, not passed on unchanged: so fetched from Würth like the rest, never kept
     ['Würth Elektronik KiCad library (Würth licence terms)', 'WurthElektronik/KiCad-Library', 'master', '^3dmodels/(Switch|LED|ICLED|Display)', ''],
 ]
