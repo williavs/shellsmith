@@ -13,7 +13,7 @@ import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
-import { bitsOf, holesOf, wants, type Solid } from './src/kind.ts';
+import { bitsOf, headersOf, holesOf, wants, withoutSolids, type Solid } from './src/kind.ts';
 import { limits } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -535,4 +535,26 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(screenProbe.intersect(r.solid).volume() < 1e-3, `screen window blocked: ${screenProbe.intersect(r.solid).volume().toFixed(2)} mm³`);
   assert.ok(roofProbe.intersect(r.solid).volume() > 5, 'roof probe proves nothing: case top missing over bare board');
   console.log('ok  box() cuts USB wall opening, top button, top LED, and display window clean'); }
+{ // optional pin headers: 40x20x1.6 PCB, 9x7x3 usb_c on top, 10 unnamed 0.64x0.64x8.5 pins at 2.54 pitch under it and an unnamed 25x2.5x2.5 housing they pass through
+  const pieces: [string, THREE.BufferGeometry][] = [
+    ['PCB', new THREE.BoxGeometry(40, 20, 1.6).translate(0, 0, 0.8)],
+    ['usb_c', new THREE.BoxGeometry(9, 7, 3).translate(16, 0, 3.1)],
+    ...Array.from({ length: 10 }, (_, k): [string, THREE.BufferGeometry] => ['', new THREE.BoxGeometry(0.64, 0.64, 8.5).translate((k - 4.5) * 2.54, -7.5, -4.25)]),
+    ['', new THREE.BoxGeometry(25, 2.5, 2.5).translate(0, -7.5, -1.25)],
+  ];
+  const solids: Solid[] = [];
+  let start = 0;
+  for (const [name, g] of pieces) { const count = g.attributes.position.count; solids.push({ name, start, count }); start += count; }
+  const geo = mergeGeometries(pieces.map(([, g]) => g));
+  geo.computeBoundingBox();
+  const fullTall = geo.boundingBox!.max.z - geo.boundingBox!.min.z;
+  const hdr = headersOf(geo, solids);
+  assert.deepEqual(hdr, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], `expected the 10 pins and housing, got ${JSON.stringify(hdr)}`);
+  assert.deepEqual(headersOf(geo, [{ name: 'fused', start: 0, count: geo.attributes.position.count }]), [], 'single-solid part should report no headers');
+  const bare = withoutSolids(geo, solids, hdr);
+  const bareTall = bare.geo.boundingBox!.max.z - bare.geo.boundingBox!.min.z;
+  assert.ok(Math.abs(fullTall - 13.1) < 1e-4 && Math.abs(bareTall - (1.6 + 3)) < 1e-4, `height with/without headers: ${fullTall.toFixed(2)} -> ${bareTall.toFixed(2)}`);
+  assert.ok(Math.abs(bare.geo.boundingBox!.min.z) < 1e-4, 'removing headers shifted the board frame');
+  assert.ok(bitsOf(bare.geo, bare.solids).bits.some(b => b.kind === 'socket' && b.wall === -2), 'remapped solids lost the USB bit');
+  console.log(`ok  headersOf: finds 10 unnamed pins + housing, stripping them drops height ${fullTall.toFixed(1)} -> ${bareTall.toFixed(1)} mm`); }
 console.log('all checks passed');

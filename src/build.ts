@@ -11,6 +11,9 @@ const waiting: (() => void)[] = [];
 /** Resolves when the build of what is on the page NOW has come back. */
 export const settled = () => new Promise<void>(r => waiting.push(r));
 
+/** Drop a part's cached points so the next rebuild sends its new geometry to the worker. */
+export const forget = (id: number) => { sent.delete(id); };
+
 /** Anything else for the worker (the keycap set). */
 export const ask = (msg: object) => worker.postMessage(msg);
 

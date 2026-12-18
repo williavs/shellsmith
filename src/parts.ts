@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SWITCHES, label, type Bit } from './geom';
-import { onBuilt, rebuild } from './build';
+import { forget, onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, type Placed, type Spot } from './state';
-import { bitsOf, glassOf, holesOf, run, wants, type Solid } from './kind';
+import { bitsOf, glassOf, headersOf, holesOf, run, wants, withoutSolids, type Solid } from './kind';
 import { OUT, arrange, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
@@ -66,16 +66,52 @@ const MOUNTS: Record<string, number[]> = { '3692 TRS Jack': [6.3, 4] };
 const WALLS: Record<number, string> = { [-2]: 'end A', [-3]: 'end B', [-7]: 'side A', [-8]: 'side B' };
 const BITS: Record<Bit['kind'], [string, string]> = { socket: ['Socket', 'Sockets'], button: ['Button', 'Buttons'], switch: ['Switch', 'Switches'], light: ['Light', 'Lights'], mic: ['Mic', 'Mics'], sensor: ['Sensor', 'Sensors'], sound: ['Sound', 'Sounds'], card: ['Card', 'Cards'] };
 
+const headerUI = new WeakMap<Placed, { hdr: number[]; sync: () => void }>();
+
+function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined) {
+  const found = !loose && stem === undefined ? bitsOf(geo, solids, port) : undefined;
+  return {
+    points: geo.attributes.position.array as Float32Array,
+    glass: found?.glass ?? (geo.index ? glassOf(geo) : undefined),
+    holes: holesOf(geo),
+    bits: found?.bits.length ? found.bits : undefined,
+    under: underside(geo),
+  };
+}
+
+/** Rebuild a placed part's geometry with or without its pin-header solids, keeping its position and frame intact. */
+export function setHeaders(q: Placed, on: boolean) {
+  const entry = headerUI.get(q);
+  if (!entry || !q.solids || q.headers === on) return;
+  q.headers = on;
+  const { geo, solids } = on ? { geo: q.full, solids: q.solids } : withoutSolids(q.full, q.solids, entry.hdr);
+  const prev = q.mesh.geometry, low = () => (q.mesh.updateMatrixWorld(), new THREE.Box3().setFromObject(q.mesh).min.z), was = low();
+  q.mesh.geometry = geo;
+  if (prev !== q.full) prev.dispose();
+  geo.computeBoundingBox();
+  q.mesh.position.z += was - low();                                              // its lowest point stays put: with headers it stands on its pins, without them it sits down where they were
+  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem));
+  forget(q.id);                                                                  // its new points go to the worker, which then remakes its hull
+  entry.sync();
+  rebuild();
+  draw();
+}
+
 function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind }: Spot = {}) {
-  const geo = mesh.geometry;
+  const full = mesh.geometry, solids = full.userData.solids as Solid[] | undefined;
+  full.computeBoundingBox();
+  const hdr = !loose && stem === undefined && solids?.length ? headersOf(full, solids) : [];
+  // boards come in bare by default: strip optional headers before spotting so the bare board seats on the floor
+  const active = hdr.length ? withoutSolids(full, solids!, hdr) : { geo: full, solids };
+  const geo = active.geo;
+  mesh.geometry = geo;
   geo.computeBoundingBox();
   mesh.rotation.order = 'ZYX';                                       // rotation.z is its turn seen from above, flipped over or not (spot.ts arrange, kits.ts stacks)
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const found = !loose && stem === undefined ? bitsOf(geo, geo.userData.solids as Solid[] | undefined, port) : undefined;
-  const q: Placed = { id: ++ids, name, mesh, points: geo.attributes.position.array as Float32Array, glass: found?.glass ?? (geo.index ? glassOf(geo) : undefined), holes: holesOf(geo), bits: found?.bits.length ? found.bits : undefined, under: underside(geo), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
-    drop: () => { select(); plate.remove(mesh); geo.dispose(); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
+  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
+    drop: () => { select(); plate.remove(mesh); if (mesh.geometry !== full) mesh.geometry.dispose(); full.dispose(); forget(q.id); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
   const choices = loose ? [['Light: open', port], ['Grill: slots', -4], ['Grill: holes', -5], ['Grill: honeycomb', -6], ['No opening (shines up through clear switches)', 0]] as const : [['No opening', 0], ['Hole, 2 mm', 2], ['Window over the screen', -1], ['Window + clear pane', -9], ['Window, bevelled', -10], ['Grill: slots', -4], ['Grill: holes', -5], ['Grill: honeycomb', -6], ['Wall, end A', -2], ['Wall, end B', -3], ['Wall, side A', -7], ['Wall, side B', -8]] as const;
@@ -114,13 +150,24 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   // (a light with no opening hides under the keys, under its clear switch)
   hole.onchange = () => { const was = q.port; q.port = +hole.value; showBits(); if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem }); rebuild(); draw(); };
   // the name gets a line to itself (minus the shelf's product number), the controls the line under it
-  const size = geo.boundingBox!.getSize(new THREE.Vector3()).toArray().map(v => v.toFixed(0)).join(' × ');
+  const sizeOf = (g: THREE.BufferGeometry) => g.boundingBox!.getSize(new THREE.Vector3()).toArray().map(v => v.toFixed(0)).join(' × ');
+  const nameEl = Object.assign(document.createElement('span'), { textContent: label(name), title: `${name}, ${sizeOf(geo)} mm` });
   // turn and flip right on its row: a part is turned where it is listed, not by first picking it and finding the buttons below
   const tool = (text: string, label: string, key: string) => Object.assign(document.createElement('button'), { textContent: text, title: label, ariaLabel: `${label}: ${name}`, onclick: (e: Event) => { e.stopPropagation(); select(q); nudge(key); } });
   const tools = document.createElement('div');
   tools.className = 'tools';
   tools.append(tool('↻', 'Turn a quarter (R)', 'r'), tool('⇅', 'Flip over (F)', 'f'), x);
-  li.append(Object.assign(document.createElement('span'), { textContent: label(name), title: `${name}, ${size} mm` }), tools, hole, where, extra);
+  li.append(nameEl, tools, hole, where, extra);
+  if (hdr.length) {
+    // ponytail: the header choice is not saved in the share link
+    const hdrCb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: q.headers });
+    hdrCb.onchange = () => setHeaders(q, hdrCb.checked);
+    const lab = Object.assign(document.createElement('label'), { onclick: (e: Event) => e.stopPropagation(), title: 'Include the pin headers in the model and the case' });
+    Object.assign(lab.style, { gridColumn: '1 / 4', display: 'inline-flex', gap: '4px', alignItems: 'center', fontSize: '0.85em', justifySelf: 'start' });
+    lab.append(hdrCb, 'Headers');
+    li.append(lab);
+    headerUI.set(q, { hdr, sync: () => { hdrCb.checked = q.headers; showBits(); nameEl.title = `${name}, ${sizeOf(q.mesh.geometry)} mm`; } });
+  }
   dropdown(hole); dropdown(where);
   showBits();
   li.onclick = () => select(q);

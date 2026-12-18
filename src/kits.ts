@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { onBuilt, rebuild, settled } from './build';
 import { seat, seated } from './hardware';
-import { fromShelf, pcbJack, PCB_JACK, select, stock } from './parts';
+import { fromShelf, pcbJack, PCB_JACK, select, setHeaders, stock } from './parts';
 import { PRESETS } from './boards';
 import { label, onPcb } from './geom';
 import { $, S, parts, whole } from './state';
@@ -144,6 +144,9 @@ async function putBuild(name: string) {
     if (flip) q.mesh.rotateX(Math.PI);
     const box = (m: THREE.Mesh) => (m.updateMatrix(), m.geometry.boundingBox!.clone().applyMatrix4(m.matrix));   // as it stands, flipped or not
     if (under) {
+      // boards that plug together do it through their headers (a PiTFT on a Pi's 40-pin header: the 5 mm gaps in builds.ts are a header's);
+      // one laid flat on another (a DevKit on a panel's back, gap 0; a Pi on a PiSugar's pogo pins, 0.5) is wired, so stays bare
+      if (gap >= 2) { setHeaders(under, true); setHeaders(q, true); }
       const long = (m: typeof q.mesh) => { const b = m.geometry.boundingBox!; return b.max.x - b.min.x > b.max.y - b.min.y; };
       q.mesh.rotation.z = under.mesh.rotation.z + (long(q.mesh) === long(under.mesh) ? 0 : Math.PI / 2);   // long side over long side: each file has its own axes
       q.mesh.position.set(under.mesh.position.x, under.mesh.position.y, q.mesh.position.z + box(under.mesh).max.z + gap - box(q.mesh).min.z);

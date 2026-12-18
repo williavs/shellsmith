@@ -83,7 +83,110 @@ const BIT_RULES: [Bit['kind'], RegExp][] = [
   ['sound', /buzzer|speaker/i],
 ];
 
+const HEADER_RE = /header|pin_?hd|pinhd|\bpin\d|_pin\d|\b[12]x\d+\b|female|male|conn_?\d|housing/i;
+const isBitName = (name: string) => DISPLAY_RE.test(name) || BIT_RULES.some(([, re]) => re.test(name));
+const isUnnamed = (name: string) => !name.trim() || name.trim() === '?';   // occt-import-js names unnamed STEP solids '' or '?' (mithro's SuperMini)
+
 type Box = { min: [number, number, number]; max: [number, number, number]; dx: number; dy: number; dz: number; area: number };
+function solidBoxes(geo: THREE.BufferGeometry, solids: Solid[]): (Box | undefined)[] {
+  const p = geo.attributes.position as THREE.BufferAttribute;
+  return solids.map(s => {
+    if (!s.count) return undefined;
+    const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (let v = s.start; v < s.start + s.count; v++) {
+      const x = p.getX(v), y = p.getY(v), z = p.getZ(v);
+      if (x < min[0]) min[0] = x; if (x > max[0]) max[0] = x;
+      if (y < min[1]) min[1] = y; if (y > max[1]) max[1] = y;
+      if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
+    }
+    const dx = max[0] - min[0], dy = max[1] - min[1], dz = max[2] - min[2];
+    return { min, max, dx, dy, dz, area: dx * dy };
+  });
+}
+// the board itself is never a bit or a header: named board|pcb first, else the biggest-area thin solid (a PCB is 0.8 to 2.4 mm; 3.5 leaves margin)
+function boardSolids(solids: Solid[], sboxes: (Box | undefined)[], partArea: number) {
+  const boardSet = new Set<number>();
+  let boardIdx = -1;
+  solids.forEach((s, i) => { if (sboxes[i] && BOARD_RE.test(s.name)) { boardSet.add(i); if (boardIdx < 0 || sboxes[i]!.area > sboxes[boardIdx]!.area) boardIdx = i; } });
+  if (boardIdx < 0) {
+    solids.forEach((_, i) => { const sb = sboxes[i]; if (sb && sb.dz <= 3.5 && sb.area >= 0.35 * partArea && (boardIdx < 0 || sb.area > sboxes[boardIdx]!.area)) boardIdx = i; });
+    if (boardIdx >= 0) boardSet.add(boardIdx);
+  }
+  return { boardSet, boardIdx };
+}
+/** Indices of optional pin-header solids on a board: by name, by pin shape (two smallest extents < 1 mm, longest > 4 mm: standard 0.64 mm pins),
+ *  or an unnamed / header-named plastic strip (< 3.2 mm thin) whose footprint 3+ pins pass through. Empty for a single-solid part. */
+export function headersOf(geo: THREE.BufferGeometry, solids: Solid[] = []): number[] {
+  if (solids.length <= 1) return [];
+  geo.computeBoundingBox();
+  const b = geo.boundingBox!, sboxes = solidBoxes(geo, solids);
+  const { boardSet } = boardSolids(solids, sboxes, (b.max.x - b.min.x) * (b.max.y - b.min.y));
+  const found = new Set<number>(), pins: number[] = [];
+  for (let i = 0; i < solids.length; i++) {
+    const s = solids[i], sb = sboxes[i];
+    if (!sb || boardSet.has(i) || isBitName(s.name)) continue;
+    const [e0, e1, e2] = [sb.dx, sb.dy, sb.dz].sort((u, v) => u - v);
+    if (e0 < 1 && e1 < 1 && e2 > 4) { found.add(i); pins.push(i); }
+    else if (HEADER_RE.test(s.name)) found.add(i);
+  }
+  if (pins.length >= 3) {
+    for (let i = 0; i < solids.length; i++) {
+      const s = solids[i], sb = sboxes[i];
+      if (!sb || found.has(i) || boardSet.has(i) || isBitName(s.name)) continue;
+      if (!isUnnamed(s.name) && !HEADER_RE.test(s.name)) continue;
+      if (Math.min(sb.dx, sb.dy, sb.dz) >= 3.2) continue;
+      let hits = 0;
+      for (const pi of pins) {
+        const pb = sboxes[pi]!;
+        const a = pb.dz >= pb.dx && pb.dz >= pb.dy ? 2 : pb.dx >= pb.dy ? 0 : 1;
+        const u = a === 0 ? 1 : 0, v = a === 2 ? 1 : 2;
+        if (sb.min[u] <= pb.min[u] + 0.05 && pb.max[u] <= sb.max[u] + 0.05
+          && sb.min[v] <= pb.min[v] + 0.05 && pb.max[v] <= sb.max[v] + 0.05
+          && sb.min[a] <= pb.max[a] + 0.05 && pb.min[a] <= sb.max[a] + 0.05) hits++;
+      }
+      if (hits >= 3) found.add(i);
+    }
+  }
+  if (!found.size || found.size >= solids.length) return [];   // never strip every solid of a standalone connector
+  return [...found].sort((a, b) => a - b);
+}
+/** Copy `geo` without the solids at `drop`, keeping the same coordinate frame (no re-centring) and remapping the kept solids' vertex ranges. */
+export function withoutSolids(geo: THREE.BufferGeometry, solids: Solid[], drop: Iterable<number>): { geo: THREE.BufferGeometry; solids: Solid[] } {
+  const omit = new Set(drop), kept: Solid[] = [], remap = new Int32Array(geo.attributes.position.count).fill(-1);
+  let total = 0;
+  for (let i = 0; i < solids.length; i++) {
+    if (omit.has(i)) continue;
+    const s = solids[i];
+    kept.push({ name: s.name, start: total, count: s.count });
+    for (let v = 0; v < s.count; v++) remap[s.start + v] = total + v;
+    total += s.count;
+  }
+  const out = new THREE.BufferGeometry();
+  for (const [key, attr] of Object.entries(geo.attributes)) {
+    const item = attr.itemSize, src = attr.array as Float32Array;
+    const arr = new (src.constructor as new (n: number) => Float32Array)(total * item);
+    let at = 0;
+    for (let i = 0; i < solids.length; i++) {
+      if (omit.has(i)) continue;
+      const s = solids[i];
+      arr.set(src.subarray(s.start * item, (s.start + s.count) * item), at * item);
+      at += s.count;
+    }
+    out.setAttribute(key, new THREE.BufferAttribute(arr, item, attr.normalized));
+  }
+  if (geo.index) {
+    const src = geo.index.array, tri: number[] = [];
+    for (let t = 0; t < src.length; t += 3) {
+      const a = remap[src[t]], b = remap[src[t + 1]], c = remap[src[t + 2]];
+      if (a >= 0 && b >= 0 && c >= 0) tri.push(a, b, c);
+    }
+    out.setIndex(new THREE.BufferAttribute(new Uint32Array(tri), 1));
+  }
+  out.userData.solids = kept;
+  out.computeBoundingBox();
+  return { geo: out, solids: kept };
+}
+
 const wallCode = (longX: boolean, axis: 0 | 1, sign: 1 | -1): -2 | -3 | -7 | -8 => (axis === 0) === longX ? (sign > 0 ? -2 : -3) : (sign > 0 ? -7 : -8);
 const rectPlan = (x0: number, x1: number, y0: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y1];
 const boxesTouch = (a: [number, number, number, number], b: [number, number, number, number], pad = 0) => a[0] <= b[1] + pad && b[0] <= a[1] + pad && a[2] <= b[3] + pad && b[2] <= a[3] + pad;
@@ -105,26 +208,8 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
   const p = geo.attributes.position as THREE.BufferAttribute, idx = geo.index, b = geo.boundingBox!;
   const partDx = b.max.x - b.min.x, partDy = b.max.y - b.min.y, longX = partDx > partDy;
   const triCount = idx ? idx.count : p.count, vi = (k: number) => idx ? idx.getX(k) : k;
-  const sboxes: (Box | undefined)[] = solids.map(s => {
-    if (!s.count) return undefined;
-    const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-    for (let v = s.start; v < s.start + s.count; v++) {
-      const x = p.getX(v), y = p.getY(v), z = p.getZ(v);
-      if (x < min[0]) min[0] = x; if (x > max[0]) max[0] = x;
-      if (y < min[1]) min[1] = y; if (y > max[1]) max[1] = y;
-      if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
-    }
-    const dx = max[0] - min[0], dy = max[1] - min[1], dz = max[2] - min[2];
-    return { min, max, dx, dy, dz, area: dx * dy };
-  });
-  // the board itself is never a bit: named board|pcb first, else the biggest-area thin solid (a PCB is 0.8 to 2.4 mm; 3.5 leaves margin)
-  const boardSet = new Set<number>();
-  let boardIdx = -1;
-  solids.forEach((s, i) => { if (sboxes[i] && BOARD_RE.test(s.name)) { boardSet.add(i); if (boardIdx < 0 || sboxes[i]!.area > sboxes[boardIdx]!.area) boardIdx = i; } });
-  if (boardIdx < 0) {
-    solids.forEach((_, i) => { const sb = sboxes[i]; if (sb && sb.dz <= 3.5 && sb.area >= 0.35 * partDx * partDy && (boardIdx < 0 || sb.area > sboxes[boardIdx]!.area)) boardIdx = i; });
-    if (boardIdx >= 0) boardSet.add(boardIdx);
-  }
+  const sboxes = solidBoxes(geo, solids);
+  const { boardSet, boardIdx } = boardSolids(solids, sboxes, partDx * partDy);
   const B = boardIdx >= 0 ? sboxes[boardIdx]! : undefined;
   const bx0 = B ? B.min[0] : b.min.x + run(geo, 0, -1, ([across]) => across < 0.8);
   const bx1 = B ? B.max[0] : b.max.x - run(geo, 0, 1, ([across]) => across < 0.8);
