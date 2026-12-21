@@ -32,7 +32,7 @@ await call('Page.addScriptToEvaluateOnNewDocument', { source: `
   (function f() { __p.frames++; requestAnimationFrame(f); })();
   const W = Worker;
   window.Worker = class extends W {
-    postMessage(m, ...a) { if (m && m.p && m.n !== undefined) { __p.inflight++; __p.sent = performance.now(); } return super.postMessage(m, ...a); }
+    postMessage(m, ...a) { if (m && m.p && m.parts) { __p.inflight++; __p.sent = performance.now(); } return super.postMessage(m, ...a); }
     set onmessage(f) { super.onmessage = e => { const build = e.data && e.data.ms !== undefined, t = performance.now(), sent = __p.sent; if (build || e.data?.error) __p.inflight--; if (e.data?.error) __p.errors = (__p.errors ?? 0) + 1; __p.msgs = (__p.msgs ?? 0) + 1; f(e); if (build) { const h = performance.now() - t; __p.builds.push({ ms: e.data.ms, wall: t - sent, main: h, tris: [e.data.body, e.data.bottom].reduce((s, m) => s + (m ? m.idx.length / 3 : 0), 0) }); __p.handler.push(h); } }; }
   };
 ` });
@@ -43,7 +43,7 @@ await call('Profiler.enable');
 await call('Profiler.setSamplingInterval', { interval: 200 });
 
 // quiet: no build in flight, nothing fetching, and no long task for 800 ms
-const quiet = `await new Promise(r => { let since = performance.now(); const f = () => { const busy = __p.inflight > 0 || /Reading|Fetching/.test(document.querySelector('#stat')?.textContent ?? '') || __p.lt.some(([s, d]) => s + d > performance.now() - 800); if (busy) since = performance.now(); if (performance.now() - since > 800) r(); else if (performance.now() - __p.t0 > 60000) { __p.stuck = { inflight: __p.inflight, msgs: __p.msgs, errors: __p.errors, stat: document.querySelector('#stat').textContent, warn: document.querySelector('#warn').textContent, power: document.querySelector('#powerNote').textContent }; r(); } else setTimeout(f, 50); }; f(); });`;
+const quiet = `await new Promise(r => { let since = performance.now(); const f = () => { const busy = __p.inflight > 0 || /Reading|Fetching/.test(document.querySelector('#stat')?.textContent ?? '') || __p.lt.some(([s, d]) => s + d > performance.now() - 800); if (busy) since = performance.now(); if (performance.now() - since > 800) r(); else if (performance.now() - (__p.t0 ?? 0) > 60000) { __p.stuck = { inflight: __p.inflight, msgs: __p.msgs, errors: __p.errors, stat: document.querySelector('#stat').textContent, warn: document.querySelector('#warn').textContent, power: document.querySelector('#powerNote').textContent }; r(); } else setTimeout(f, 50); }; f(); });`;
 
 /** Inclusive ms per function (counted once per sample, however deep it recurs), from a CPU profile. */
 function tops(profile, n = 14) {
