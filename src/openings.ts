@@ -141,11 +141,11 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     }
     if (bit.kind === 'light' || bit.kind === 'mic' || bit.kind === 'sensor') {
       const [cx, cy] = center(bit.plan), r = bit.kind === 'light' ? 0.8 : bit.kind === 'mic' ? 0.6 : 1;
-      return Number.isFinite(cx) ? Manifold.cylinder(60, r, r, 32).translate([cx, cy, bit.lo]) : none;
+      return Number.isFinite(cx) ? Manifold.cylinder(60, r, r, 32).translate([cx, cy, bit.down ? bit.hi - 60 : bit.lo]) : none;
     }
     const cs = poly(bit.plan);
     if (cs.isEmpty()) return none;
-    if (bit.kind === 'sound') { const g = grill(cs, -4); return g.isEmpty() ? none : g.extrude(60).translate([0, 0, bit.lo]); }
+    if (bit.kind === 'sound') { const g = grill(cs, -4); return g.isEmpty() ? none : g.extrude(60).translate([0, 0, bit.down ? bit.hi - 60 : bit.lo]); }
     return cs.offset(0.4, 'Round').extrude(60).translate([0, 0, bit.lo]);
   };
   const opens: Opening[] = [];

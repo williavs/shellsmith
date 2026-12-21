@@ -250,7 +250,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
   // ---- named solids pass
   if (solids.some(s => s.name.trim())) {
     const dispSolids: { s: Solid; top: number }[] = [];
-    const hits: { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number }[] = [];
+    const hits: { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number; down?: true }[] = [];
     for (let i = 0; i < solids.length; i++) {
       if (boardSet.has(i)) continue;
       const s = solids[i], sb = sboxes[i];
@@ -278,20 +278,21 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       } else if (kind === 'switch') {
         if (near.d <= 1.5) wall = wallCode(longX, near.axis, near.sign);
         else if (sb.max[2] <= faceZ + 0.05) continue;
-      } else {
-        if (sb.max[2] <= faceZ + 0.05) continue;                           // light / mic / sensor / sound on the underside
       }
+      // a buzzer or mic on the back (the PyBadge's, the PyPortals', the MagTag's: opposite the screen) is heard through the floor; a light or sensor there is not seen
+      const down = kind !== 'button' && kind !== 'switch' && kind !== 'socket' && sb.max[2] <= faceZ + 0.05 || undefined;
+      if (down && kind !== 'sound' && kind !== 'mic') continue;
       matched = true;
       const pts: [number, number][] = [];
       for (let v = s.start; v < s.start + s.count; v++) pts.push([p.getX(v), p.getY(v)]);
       const box: [number, number, number, number] = [sb.min[0], sb.max[0], sb.min[1], sb.max[1]];
       // merge multi-body solids of the same component (e.g. switch body + plunger, USB shell + tongue) when their footprints overlap
       const same = hits.find(h => h.kind === kind && h.wall === wall && boxesTouch(h.box, box));
-      if (same) {
+      if (same && !down) {
         same.box = [Math.min(same.box[0], box[0]), Math.max(same.box[1], box[1]), Math.min(same.box[2], box[2]), Math.max(same.box[3], box[3])];
         same.lo = Math.min(same.lo, sb.min[2]); same.hi = Math.max(same.hi, sb.max[2]); same.pts.push(...pts);
         same.past = Math.max(same.past, wall ? -near.d : 0);
-      } else hits.push({ kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? Math.max(0, -near.d) : 0 });
+      } else hits.push({ kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? Math.max(0, -near.d) : 0, down });
     }
     if (dispSolids.length && triCount >= 3) {
       const out: number[] = [];
@@ -306,7 +307,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     }
     for (const h of hits) {
       const plan = hull2D(h.pts);
-      bits.push({ kind: h.kind, plan: plan.length ? plan : rectPlan(h.box[0], h.box[1], h.box[2], h.box[3]), lo: h.lo, hi: h.hi, ...(h.wall ? { wall: h.wall, past: h.past } : {}), on: true });
+      bits.push({ kind: h.kind, plan: plan.length ? plan : rectPlan(h.box[0], h.box[1], h.box[2], h.box[3]), lo: h.lo, hi: h.hi, ...(h.wall ? { wall: h.wall, past: h.past } : {}), ...(h.down ? { down: h.down } : {}), on: true });
     }
   }
 

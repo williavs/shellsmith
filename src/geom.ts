@@ -104,7 +104,7 @@ export const HAND: string[] = ['index', 'middle', 'ring', 'pinky', 'cols', 'rows
  *  plus 1.5, so a plug's body gets in (a USB socket, a jack, a switch lever). loose: no seat. mount: a panel-mount part's [thread diameter, thread length to its shoulder], so its wall hole is the thread's and the nut has wall to clamp. side: 1 = the right half only, 2 = the left only (the worker's business: build() takes the parts it is given). */
 /** An extra opening found on a part beyond its main `port`: a button, socket, switch, LED, mic, sensor, buzzer or card slot.
  *  plan: its outline seen from above (x, y pairs, part frame). lo / hi: its z range (part frame). wall: opens through that wall (same codes as port; omitted = straight out the top). */
-export type Bit = { kind: 'button' | 'socket' | 'switch' | 'light' | 'mic' | 'sensor' | 'sound' | 'card'; plan: number[]; lo: number; hi: number; wall?: -2 | -3 | -7 | -8; past?: number; on: boolean };   // past: how far a wall bit stands past its board's edge
+export type Bit = { kind: 'button' | 'socket' | 'switch' | 'light' | 'mic' | 'sensor' | 'sound' | 'card'; plan: number[]; lo: number; hi: number; wall?: -2 | -3 | -7 | -8; past?: number; down?: true; on: boolean };   // past: how far a wall bit stands past its board's edge. down: on the board's back, it opens through the floor
 export type Part = { id: number; name: string; points: Float32Array; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; matrix: number[]; port?: number; loose?: boolean; side?: number; mount?: number[]; stem?: number; under?: number; hull?: Manifold };
 export type Mesh = { pos: Float32Array; idx: Uint32Array };
 

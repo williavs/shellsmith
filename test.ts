@@ -534,7 +534,17 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(ledProbe.intersect(r.solid).volume() < 1e-3, `LED opening blocked: ${ledProbe.intersect(r.solid).volume().toFixed(2)} mm³`);
   assert.ok(screenProbe.intersect(r.solid).volume() < 1e-3, `screen window blocked: ${screenProbe.intersect(r.solid).volume().toFixed(2)} mm³`);
   assert.ok(roofProbe.intersect(r.solid).volume() > 5, 'roof probe proves nothing: case top missing over bare board');
-  console.log('ok  box() cuts USB wall opening, top button, top LED, and display window clean'); }
+  console.log('ok  box() cuts USB wall opening, top button, top LED, and display window clean');
+  // a buzzer on the board's back (the PyBadge's BUZZER_SMT_7.5MM, under its board): a down bit, a grill through the floor under it, none in the top
+  const back = [...pieces, ['BUZZER_SMT_7.5MM', new THREE.BoxGeometry(7.5, 7.5, 2.7).translate(-12, 8, -1.35)]] as [string, THREE.BufferGeometry][];
+  const bs: Solid[] = []; let n0 = 0;
+  for (const [name, g] of back) { const count = g.attributes.position.count; bs.push({ name, start: n0, count }); n0 += count; }
+  const bgeo = mergeGeometries(back.map(([, g]) => g)), bb = bitsOf(bgeo, bs, -1).bits, buzz = bb.find(b => b.kind === 'sound');
+  assert.ok(buzz?.down, `the buzzer under the board is not a down bit: ${JSON.stringify(bb)}`);
+  const cased = (on: boolean) => box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [{ id: 2, name: 'device', port: -1, matrix: I, points: bgeo.attributes.position.array as Float32Array, glass: named.glass, bits: bb.map(b => b === buzz ? { ...b, on } : b) }]);
+  const shut = cased(false), open = cased(true);
+  assert.ok(shut.base.volume() - open.base.volume() > 5 && Math.abs(shut.solid.volume() - open.solid.volume()) < 0.5, `the back buzzer's grill is not in the floor alone: floor ${shut.base.volume().toFixed(1)} -> ${open.base.volume().toFixed(1)}, case ${shut.solid.volume().toFixed(1)} -> ${open.solid.volume().toFixed(1)}`);
+  console.log(`ok  a buzzer on the board's back is a grill through the floor (${(shut.base.volume() - open.base.volume()).toFixed(0)} mm³ out of it), not the top`); }
 { // optional pin headers: 40x20x1.6 PCB, 9x7x3 usb_c on top, 10 unnamed 0.64x0.64x8.5 pins at 2.54 pitch under it and an unnamed 25x2.5x2.5 housing they pass through
   const pieces: [string, THREE.BufferGeometry][] = [
     ['PCB', new THREE.BoxGeometry(40, 20, 1.6).translate(0, 0, 0.8)],
