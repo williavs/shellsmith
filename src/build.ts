@@ -1,6 +1,6 @@
 // The geometry worker's client: one build at a time, the newest request wins. Every request also writes the design into the link.
 import type { Mesh } from './geom';
-import { $, S, parts, ready, type Built, type Placed } from './state';
+import { $, S, parts, ready, waiting as loading, type Built, type Placed } from './state';
 
 export const onBuilt: ((r: Built) => void)[] = [], onPrinted: ((r: { body: Mesh; ink: Mesh }) => void)[] = [], onCoupon: ((m: Mesh) => void)[] = [];
 const stat = $('#stat'), warn = $('#warn'), sent = new Set<number>();
@@ -28,9 +28,11 @@ const flags = (q: Placed) => { const off = (q.bits ?? []).reduce((m, b, i) => b.
 export function rebuild() {
   const spots = parts.filter(q => q.src).map(q => [q.src, q.port, ...q.mesh.position.toArray().map(v => +v.toFixed(1)), ...q.mesh.quaternion.toArray().map(v => +v.toFixed(4)), q.side, ...flags(q)]);
   const link = JSON.stringify({ ...S.p, parts: spots }), now = performance.now();
-  if (link !== past.at(-1)) { if (now - last < 600 && past.length > 1) past[past.length - 1] = link; else past.push(link); }
-  last = now;
-  history.replaceState(null, '', '#' + encodeURIComponent(link));
+  if (!loading.size) {   // a link's parts still loading: the page keeps the link as opened, so a reload, a copy or undo has them all
+    if (link !== past.at(-1)) { if (now - last < 600 && past.length > 1) past[past.length - 1] = link; else past.push(link); }
+    last = now;
+    history.replaceState(null, '', '#' + encodeURIComponent(link));
+  }
   if (busy) { stale = true; return; }
   busy = true; stale = false;
   document.body.classList.add('building');

@@ -1,14 +1,13 @@
 // Parts: any STEP file (yours, or one off the shelf) and lights, placed in the plate frame so they ride with the plate when it tents.
 // The STEP reader (7 MB) loads on the first part.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SWITCHES, label, type Bit } from './geom';
+import { label, type Bit } from './geom';
 import { forget, onBuilt, rebuild } from './build';
-import { $, S, first, parts, saved, type Placed, type Spot } from './state';
+import { $, S, first, parts, saved, waiting, type Placed, type Spot } from './state';
 import { bitsOf, glassOf, headersOf, holesOf, run, wants, withoutSolids, type Solid } from './kind';
 import { OUT, arrange, spot, underKeys } from './spot';
 import { faceUp } from './openings';
-import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
+import { camera, canvas, draw, gizmo, glass, paint, plate } from './view';
 import { measuring, pick } from './measure';
 import { dropdown } from './ui';
 import { unzip } from './unzip';
@@ -215,13 +214,13 @@ export function ledGeo(res: NonNullable<Read>) {
   geo.translate(-v.getX(tip), -v.getY(tip), 0).computeBoundingBox();
   return geo;
 }
-export const light = async (name: string, at?: number[], side = 0) => {
+export const light = async (name: string, opt: Spot = {}) => {
   await stock();
   stat.textContent = `Fetching ${label(name)}…`;
   const res = await reading(name);
   if (!res) { warn.textContent = `${name} did not read as a STEP file.`; return; }
   await first;
-  place(name, new THREE.Mesh(ledGeo(res), glow), { port: LIGHTS[name][1], loose: true, top: -1, src: name, at, side });
+  place(name, new THREE.Mesh(ledGeo(res), glow), { port: LIGHTS[name][1], loose: true, top: -1, src: name, ...opt });   // a link's opening (port, off) over the default
 };
 // tactile switches: KiCad's own models (Button_Switch_THT, CC BY-SA 4.0), fetched like the rest of its shelf. Each is drawn standing,
 // its legs 3.5 under the PCB at z 0, so it is placed as drawn, not laid flat. Its stem (the top of its body, where the plunger starts) is
@@ -241,14 +240,14 @@ const WAS: Record<string, string> = {
   'Tactile switch 3 × 6 mm, 4.3 mm tall': 'Tactile switch 6 × 3.5 mm, 4.3 mm tall', 'Tactile switch 3 × 6 mm, 5 mm tall': 'Tactile switch 6 × 3.5 mm, 5 mm tall',
 };
 /** A tactile switch, standing up through the top: its plunger is its stem, from the top of its body */
-export const button = async (name: string, at?: number[], side = 0) => {
+export const button = async (name: string, opt: Spot = {}) => {
   await stock();
   stat.textContent = `Fetching ${label(name)}…`;
   const res = await reading(name);
   if (!res) { warn.textContent = `${name} did not read as a STEP file.`; return; }
   const geo = toGeo(res, false);
   await first;
-  place(name, new THREE.Mesh(geo, partPaint), { stem: geo.boundingBox!.max.z - run(geo, 2, 1, ([u, w]) => u * w < 1 / 3), src: name, at, side });
+  place(name, new THREE.Mesh(geo, partPaint), { stem: geo.boundingBox!.max.z - run(geo, 2, 1, ([u, w]) => u * w < 1 / 3), src: name, ...opt });
 };
 // the TRRS jack a board's own PCB carries: the Corne's MJ-4PP-9, ebastler's marbastlib model (CERN-OHL-P 2.0, on the shelf). ponytail: every
 // board gets it; the PJ-320A others use is about the same size, not measured. Its 4 pins come off (they would go through the PCB) and it is
@@ -394,14 +393,20 @@ export function reading(name: string): Promise<Read> {
 export async function fromShelf(name: string, opt: Spot = {}) {
   await stock();
   name = Object.hasOwn(RENAMED, name) ? RENAMED[name] : name;   // own keys only: a link naming 'constructor' is just not on the shelf
-  if (Object.hasOwn(LIGHTS, name)) return light(name, opt.at, opt.side);    // an LED or a tactile switch is placed as one, not lain flat as a board
-  if (Object.hasOwn(TACTS, name)) return button(name, opt.at, opt.side);
+  if (Object.hasOwn(LIGHTS, name)) return light(name, opt);    // an LED or a tactile switch is placed as one, not lain flat as a board
+  if (Object.hasOwn(TACTS, name)) return button(name, opt);
   const url = shelf.get(name);
   if (!url) { stat.textContent = `${label(name)} is not on the shelf any more, so it was left out.`; return; }   // an old link naming a part since taken off (or one of your own, on another machine): say so
   stat.textContent = `Fetching ${label(name)}…`;
   await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
-for (const [was, port, ...at] of saved) { const src = Object.hasOwn(WAS, was) ? WAS[was] : was; src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7], headers: !!at[8], off: at[9] ?? 0 }); }   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
+for (const row of saved) {
+  const [was, port, ...at] = row, src = Object.hasOwn(WAS, was) ? WAS[was] : was;
+  waiting.add(row);
+  (src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7], headers: !!at[8], off: at[9] ?? 0 }))
+    .catch(e => { stat.textContent = `${label(src)} did not load (${e?.message ?? e}).`; })   // offline, or the library refused: say so, not 'Fetching' for ever
+    .finally(() => { waiting.delete(row); if (!waiting.size) rebuild(); });
+}   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
 
 // click a part in the view to pick it up (a drag is an orbit, not a click)
 const ray = new THREE.Raycaster();

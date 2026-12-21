@@ -110,7 +110,7 @@ async function add() {
   const it = shown[active];
   if (!it) return;
   dlg.close();
-  fromShelf(it.name);
+  fromShelf(it.name).catch(e => { $('#stat').textContent = `${label(it.name)} did not load (${e?.message ?? e}).`; });
 }
 
 chips.replaceChildren(...CHIPS.map(k => {

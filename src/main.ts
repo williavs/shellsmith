@@ -6,7 +6,7 @@ import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
 import { PRESETS } from './boards';
-import { ask, onBuilt, onCoupon, rebuild, settled, undo } from './build';
+import { ask, onBuilt, onCoupon, rebuild, undo } from './build';
 import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';

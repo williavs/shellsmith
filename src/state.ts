@@ -46,5 +46,7 @@ export const whole = () => S.p.mode === 'box' || !!PRESETS[S.p.preset]?.one;
 /** Parts saved in the link: [shelf name, opening, x, y, z, quaternion, which half, headers on (1), the openings turned off (a mask, bit i: its i-th)]. */
 export const saved = ((Array.isArray(link.parts) ? link.parts : []) as unknown[])
   .filter((a): a is [string, ...number[]] => Array.isArray(a) && [9, 10, 12].includes(a.length) && typeof a[0] === 'string' && a.slice(1).every(Number.isFinite) && a.slice(2, 5).every(v => Math.abs(v as number) <= 1000)).slice(0, 20);   // a part a metre off is a crafted link, not a case
+/** The link's parts still loading: until they are in, the link and undo keep the link as it was opened, not one without them */
+export const waiting = new Set<unknown>();
 export let ready = () => {};
 export const first = new Promise<void>(r => { ready = r; });      // the first case is built: a new part needs it to find its spot
