@@ -13,7 +13,7 @@ import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
-import { SOCKET_NAMES, bitsOf, headersOf, holesOf, wants, withoutSolids, type Solid } from './src/kind.ts';
+import { SOCKET_NAMES, bitsOf, socketByShape, headersOf, holesOf, wants, withoutSolids, type Solid } from './src/kind.ts';
 import { limits } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -524,6 +524,17 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const ux = [...unnamed.glass].filter((_, i) => i % 2 === 0), uy = [...unnamed.glass].filter((_, i) => i % 2 === 1);
   assert.ok(Math.abs(Math.max(...ux) - Math.min(...ux) - 30) < 0.01 && Math.abs(Math.max(...uy) - Math.min(...uy) - 20) < 0.01, 'unnamed glass is not the 30x20 screen');
   console.log('ok  bitsOf shape fallback: finds taller button above glass, overhanging USB socket, and display window');
+  assert.equal(uSock.what, undefined, 'a 7.5 x 3.2 socket face is neither USB-C nor micro-USB: it stays Socket');
+  // unnamed sockets by their face (across x tall), as measured on the shelf: USB-C, micro-USB, and the near misses that stay Socket
+  for (const [across, tall, w] of [[8.94, 3.18, 'USB-C'], [8.94, 3.21, 'USB-C'], [8.0, 2.78, 'micro-USB'], [8.07, 2.99, 'micro-USB'], [7.97, 2.74, 'micro-USB'],
+    [7.9, 4.8, undefined], [6.0, 2.95, undefined], [11.2, 3.2, undefined], [6.9, 3.7, undefined], [7.25, 3.0, undefined]] as const) assert.equal(socketByShape(across, tall), w, `${across} x ${tall}`);
+  { // and through bitsOf: an unnamed board with a USB-C shell flush at +x and a micro-USB flush at -x
+    const ps = [new THREE.BoxGeometry(40, 30, 1.6).translate(0, 0, 0.8), new THREE.BoxGeometry(7.35, 8.94, 3.18).translate(20 - 3.675, 5, 1.6 + 1.59), new THREE.BoxGeometry(5, 8, 2.78).translate(-17.5, -5, 1.6 + 1.39)];
+    let at = 0; const ss: Solid[] = ps.map(g => { const s = { name: '', start: at, count: g.attributes.position.count }; at += s.count; return s; });
+    const got = bitsOf(mergeGeometries(ps), ss).bits.filter(b => b.kind === 'socket').map(b => `${b.what}@${b.wall}`).sort();
+    assert.deepEqual(got, ['USB-C@-2', 'micro-USB@-3'], `unnamed USB-C and micro-USB by shape: ${got}`);
+  }
+  console.log('ok  an unnamed socket is labelled USB-C or micro-USB only when its face is one of theirs');
   // run box() on that part (port -1): probes through the wall at the USB, up over the button, and up over the LED intersect nothing of the case
   const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1];
   const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [{ id: 1, name: 'device', port: -1, matrix: I, points: geo.attributes.position.array as Float32Array, glass: named.glass, bits: named.bits }]);
