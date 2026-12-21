@@ -75,8 +75,11 @@ function look() {
   }, 220);
 }
 
+/** A size written any way reads one way: '5 mm' and '5mm', '6 × 6' and '6x6' */
+export const norm = (s: string) => s.toLowerCase().replace(/(\d)\s*mm\b/g, '$1mm').replace(/(\d)\s*[x×]\s*(?=\d)/g, '$1x');
+
 function render() {
-  const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = norm(q.value).split(/\s+/).filter(Boolean);
   shown = items.filter(it => (chip === 'All' || it.kind === chip) && words.every(w => it.low.includes(w)));
   // a whole word first (sma: an SMA connector), then a word's start (small), then inside a word
   const rank = (low: string) => { const t = low.split(/[^a-z0-9.]+/); return words.reduce((s, w) => s + (t.includes(w) ? 0 : t.some(x => x.startsWith(w)) ? 1 : 2), 0); };
@@ -130,7 +133,7 @@ $('#shelfOpen').onclick = async () => {
   cancelAnimationFrame(frame); loop();
   if (!items.length) {
     state.textContent = 'Opening the shelf…';
-    items = [...TACT_NAMES.map(name => ({ name, size: '', from: TACT_FROM })), ...LIGHT_NAMES.map(name => ({ name, size: '', from: 'Light' })), ...await stock()].map(it => ({ ...it, kind: it.from === 'Light' ? 'Lights' : kind(it.name), low: it.name.toLowerCase() }));
+    items = [...TACT_NAMES.map(name => ({ name, size: '', from: TACT_FROM })), ...LIGHT_NAMES.map(name => ({ name, size: '', from: 'Light' })), ...await stock()].map(it => ({ ...it, kind: it.from === 'Light' ? 'Lights' : kind(it.name), low: norm(it.name) }));
     q.placeholder = `Search ${items.length} parts`;
   }
   asked = ''; render();
