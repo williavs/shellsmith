@@ -47,6 +47,7 @@ if (arg !== 'serve') { for (const k of keep(arg, given)) console.log('kept  ' + 
 const cors = { 'access-control-allow-origin': 'https://grabcad.com', 'access-control-allow-private-network': 'true', 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type' };
 createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return res.writeHead(204, cors).end();
+  if (req.headers.origin !== 'https://grabcad.com') return res.writeHead(403, cors).end('Only grabcad.com may send files here');   // CORS hides the reply, not the POST: any open tab could plant files
   const q = new URL(req.url, 'http://x').searchParams, file = basename(q.get('file') ?? '');
   if (req.method !== 'POST' || !/\.(zip|step|stp)$/i.test(file)) return res.writeHead(400, cors).end('POST a .zip, .step or .stp, with ?file=');
   const chunks = [];

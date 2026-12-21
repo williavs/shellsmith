@@ -25,14 +25,14 @@ export function fromLink(o: Record<string, unknown> = link): Params {
   const p = { ...DEFAULTS };
   const off = new Set(Object.values(OPTIONAL).map(([k]) => k));         // a feature that is off is 0, whatever its slider's range
   for (const s of SLIDERS) if (typeof s !== 'string' && Number.isFinite(Number(o[s[0]]))) p[s[0]] = off.has(s[0]) && Number(o[s[0]]) === 0 ? 0 : Math.min(s[3], Math.max(s[2], Number(o[s[0]])));
-  if (typeof o.sw === 'string' && o.sw in SWITCHES) p.sw = o.sw as Params['sw'];
-  if (typeof o.screw === 'string' && o.screw in SCREWS) p.screw = o.screw as Params['screw'];
+  if (typeof o.sw === 'string' && Object.hasOwn(SWITCHES, o.sw)) p.sw = o.sw as Params['sw'];
+  if (typeof o.screw === 'string' && Object.hasOwn(SCREWS, o.screw)) p.screw = o.screw as Params['screw'];
   if (o.wired === 'pcb') p.wired = 'pcb';
   if (o.mode === 'box') p.mode = 'box';
-  if (typeof o.shape === 'string' && o.shape in SHAPES) p.shape = o.shape as Params['shape'];
-  if (typeof o.lid === 'string' && o.lid in LIDS) p.lid = o.lid as Params['lid'];
-  if (typeof o.preset === 'string' && o.preset in PRESETS) p.preset = o.preset;
-  if (typeof o.from === 'string' && o.from in PRESETS) p.from = o.from;
+  if (typeof o.shape === 'string' && Object.hasOwn(SHAPES, o.shape)) p.shape = o.shape as Params['shape'];
+  if (typeof o.lid === 'string' && Object.hasOwn(LIDS, o.lid)) p.lid = o.lid as Params['lid'];
+  if (typeof o.preset === 'string' && Object.hasOwn(PRESETS, o.preset)) p.preset = o.preset;
+  if (typeof o.from === 'string' && Object.hasOwn(PRESETS, o.from)) p.from = o.from;
   // keys moved by hand: [key, across, up, turn], kept within a key's reach of where the layout put them
   if (Array.isArray(o.edits)) p.edits = o.edits.filter((e): e is number[] => Array.isArray(e) && e.length === 4 && e.every(Number.isFinite) && Number.isInteger(e[0]) && e[0] >= 0 && e[0] < 200).slice(0, 200)
     .map(([i, dx, dy, dr]) => [i, Math.max(-40, Math.min(40, dx)), Math.max(-40, Math.min(40, dy)), Math.max(-90, Math.min(90, dr))]);
@@ -45,6 +45,6 @@ export const parts: Placed[] = [];
 export const whole = () => S.p.mode === 'box' || !!PRESETS[S.p.preset]?.one;
 /** Parts saved in the link: [shelf name, opening, x, y, z, quaternion, which half, headers on (1), the openings turned off (a mask, bit i: its i-th)]. */
 export const saved = ((Array.isArray(link.parts) ? link.parts : []) as unknown[])
-  .filter((a): a is [string, ...number[]] => Array.isArray(a) && [9, 10, 12].includes(a.length) && typeof a[0] === 'string' && a.slice(1).every(Number.isFinite)).slice(0, 20);
+  .filter((a): a is [string, ...number[]] => Array.isArray(a) && [9, 10, 12].includes(a.length) && typeof a[0] === 'string' && a.slice(1).every(Number.isFinite) && a.slice(2, 5).every(v => Math.abs(v as number) <= 1000)).slice(0, 20);   // a part a metre off is a crafted link, not a case
 export let ready = () => {};
 export const first = new Promise<void>(r => { ready = r; });      // the first case is built: a new part needs it to find its spot
