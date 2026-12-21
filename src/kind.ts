@@ -87,6 +87,12 @@ const BIT_RULES: [Bit['kind'], RegExp][] = [
 export const SOCKET_NAMES: [string, RegExp][] = [['USB-C', /usb.?c(?![a-z])|type.?c/i], ['micro-USB', /uconn|micro.?usb|usb.?micro|micro.?b(?![a-z])/i], ['microSD', /micro ?sd|sd.?card|tf.?card/i],
   ['HDMI', /hdmi/i], ['barrel jack', /barrel|dc.?jack/i], ['Ethernet', /rj45/i], ['audio jack', /jack|pj-?3|trrs/i]];
 
+/** An unnamed socket's type from its face, only where nothing else on the shelf comes near: across the edge and tall, measured over 29 boards
+ *  (names stripped, checked against their names): USB-C shells 8.94 x 3.18-3.21, micro-USB 7.97-8.07 x 2.74-2.99. JST PH 7.9-11.9 x 4.8,
+ *  STEMMA 6.0 x 2.95, mini HDMI 11.2 x 3.2 and the rest fall outside both, so they stay Socket */
+export const socketByShape = (across: number, tall: number) =>
+  Math.abs(across - 8.94) <= 0.15 && tall >= 3 && tall <= 3.35 ? 'USB-C' : across >= 7.85 && across <= 8.15 && tall >= 2.6 && tall <= 3.05 ? 'micro-USB' : undefined;
+
 const HEADER_RE = /header|pin_?hd|pinhd|\bpin\d|_pin\d|\b[12]x\d+\b|female|male|conn_?\d|housing/i;
 const isBitName = (name: string) => DISPLAY_RE.test(name) || BIT_RULES.some(([, re]) => re.test(name));
 const isUnnamed = (name: string) => !name.trim() || name.trim() === '?';   // occt-import-js names unnamed STEP solids '' or '?' (mithro's SuperMini)
@@ -360,7 +366,8 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
           const x0 = axis === 0 ? Math.min(inner, outer) : cl.cLo, x1 = axis === 0 ? Math.max(inner, outer) : cl.cHi;
           const y0 = axis === 0 ? cl.cLo : Math.min(inner, outer), y1 = axis === 0 ? cl.cHi : Math.max(inner, outer);
           edgeBoxes.push([x0, x1, y0, y1]);
-          bits.push({ kind: 'socket', plan: rectPlan(x0, x1, y0, y1), lo: cl.zLo, hi: cl.zHi, wall: wallCode(longX, axis, sign), past: Math.max(0, cl.stick), on: true });
+          const what = socketByShape(across, tall);
+          bits.push({ kind: 'socket', plan: rectPlan(x0, x1, y0, y1), lo: cl.zLo, hi: cl.zHi, wall: wallCode(longX, axis, sign), past: Math.max(0, cl.stick), ...(what ? { what } : {}), on: true });
         }
       }
     }
