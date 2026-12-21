@@ -80,6 +80,7 @@ function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: n
 }
 
 /** Rebuild a placed part's geometry with or without its pin-header solids, keeping its position and frame intact. */
+const bitKey = (b: Bit) => `${b.kind}:${b.wall ?? ''}:${b.plan.map(v => v.toFixed(0)).join()}`;
 export function setHeaders(q: Placed, on: boolean) {
   const entry = headerUI.get(q);
   if (!entry || !q.solids || q.headers === on) return;
@@ -90,14 +91,16 @@ export function setHeaders(q: Placed, on: boolean) {
   if (prev !== q.full) prev.dispose();
   geo.computeBoundingBox();
   q.mesh.position.z += was - low();                                              // its lowest point stays put: with headers it stands on its pins, without them it sits down where they were
+  const off = new Set(q.bits?.filter(b => !b.on).map(bitKey));
   Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem));
+  for (const b of q.bits ?? []) if (off.has(bitKey(b))) b.on = false;        // the openings turned off stay off: the headers are not one of them
   forget(q.id);                                                                  // its new points go to the worker, which then remakes its hull
   entry.sync();
   rebuild();
   draw();
 }
 
-function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind }: Spot = {}) {
+function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind, headers = false, off = 0 }: Spot = {}) {
   const full = mesh.geometry, solids = full.userData.solids as Solid[] | undefined;
   full.computeBoundingBox();
   const hdr = !loose && stem === undefined && solids?.length ? headersOf(full, solids) : [];
@@ -127,7 +130,6 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   hole.onclick = e => e.stopPropagation();
   const extra = Object.assign(document.createElement('div'), { className: 'bits', onclick: (e: Event) => e.stopPropagation() });
   Object.assign(extra.style, { gridColumn: '1 / 4', display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: '0.85em' });
-  // ponytail: bit on/off toggles are not saved in the link
   const showBits = () => {
     const live = (q.bits ?? []).filter(b => !(b.wall && b.wall === q.port));
     extra.replaceChildren();
@@ -159,7 +161,6 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   tools.append(tool('↻', 'Turn a quarter (R)', 'r'), tool('⇅', 'Flip over (F)', 'f'), x);
   li.append(nameEl, tools, hole, where, extra);
   if (hdr.length) {
-    // ponytail: the header choice is not saved in the share link
     const hdrCb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: q.headers });
     hdrCb.onchange = () => setHeaders(q, hdrCb.checked);
     const lab = Object.assign(document.createElement('label'), { onclick: (e: Event) => e.stopPropagation(), title: 'Include the pin headers in the model and the case' });
@@ -169,6 +170,8 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
     headerUI.set(q, { hdr, sync: () => { hdrCb.checked = q.headers; showBits(); nameEl.title = `${name}, ${sizeOf(q.mesh.geometry)} mm`; } });
   }
   dropdown(hole); dropdown(where);
+  if (headers) setHeaders(q, true);                                  // a link's choices: headers back on, then the openings it turned off
+  q.bits?.forEach((b, i) => { if (off >> i & 1) b.on = false; });
   showBits();
   li.onclick = () => select(q);
   x.onclick = e => { e.stopPropagation(); q.drop(); };
@@ -369,7 +372,7 @@ export async function fromShelf(name: string, opt: Spot = {}) {
   stat.textContent = `Fetching ${label(name)}…`;
   await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
-for (const [was, port, ...at] of saved) { const src = WAS[was] ?? was; Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : Object.hasOwn(TACTS, src) ? button(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7] }); }   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
+for (const [was, port, ...at] of saved) { const src = WAS[was] ?? was; Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : Object.hasOwn(TACTS, src) ? button(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7], headers: !!at[8], off: at[9] ?? 0 }); }   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
 
 // click a part in the view to pick it up (a drag is an orbit, not a click)
 const ray = new THREE.Raycaster();

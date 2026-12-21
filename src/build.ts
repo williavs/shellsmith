@@ -1,6 +1,6 @@
 // The geometry worker's client: one build at a time, the newest request wins. Every request also writes the design into the link.
 import type { Mesh } from './geom';
-import { $, S, parts, ready, type Built } from './state';
+import { $, S, parts, ready, type Built, type Placed } from './state';
 
 export const onBuilt: ((r: Built) => void)[] = [], onPrinted: ((r: { body: Mesh; ink: Mesh }) => void)[] = [], onCoupon: ((m: Mesh) => void)[] = [];
 const stat = $('#stat'), warn = $('#warn'), sent = new Set<number>();
@@ -23,8 +23,10 @@ let last = 0;
 /** The design before the current one, as link JSON, dropping the current one; nothing when there is none. */
 export const undo = () => past.length > 1 ? (past.pop(), past.at(-1)) : undefined;
 
+// the choices a part's panel makes past its opening, only when there are any: headers on, and a mask of the openings turned off. ponytail: 31 openings at most
+const flags = (q: Placed) => { const off = (q.bits ?? []).reduce((m, b, i) => b.on ? m : m | 1 << i, 0); return q.headers || off ? [q.headers ? 1 : 0, off] : []; };
 export function rebuild() {
-  const spots = parts.filter(q => q.src).map(q => [q.src, q.port, ...q.mesh.position.toArray().map(v => +v.toFixed(1)), ...q.mesh.quaternion.toArray().map(v => +v.toFixed(4)), q.side]);
+  const spots = parts.filter(q => q.src).map(q => [q.src, q.port, ...q.mesh.position.toArray().map(v => +v.toFixed(1)), ...q.mesh.quaternion.toArray().map(v => +v.toFixed(4)), q.side, ...flags(q)]);
   const link = JSON.stringify({ ...S.p, parts: spots }), now = performance.now();
   if (link !== past.at(-1)) { if (now - last < 600 && past.length > 1) past[past.length - 1] = link; else past.push(link); }
   last = now;

@@ -14,7 +14,7 @@ type Half = { body: Mesh; bottom: Mesh; plate: number[]; warn: string[]; pcb?: M
 export type Built = Half & { n: number; error?: string; keys: Key[]; size: number[]; ms: number; left?: Half; lifts?: number[][]; screws: number[][]; reach?: number; standoffs?: { size: 'm2' | 'm25' | 'm3'; reach: number }[] };
 export type Placed = { id: number; name: string; mesh: THREE.Mesh; full: THREE.BufferGeometry; solids?: Solid[]; headers: boolean; points: Float32Array; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; under?: number; li: HTMLElement; port: number; loose: boolean; side: number; mount?: number[]; stem?: number; top?: number; src?: string; drop: () => void };
 /** port / loose / side: see Part. top: where its upper face sits. src: its name on the shelf, so the link can bring it back. at: a saved position + quaternion. to: a seat to take, [x, y, quarter turns]. behind: in the row behind the keys, this far across them (0 to 1). stem: it stands up through the top (a knob, a stick): the height its stem starts at, in its own frame. */
-export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number; behind?: number };
+export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number; behind?: number; headers?: boolean; off?: number };
 
 export const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 
@@ -43,8 +43,8 @@ export const S = { p: fromLink(), last: undefined as Built | undefined, picked: 
 export const parts: Placed[] = [];
 /** The board on the page is one piece (a Planck), not two halves: one case, one controller, nothing mirrored. */
 export const whole = () => S.p.mode === 'box' || !!PRESETS[S.p.preset]?.one;
-/** Parts saved in the link: [shelf name, opening, x, y, z, quaternion, which half]. */
+/** Parts saved in the link: [shelf name, opening, x, y, z, quaternion, which half, headers on (1), the openings turned off (a mask, bit i: its i-th)]. */
 export const saved = ((Array.isArray(link.parts) ? link.parts : []) as unknown[])
-  .filter((a): a is [string, ...number[]] => Array.isArray(a) && (a.length === 9 || a.length === 10) && typeof a[0] === 'string' && a.slice(1).every(Number.isFinite)).slice(0, 20);
+  .filter((a): a is [string, ...number[]] => Array.isArray(a) && [9, 10, 12].includes(a.length) && typeof a[0] === 'string' && a.slice(1).every(Number.isFinite)).slice(0, 20);
 export let ready = () => {};
 export const first = new Promise<void>(r => { ready = r; });      // the first case is built: a new part needs it to find its spot
