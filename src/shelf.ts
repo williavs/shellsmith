@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { $ } from './state';
-import { LIGHT_NAMES, TACT_NAMES, button, fromShelf, light, madeGeo, reading, stock, toGeo, type Item } from './parts';
+import { LIGHT_NAMES, TACT_NAMES, button, fromShelf, ledGeo, light, reading, stock, toGeo, type Item } from './parts';
 import { themed } from './view';
 import { label } from './geom';
 
@@ -66,14 +66,12 @@ function look() {
   clearTimeout(wait);
   if (!it || it.name === asked) return;
   asked = it.name; show(); state.textContent = '';
-  const made = madeGeo(it.name);
-  if (made) return show(made, it.from === 'Light');
   state.textContent = 'Fetching the STEP file…';
   wait = window.setTimeout(async () => {
     const res = await reading(it.name).catch(() => undefined);
     if (asked !== it.name) return;                                           // the highlight moved on while this one read
     state.textContent = res ? '' : 'This file did not read. It can still be added, and the case will say so.';
-    if (res) show(toGeo(res, it.from !== TACT_FROM));   // a tactile switch as it will stand
+    if (res) show(it.from === 'Light' ? ledGeo(res) : toGeo(res, it.from !== TACT_FROM), it.from === 'Light');   // a tactile switch as it will stand
   }, 220);
 }
 

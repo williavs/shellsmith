@@ -184,14 +184,13 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   rebuild();
 }
 
-// lights are openings, not modelled parts: a seat behind a 1 mm face and an opening through it. Only the nominal size is assumed.
-// A round LED is [seat, hole]. A COB filament is [length]: it lies in a 3.6 mm channel under the face and shines through a 1.6 mm slot,
-// narrower than the filament, so it cannot come out the front. ponytail: a filament is taken as 2 mm thick and straight; the bendy ones
-// (nOOds) follow no curve here, and the lengths are the common 3 V ones, not read off a datasheet
-const LIGHTS: Record<string, number[]> = { 'LED 3 mm': [4.2, 3.2], 'LED 5 mm': [6.2, 5.2], 'COB filament 38 mm': [38], 'COB filament 80 mm': [80], 'COB filament 130 mm': [130] };
+// round LEDs: KiCad's own models (LED_THT, CC BY-SA 4.0), fetched like its tactile switches, each [its file, the hole it shines through].
+// The file stands it on its legs, 3 mm off the PCB: its flange's underside at z 3.0, the 3.0 / 4.9 lens over a 3.8 / 5.8 flange. The legs are
+// pressed up to the flange, a flat skin under it, as the jack's pegs are (pcbJack): a hull down its legs would read as a part 5.5 mm deeper.
+// The hole is the lens's and a little (3.2, 5.2): the flange stops against the case from inside. The lens's axis is the part's centre, the hole's
+const LIGHTS: Record<string, [string, number]> = { 'LED 3 mm': ['LED_D3.0mm', 3.2], 'LED 5 mm': ['LED_D5.0mm', 5.2] };
 const glow = paint(0xffd9a0, { emissive: 0xffb040, emissiveIntensity: 0.6 });
 export const LIGHT_NAMES = Object.keys(LIGHTS);
-export const lightGeo = (name: string) => { const [size, hole] = LIGHTS[name]; return hole ? new THREE.CylinderGeometry(size / 2, size / 2, 5, 32).rotateX(Math.PI / 2) : new THREE.BoxGeometry(size + 2, 3.6, 3); };
 /** A stand-in box this app once drew in place of a board: an old link's box comes back as the real part (the Pis' are on your own shelf only, from GrabCAD) */
 const RENAMED: Record<string, string> = {
   'Raspberry Pi 4 Model B (stand-in box)': 'Raspberry Pi 4 Model B', 'Raspberry Pi Compute Module 5 (stand-in box)': 'Raspberry Pi Compute Module 5',
@@ -207,11 +206,22 @@ function underside(geo: THREE.BufferGeometry) {
   const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
   return upRay.intersectObject(m, false)[0]?.point.z;
 }
-/** A part made here, not read from a file (a light): its shape, or nothing */
-export const madeGeo = (name: string) => name in LIGHTS ? lightGeo(name) : undefined;
+/** An LED as read, standing lens up: its legs pressed flat to its flange's underside, its lens's axis at x, y 0 */
+export function ledGeo(res: NonNullable<Read>) {
+  const geo = toGeo(res, false), v = geo.attributes.position as THREE.BufferAttribute;
+  let floor = Infinity, tip = 0;
+  for (let i = 0; i < v.count; i++) { if (Math.abs(v.getY(i)) > 1) floor = Math.min(floor, v.getZ(i)); if (v.getZ(i) > v.getZ(tip)) tip = i; }   // legs are 0.4 across: |y| > 1 is the flange
+  for (let i = 0; i < v.count; i++) if (v.getZ(i) < floor) v.setZ(i, floor);
+  geo.translate(-v.getX(tip), -v.getY(tip), 0).computeBoundingBox();
+  return geo;
+}
 export const light = async (name: string, at?: number[], side = 0) => {
+  await stock();
+  stat.textContent = `Fetching ${label(name)}…`;
+  const res = await reading(name);
+  if (!res) { warn.textContent = `${name} did not read as a STEP file.`; return; }
   await first;
-  place(name, new THREE.Mesh(lightGeo(name), glow), { port: LIGHTS[name][1] ?? -1, loose: true, top: -1, src: name, at, side });
+  place(name, new THREE.Mesh(ledGeo(res), glow), { port: LIGHTS[name][1], loose: true, top: -1, src: name, at, side });
 };
 // tactile switches: KiCad's own models (Button_Switch_THT, CC BY-SA 4.0), fetched like the rest of its shelf. Each is drawn standing,
 // its legs 3.5 under the PCB at z 0, so it is placed as drawn, not laid flat. Its stem (the top of its body, where the plunger starts) is
@@ -363,7 +373,7 @@ export const stock = () => stocked ??= (async () => {
     FROM.push(from);
     lists.push(rows.map(([path, long, wide, thick, name]) => [name ?? title(path), base + encodeURI(path), [long, wide, thick].join(' × ')] as const));   // a name of its own where the file's says nothing (a zip called by its part number)
   }
-  for (const [name, url] of [...lists.flat(), ...DEVICES, ...Object.entries(TACTS).map(([name, f]) => [name, SOURCES[2][1](`Button_Switch_THT.3dshapes/${f}.step`)])]) shelf.set(name, url);
+  for (const [name, url] of [...lists.flat(), ...DEVICES, ...Object.entries(TACTS).map(([name, f]) => [name, SOURCES[2][1](`Button_Switch_THT.3dshapes/${f}.step`)]), ...Object.entries(LIGHTS).map(([name, [f]]) => [name, SOURCES[2][1](`LED_THT.3dshapes/${f}.step`)])]) shelf.set(name, url);
   return [...lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] }))), ...DEVICES.map(([name, , size, from]) => ({ name, size, from }))];   // the index carries each part's size (tools/shelf.py)
 })();
 /** Where a placed part comes from, for the bill of materials: its shelf entry's source, and a page to get it (a device's repo) */
@@ -371,7 +381,7 @@ export async function source(src = ''): Promise<{ from: string; link?: string }>
   const items = await stock(), it = items.find(i => i.name === src), dev = DEVICES.find(d => d[0] === src);
   if (src === PCB_JACK) return { from: `On the PCB (its model: ${items.find(i => i.name === JACK_FILE)?.from})` };
   if (dev) return { from: dev[3], link: 'https://github.com/' + dev[1].replace(/^https:\/\/[^/]+\/(media\/)?/, '').split('/').slice(0, 2).join('/') };
-  return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : Object.hasOwn(TACTS, src) ? FROM[2] : 'Your own STEP file') };
+  return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) || Object.hasOwn(TACTS, src) ? FROM[2] : 'Your own STEP file') };
 }
 /** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
 export function reading(name: string): Promise<Read> {
