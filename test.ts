@@ -545,6 +545,25 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const shut = cased(false), open = cased(true);
   assert.ok(shut.base.volume() - open.base.volume() > 5 && Math.abs(shut.solid.volume() - open.solid.volume()) < 0.5, `the back buzzer's grill is not in the floor alone: floor ${shut.base.volume().toFixed(1)} -> ${open.base.volume().toFixed(1)}, case ${shut.solid.volume().toFixed(1)} -> ${open.solid.volume().toFixed(1)}`);
   console.log(`ok  a buzzer on the board's back is a grill through the floor (${(shut.base.volume() - open.base.volume()).toFixed(0)} mm³ out of it), not the top`); }
+{ // reverse-mount light sensor (top 0.15 below board top) + unnamed MEMS mic body vs tactile button and QFN of similar plan
+  const pieces: [string, THREE.BufferGeometry][] = [
+    ['Board', new THREE.BoxGeometry(40, 30, 1.6).translate(0, 0, 0.8)],
+    ['', new THREE.BoxGeometry(3.64, 2.65, 0.69).translate(-10, 0, 1.6 + 0.69 / 2)],
+    ['', new THREE.BoxGeometry(3.8, 2.8, 1.4).translate(0, 0, 1.6 + 1.4 / 2)],
+    ['', new THREE.BoxGeometry(3, 3, 1).translate(10, 0, 1.6 + 0.5)],
+    ['ALS-PT26-21C', new THREE.BoxGeometry(3.2, 1.6, 1.85).translate(0, 8, (-0.4 + 1.45) / 2)],
+  ];
+  const solids: Solid[] = [];
+  let start = 0;
+  for (const [name, g] of pieces) { const count = g.attributes.position.count; solids.push({ name, start, count }); start += count; }
+  const geo = mergeGeometries(pieces.map(([, g]) => g));
+  const res = bitsOf(geo, solids);
+  const mics = res.bits.filter(b => b.kind === 'mic'), sensors = res.bits.filter(b => b.kind === 'sensor');
+  assert.equal(mics.length, 1, `expected 1 mic bit, got ${JSON.stringify(res.bits)}`);
+  const mx = mics[0].plan.filter((_, i) => i % 2 === 0), my = mics[0].plan.filter((_, i) => i % 2 === 1);
+  assert.ok(Math.abs((Math.min(...mx) + Math.max(...mx)) / 2 + 10) < 0.01 && Math.abs((Math.min(...my) + Math.max(...my)) / 2) < 0.01, `mic bit not over the mic body: ${JSON.stringify(mics[0])}`);
+  assert.equal(sensors.length, 1, `expected 1 sensor bit, got ${JSON.stringify(res.bits)}`);
+  console.log('ok  bitsOf: a reverse-mount light sensor and an unnamed mic body are found; a button and a QFN of mic size are not'); }
 { // optional pin headers: 40x20x1.6 PCB, 9x7x3 usb_c on top, 10 unnamed 0.64x0.64x8.5 pins at 2.54 pitch under it and an unnamed 25x2.5x2.5 housing they pass through
   const pieces: [string, THREE.BufferGeometry][] = [
     ['PCB', new THREE.BoxGeometry(40, 20, 1.6).translate(0, 0, 0.8)],

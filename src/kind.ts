@@ -78,7 +78,7 @@ const BIT_RULES: [Bit['kind'], RegExp][] = [
   ['button', /btn|button|tact|kmr|evq|6mm_smt|skrp|pts\d|sw_?push/i],
   ['switch', /spdt|slide|ss-?12|js20|mss/i],
   ['light', /led|neopixel|ws2812|sk6812|apa102/i],
-  ['mic', /\bmic|ics-?4|sph0|inmp|mems/i],
+  ['mic', /\bmic|ics-?4|sph0|spk0|inmp|mems/i],
   ['sensor', /\bals\b|als-|ldr|pt26|photo|vcnl|apds/i],
   ['sound', /buzzer|speaker/i],
 ];
@@ -88,6 +88,10 @@ const isBitName = (name: string) => DISPLAY_RE.test(name) || BIT_RULES.some(([, 
 const isUnnamed = (name: string) => !name.trim() || name.trim() === '?';   // occt-import-js names unnamed STEP solids '' or '?' (mithro's SuperMini)
 
 type Box = { min: [number, number, number]; max: [number, number, number]; dx: number; dy: number; dz: number; area: number };
+const micShaped = (sb: Box, faceZ: number) => {
+  const a = Math.max(sb.dx, sb.dy), b = Math.min(sb.dx, sb.dy);
+  return a >= 3.5 && a <= 4.1 && b >= 2.5 && b <= 3.1 && sb.dz >= 0.5 && sb.dz <= 1.15 && sb.min[2] >= faceZ - 0.05 && sb.min[2] <= faceZ + 0.5;
+};
 function solidBoxes(geo: THREE.BufferGeometry, solids: Solid[]): (Box | undefined)[] {
   const p = geo.attributes.position as THREE.BufferAttribute;
   return solids.map(s => {
@@ -247,21 +251,22 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
   let glass: Float32Array | undefined;
   let matched = false;
 
-  // ---- named solids pass
-  if (solids.some(s => s.name.trim())) {
+  // ---- named solids pass (+ shape-only mic detection)
+  if (solids.length) {
     const dispSolids: { s: Solid; top: number }[] = [];
     const hits: { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number; down?: true }[] = [];
     for (let i = 0; i < solids.length; i++) {
       if (boardSet.has(i)) continue;
       const s = solids[i], sb = sboxes[i];
-      if (!sb || !s.name.trim()) continue;
-      if (DISPLAY_RE.test(s.name)) {
+      if (!sb) continue;
+      const named = !isUnnamed(s.name);
+      if (named && DISPLAY_RE.test(s.name)) {
         if (sb.max[2] > faceZ + 0.05) { dispSolids.push({ s, top: sb.max[2] }); matched = true; }
         continue;
       }
-      const rule = BIT_RULES.find(([, re]) => re.test(s.name));
-      if (!rule) continue;
-      const kind = rule[0];
+      const rule = named ? BIT_RULES.find(([, re]) => re.test(s.name)) : undefined;
+      const kind: Bit['kind'] | undefined = rule ? rule[0] : micShaped(sb, faceZ) ? 'mic' : undefined;
+      if (!kind) continue;
       const near = [
         { d: bx1 - sb.max[0], axis: 0 as const, sign: 1 as const },
         { d: sb.min[0] - bx0, axis: 0 as const, sign: -1 as const },
@@ -279,10 +284,11 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
         if (near.d <= 1.5) wall = wallCode(longX, near.axis, near.sign);
         else if (sb.max[2] <= faceZ + 0.05) continue;
       }
-      // a buzzer or mic on the back (the PyBadge's, the PyPortals', the MagTag's: opposite the screen) is heard through the floor; a light or sensor there is not seen
-      const down = kind !== 'button' && kind !== 'switch' && kind !== 'socket' && sb.max[2] <= faceZ + 0.05 || undefined;
+      // a buzzer or mic on the back (the PyBadge's, the PyPortals', the MagTag's: opposite the screen) is heard through the floor; a light or
+      // sensor there is not seen. A reverse-mount light sensor looks up through a hole in its board, its top just under the board's face
+      const down = kind !== 'button' && kind !== 'switch' && kind !== 'socket' && sb.max[2] <= faceZ + (kind === 'sensor' ? -0.3 : 0.05) || undefined;
       if (down && kind !== 'sound' && kind !== 'mic') continue;
-      matched = true;
+      if (rule) matched = true;
       const pts: [number, number][] = [];
       for (let v = s.start; v < s.start + s.count; v++) pts.push([p.getX(v), p.getY(v)]);
       const box: [number, number, number, number] = [sb.min[0], sb.max[0], sb.min[1], sb.max[1]];
