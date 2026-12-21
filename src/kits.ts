@@ -72,8 +72,9 @@ const card = $('#loading'), bar = card.querySelector('progress')!;
 const loading = (what: string, i: number, n: number, shelf: string) => { card.hidden = false; card.querySelector('span')!.textContent = `${what.replace(/ \(.*\)$/, '')}: ${label(shelf)}, part ${i + 1} of ${n}`; bar.value = i / n; };
 const loaded = () => { card.hidden = true; };
 // a setup that fails says so and the queue goes on: chained onto a rejection, every later pick would silently do nothing
-export const setup = (name: string) => (queue = queue.then(() => put(name)).then(() => select()).catch(   // a setup is put in whole: nothing left in hand
-  e => { note.textContent = `Could not put in ${name}: ${e}`; console.error(e); }));
+let pending = 0;                                                                     // setups asked for and not yet in: the keys' own reseat waits for them
+export const setup = (name: string) => (pending++, queue = queue.then(() => put(name)).then(() => select()).catch(   // a setup is put in whole: nothing left in hand
+  e => { note.textContent = `Could not put in ${name}: ${e}`; console.error(e); }).finally(() => { pending--; }));
 async function put(name: string) {
   const kit = kits()[name], id = S.p.mode === 'box' ? '' : S.p.preset;
   if (!kit) return;                                                                  // asked for in the other mode (a keyboard's reseat, queued, then switched to an enclosure): stale
@@ -112,11 +113,11 @@ export const reseat = () => setup(S.p.preset === 'shellsmith/deck' ? DECK : inUs
 // the keys moved (a slider, a board unlocked into your own layout): the setup moves with them, or it is left standing where the old keys were.
 // One reseat at a time: it reads the keys as they are when it runs, so a slider's many builds need only the one queued
 const keysAt = () => S.last?.keys.map(k => `${k.x.toFixed(1)},${k.y.toFixed(1)}`).join(' ') ?? '';
-let seatedAt = '', following = false;
+let seatedAt = '';
 onBuilt.push(() => {
-  if (S.p.mode === 'box' || following || !hasSetup() || keysAt() === seatedAt) return;
+  if (S.p.mode === 'box' || pending || !hasSetup() || keysAt() === seatedAt) return;
   if (!seatedAt) { seatedAt = keysAt(); return; }   // a link reopened: its parts are where it put them
-  following = true; reseat().finally(() => { following = false; });
+  reseat();
 });
 conn.onchange = () => { if (conn.value === 'none') clear(); else setup(conn.value === 'wired' ? WIRED() : WIRELESS[battery.value]); };
 battery.onchange = () => setup(WIRELESS[battery.value]);
