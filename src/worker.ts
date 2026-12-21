@@ -11,7 +11,7 @@ const hulls = new Map<number, Part['hull']>(), points = new Map<number, Pick<Par
 
 type Ask = { coupon?: number; n: number; p: Params; parts: Part[]; caps?: Parameters<typeof keycaps>[2]; blanks?: Parameters<typeof keycaps>[1] };
 onmessage = async (e: MessageEvent<Ask>) => {
-  await ready;
+  try { await ready; } catch (err) { postMessage({ n: e.data.n, error: `The geometry engine did not load (${err}). Reload the page.` }); return; }   // offline on a first visit: say so, not 'building' for ever
   const from = mark();
   try { await answer(e.data); } finally { release(from, hulls.values()); }        // the meshes are posted; the solids behind them go
 };

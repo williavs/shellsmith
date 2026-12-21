@@ -24,6 +24,7 @@ const run = async expr => { const m = await call("Runtime.evaluate", { expressio
 await call('Runtime.enable');
 await call('Emulation.setDeviceMetricsOverride', { width: +w, height: +h, deviceScaleFactor: 1, mobile: !!process.env.TOUCH });
 if (process.env.TOUCH) await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });   // TOUCH=1: a phone, so (pointer: coarse) matches
+if (process.env.BLOCK) { await call('Network.enable'); await call('Network.setBlockedURLs', { urls: process.env.BLOCK.split(',') }); }   // BLOCK=*.wasm: a fetch that fails, as offline
 await call('Page.navigate', { url });
 const built = `new Promise((r, x) => { const t = Date.now(), f = () => document.querySelector('#stat')?.textContent ? r(1) : Date.now() - t > 60000 ? x('no build in 60 s') : setTimeout(f, 200); f(); })`;
 const wait = await run(built);
