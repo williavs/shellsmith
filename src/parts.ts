@@ -68,10 +68,11 @@ const BITS: Record<Bit['kind'], [string, string]> = { socket: ['Socket', 'Socket
 
 const headerUI = new WeakMap<Placed, { hdr: number[]; sync: () => void }>();
 
-// a panel-mount part (a TRS jack) is its own socket, out through its wall: the socket its file names is that same jack, read again at its solder end
-function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, mount?: number[]) {
+// a jack (panel-mount, or the one on a keyboard's PCB) is its own socket, out through its wall: a socket its file gives is that same jack, read
+// again at its solder end or its sides
+function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, jack = false) {
   const found = !loose && stem === undefined ? bitsOf(geo, solids, port) : undefined;
-  if (found && mount) found.bits = found.bits.filter(b => b.kind !== 'socket');
+  if (found && jack) found.bits = found.bits.filter(b => b.kind !== 'socket');
   return {
     points: geo.attributes.position.array as Float32Array,
     glass: found?.glass ?? (geo.index ? glassOf(geo) : undefined),
@@ -94,7 +95,7 @@ export function setHeaders(q: Placed, on: boolean) {
   geo.computeBoundingBox();
   q.mesh.position.z += was - low();                                              // its lowest point stays put: with headers it stands on its pins, without them it sits down where they were
   const off = new Set(q.bits?.filter(b => !b.on).map(bitKey));
-  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, q.mount));
+  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, !!q.mount));
   for (const b of q.bits ?? []) if (off.has(bitKey(b))) b.on = false;        // the openings turned off stay off: the headers are not one of them
   forget(q.id);                                                                  // its new points go to the worker, which then remakes its hull
   entry.sync();
@@ -115,7 +116,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, src ? MOUNTS[src] : undefined), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
+  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK)), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
     drop: () => { select(); plate.remove(mesh); if (mesh.geometry !== full) mesh.geometry.dispose(); full.dispose(); forget(q.id); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
@@ -238,14 +239,26 @@ export const button = async (name: string, at?: number[], side = 0) => {
   await first;
   place(name, new THREE.Mesh(geo, partPaint), { stem: geo.boundingBox!.max.z - run(geo, 2, 1, ([u, w]) => u * w < 1 / 3), src: name, at, side });
 };
-// the TRRS jack a board's own PCB carries, which no shelf has a file for. Sized off the Corne's MJ-4PP-9 (its silkscreen, 5.8 x 11.75, 5 tall
-// and a 5 mm mouth); ponytail: every board gets that size, the PJ-320A others use is about the same and not measured. Centred on its pads, as hardware.py measures a seat: the body runs
-// 0.6 further toward the mouth (+y; the mouth opens through the wall as end A)
-export const PCB_JACK = 'TRRS jack on the PCB';
+// the TRRS jack a board's own PCB carries: the Corne's MJ-4PP-9, ebastler's marbastlib model (CERN-OHL-P 2.0, on the shelf). ponytail: every
+// board gets it; the PJ-320A others use is about the same size, not measured. Its 4 pins come off (they would go through the PCB) and it is
+// centred on them, as hardware.py measures a seat: their pads' middle. The file has its mouth at -x; turned, the mouth opens through end A (+y).
+// Its two locating pegs (in holes in the board, 0.8 wide) are pressed flat to its underside: a hull through the PCB reads as a part in it
+export const PCB_JACK = 'TRRS jack on the PCB', JACK_FILE = 'CON_MJ-4PP-9';
 export async function pcbJack(opt: Spot = {}) {
-  await first;
-  const geo = mergeGeometries([new THREE.BoxGeometry(5.8, 11.75, 5).translate(0, 0.625, 0), new THREE.CylinderGeometry(2.5, 2.5, 1, 24).translate(0, 7, 0)]);
-  place(PCB_JACK, new THREE.Mesh(geo, paint(themed('--print'))), { port: -2, ...opt, src: PCB_JACK });
+  await first; await stock();
+  const res = await reading(JACK_FILE);
+  if (!res) { warn.textContent = `${JACK_FILE} did not read as a STEP file.`; return; }
+  const full = toGeo(res, false), solids = full.userData.solids as Solid[], p = full.attributes.position as THREE.BufferAttribute;
+  const box = (s: Solid) => new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute((p.array as Float32Array).slice(s.start * 3, (s.start + s.count) * 3), 3));
+  const pins = solids.flatMap((s, i) => { const b = box(s), d = b.getSize(new THREE.Vector3()); return d.z > 3 && d.x < 1 && d.y < 1 ? [i] : []; });
+  if (pins.length !== 4) throw new Error(`${JACK_FILE}: found ${pins.length} pins, not 4`);
+  const at = pins.reduce((b, i) => b.union(box(solids[i])), new THREE.Box3()).getCenter(new THREE.Vector3());
+  const geo = withoutSolids(full, solids, pins).geo.translate(-at.x, -at.y, 0), v = geo.attributes.position as THREE.BufferAttribute;
+  let floor = Infinity;
+  for (let i = 0; i < v.count; i++) if (Math.abs(v.getY(i)) > 1) floor = Math.min(floor, v.getZ(i));      // the body's underside, beside the pegs
+  for (let i = 0; i < v.count; i++) if (v.getZ(i) < floor) v.setZ(i, floor);
+  geo.rotateZ(-Math.PI / 2).computeBoundingBox();
+  place(PCB_JACK, new THREE.Mesh(geo, partPaint), { port: -2, ...opt, src: PCB_JACK });
 }
 /** Hold a part (the case turns to glass, the handle shows), or let go with none. */
 const held = ['#mode', '#quarter', '#flip'].map(id => $<HTMLButtonElement>(id));
@@ -354,9 +367,10 @@ export const stock = () => stocked ??= (async () => {
 })();
 /** Where a placed part comes from, for the bill of materials: its shelf entry's source, and a page to get it (a device's repo) */
 export async function source(src = ''): Promise<{ from: string; link?: string }> {
-  const it = (await stock()).find(i => i.name === src), dev = DEVICES.find(d => d[0] === src);
+  const items = await stock(), it = items.find(i => i.name === src), dev = DEVICES.find(d => d[0] === src);
+  if (src === PCB_JACK) return { from: `On the PCB (its model: ${items.find(i => i.name === JACK_FILE)?.from})` };
   if (dev) return { from: dev[3], link: 'https://github.com/' + dev[1].replace(/^https:\/\/[^/]+\/(media\/)?/, '').split('/').slice(0, 2).join('/') };
-  return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : Object.hasOwn(TACTS, src) ? FROM[2] : src === PCB_JACK ? 'On the PCB' : 'Your own STEP file') };
+  return { from: it?.from ?? (Object.hasOwn(LIGHTS, src) ? 'Light (any of its size)' : Object.hasOwn(TACTS, src) ? FROM[2] : 'Your own STEP file') };
 }
 /** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
 export function reading(name: string): Promise<Read> {
