@@ -257,7 +257,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     }
   }
   const faceZ = boardTop ?? (b.min.z + b.max.z) / 2;
-  const underZ = Math.min(faceZ - 1.75, (B?.min[2] ?? Infinity) - 0.15);   // under the board: a thicker board's own bottom edge (the Nice Nano's 1.8 mm) is not a socket
+  const boardAt = B && B.max[2] - B.min[2] <= 2 ? solids[boardIdx] : undefined;   // the board, where it is a solid of its own and no thicker than a board is (a thicker one is a bare part's body): its faces are never a socket
   const bits: Bit[] = [];
   let glass: Float32Array | undefined;
   let matched = false;
@@ -341,6 +341,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       type Span = { stick: number; cLo: number; cHi: number; zLo: number; zHi: number };
       const spans: Span[] = [];
       for (let t = 0; t < triCount; t += 3) {
+        if (boardAt && vi(t) >= boardAt.start && vi(t) < boardAt.start + boardAt.count) continue;   // a 1.8 mm board's bottom edge (the Nice Nano's) is past the 1.75 below, and would join its socket into one edge-long run
         let stick = -Infinity, cLo = Infinity, cHi = -Infinity, zLo = Infinity, zHi = -Infinity;
         for (let k = 0; k < 3; k++) {
           const v = vi(t + k), x = p.getX(v), y = p.getY(v), z = p.getZ(v);
@@ -348,7 +349,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
           stick = Math.max(stick, sign * (at - edge));
           cLo = Math.min(cLo, cv); cHi = Math.max(cHi, cv); zLo = Math.min(zLo, z); zHi = Math.max(zHi, z);
         }
-        if (stick > -0.5 && (zHi > faceZ + 0.15 || zLo < underZ || stick > 0.05)) spans.push({ stick, cLo, cHi, zLo, zHi });
+        if (stick > -0.5 && (zHi > faceZ + 0.15 || zLo < faceZ - 1.75 || !!boardAt && stick > 0.05)) spans.push({ stick, cLo, cHi, zLo, zHi });
       }
       if (!spans.length) continue;
       spans.sort((u, w) => u.cLo - w.cLo);
