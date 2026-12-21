@@ -98,9 +98,12 @@ const isBitName = (name: string) => DISPLAY_RE.test(name) || BIT_RULES.some(([, 
 const isUnnamed = (name: string) => !name.trim() || name.trim() === '?';   // occt-import-js names unnamed STEP solids '' or '?' (mithro's SuperMini)
 
 type Box = { min: [number, number, number]; max: [number, number, number]; dx: number; dy: number; dz: number; area: number };
-const micShaped = (sb: Box, faceZ: number) => {
+// a MEMS mic's can, on the board's face or (where the board is a solid of its own) under it: the CLUE's MP34DT01-M is on its back, its lid
+// 3.64 x 2.65 x 0.69 on a 0.37 base, and that lid is where its port is
+const micShaped = (sb: Box, faceZ: number, backZ?: number) => {
   const a = Math.max(sb.dx, sb.dy), b = Math.min(sb.dx, sb.dy);
-  return a >= 3.5 && a <= 4.1 && b >= 2.5 && b <= 3.1 && sb.dz >= 0.5 && sb.dz <= 1.15 && sb.min[2] >= faceZ - 0.05 && sb.min[2] <= faceZ + 0.5;
+  return a >= 3.5 && a <= 4.1 && b >= 2.5 && b <= 3.1 && sb.dz >= 0.5 && sb.dz <= 1.15 &&
+    (sb.min[2] >= faceZ - 0.05 && sb.min[2] <= faceZ + 0.5 || backZ !== undefined && sb.max[2] <= backZ + 0.05 && sb.max[2] >= backZ - 0.5);
 };
 function solidBoxes(geo: THREE.BufferGeometry, solids: Solid[]): (Box | undefined)[] {
   const p = geo.attributes.position as THREE.BufferAttribute;
@@ -276,7 +279,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
         continue;
       }
       const rule = named ? BIT_RULES.find(([, re]) => re.test(s.name)) : undefined;
-      const kind: Bit['kind'] | undefined = rule ? rule[0] : micShaped(sb, faceZ) ? 'mic' : undefined;
+      const kind: Bit['kind'] | undefined = rule ? rule[0] : micShaped(sb, faceZ, B?.min[2]) ? 'mic' : undefined;
       if (!kind) continue;
       const near = [
         { d: bx1 - sb.max[0], axis: 0 as const, sign: 1 as const },
