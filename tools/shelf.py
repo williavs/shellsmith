@@ -49,7 +49,8 @@ def kicad():
 
 
 # Every other open library, each fetched from its own repo at runtime: [credit (who, licence), repo, branch, the paths taken, the paths left,
-# then if needed its host and whether its parts are named by folder as well as file (or a name to lead with, where a repo is one product)].
+# then if needed its host and whether its parts are named by folder as well as file (or a name to lead with, where a repo is one product; or a
+# function giving a path its name). A take that names zip takes zips too: each must hold one STEP.
 # A repo is here only when its licence is stated and lets the models be used commercially: see docs/step-libraries.md for where each was read
 RAW, LFS = 'https://raw.githubusercontent.com/', 'https://media.githubusercontent.com/media/'
 MORE = [
@@ -91,6 +92,33 @@ MORE[-1:-1] = [[f'LilyGO {repo} (MIT)', f'Xinyuan-LilyGO/{repo}', ref, '', 'shel
     'main': ['Wrist-E-Paper', 'LilyGo-Modem-Series', 'LilyGo-T-OI-PLUS', 'LILYGO-T-display-RP2040', 'T-Watch-2021', 'T-Display-keyboard', 'T-Internet-COM', 'T-keyboard', 'T-QT',
              'T-Display-S3', 'T-SimHat', 'T-Embed', 'T8-C3', 'LilyGo-T-RGB', 'T7-S3', 'T-Touch_Bar', 'T-RSC3', 'T-Display-S3-AMOLED', 'T-Display-S3-AMOLED-1.43-1.75', 'T-2Can'],
 }.items() for repo in repos] + [['M5Stack hardware (MIT)', 'm5stack/M5_Hardware', 'master', '', '', RAW, True]]
+# Waveshare and SparkFun keep a board's model in the board's own repo too, so each part is named for its repo (a function of its path, where
+# a repo has several). Waveshare: the Apache-2.0 repos whose model fits and says in its STEP header that it is that board (the C3-LCD-1.47 and
+# C6-Touch-LCD-2.8 repos hold the C6 and C5 boards' files, and four more name no board or no maker); not C5-Touch-LCD-2.73, whose only branch
+# is an 'update/...' one that will not stay
+MORE[-1:-1] = [[f'Waveshare {repo} (Apache-2.0)', f'waveshareteam/{repo}', ref, r'\.(stp|step|zip)$', '2Dand3D', RAW, lambda p, repo=repo: 'Waveshare ' + repo.replace('esp32-c5-lcd', 'ESP32-C5-LCD')]
+               for ref, repos in {
+    'master': ['ESP32-S3-Touch-LCD-4.3', 'PCIE-TO-M.2-E-KEY-HAT-Plus-D', 'PoE-HAT-J'],
+    'main': ['ESP32-C5-Touch-LCD-2.8', 'ESP32-C5-Touch-LCD-3.5', 'ESP32-C5-Zero', 'ESP32-C6-Touch-AMOLED-1.64',
+             'ESP32-S3-Touch-AMOLED-1.43', 'ESP32-S3-Touch-LCD-3.5', 'ESP32-S3-Touch-LCD-3.5B', 'core2021-xf', 'esp32-c5-lcd-1.47'],
+}.items() for repo in repos]
+# SparkFun: each repo's LICENSE.md puts its hardware under CC BY-SA (4.0; 3.0 where said). The board as SparkFun's own KiCad exported it, which is
+# what these paths hold: not the makers' component models beside it (Quectel's, Bosch's, a McMaster screw), not its enclosures
+def sparkfun(repo, ref='main', by='4.0'):
+    product = re.sub(r'^SparkFun_', '', repo).replace('_', ' ')
+    def name(p):
+        module = re.search(r'flex_boards/SparkPNT_(.*?)/', p)                              # the GNSS Flex modules: one repo, a folder each
+        said = re.sub(r'^(cad_model-?|GNSS_Flex-|STEP_model$|SparkFun_.*|.*3d_model$|3D_.*|Artemis.*)', '', re.sub(r'\.(step|zip)$', '', p.split('/')[-1]), flags=re.I).replace('_', ' ')   # what the file adds to the repo's name, if anything
+        return 'SparkFun ' + (module.group(1).replace('_', ' ') if module else f'{product} {said}'.strip())
+    return [f'SparkFun {product} (CC BY-SA {by})', f'sparkfun/{repo}', ref, r'^(docs/assets|static)/3d_model/[^/]*\.step$|^flex_boards/[^/]*/docs/assets/3d_model/cad_model\.step$'
+            r'|^Hardware/(Kicad/MECH/)?SparkFun_[^/]*\.step$|^Documents/(Artemis[^/]*\.step|3D_[^/]*_STP\.zip)$', 'Carrier_Board|Module_LG580P/', RAW, name]   # those two: the Flex Breakout again, and Quectel's module alone
+MORE[-1:-1] = [sparkfun('APDS-9960_RGB_and_Gesture_Sensor', 'master', '3.0'), sparkfun('SparkFun_Artemis', 'master'), sparkfun('RedBoard_Artemis_Nano', 'master')] + [sparkfun(repo) for repo in [
+    'SparkFun_Audio_Player_Breakout_MY1690X-16S', 'SparkFun_BlueSMiRF-v2', 'SparkFun_GNSS_DAN-F10N', 'SparkFun_GNSS_Flex_Breakout', 'SparkFun_GNSS_Flex_System', 'SparkFun_GNSS_Flex_pHAT',
+    'SparkFun_GNSS_LG580P', 'SparkFun_GNSS_ZED-X20P', 'SparkFun_GNSS_mosaic-G5_P3', 'SparkFun_GNSS_mosaic-T', 'SparkFun_IM19_IMU_Breakout', 'SparkFun_Ideal_Diode_Breakout',
+    'SparkFun_LG290P_Quadband_GNSS_RTK_Breakout', 'SparkFun_Particulate_Matter_Sensor_Breakout_BMV080', 'SparkFun_Pico_Add_On_Flipper', 'SparkFun_Qwiic_5V_Boost_AP3012K',
+    'SparkFun_Qwiic_Directional_Pad', 'SparkFun_Qwiic_Navigation_Switch', 'SparkFun_RFID_USB-C_Reader', 'SparkFun_RTK_Facet_mosaic', 'SparkFun_RTK_Postcard', 'SparkFun_Soft_Power_Switch_Mk2',
+    'SparkFun_Soft_Power_Switch_USB-C', 'SparkFun_Spectral_Sensor_Breakout_AS7343_Qwiic', 'SparkFun_UM980_Triband_GNSS_RTK_Breakout', 'SparkFun_XRP_Controller', 'SparkFun_u-blox_NEO-F10N']] + [
+]
 # not case parts in any library: the bare chips, passives and pin headers
 CHIPS = re.compile(r'(^|/)(C_|R_|L_|D_|c_elec|Capacitor|Resistor|Inductor|Coil|Diode|Crystal|Clock|Housing|Package|Pin_?Header|PinHeader|Transformer|Ferrite|Tantalum|SO[TP]?-?\d|SOIC|QFN|DFN|TSSOP|[0-9x]+_(SMD|PTH)_Pin|[12]x\d\d_)', re.I)
 
@@ -120,9 +148,9 @@ def more(cache):
     for credit, repo, ref, take, leave, host, by_folder in (row + [RAW, False][len(row) - 5:] for row in MORE):   # the two a row may leave off, each by its own place
         tree = json.load(urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{repo}/git/trees/{ref}?recursive=1', headers=head)))
         assert not tree['truncated'], repo
-        paths = sorted(e['path'] for e in tree['tree'] if e['path'].lower().endswith(('.step', '.stp')) and '#' not in e['path']
+        paths = sorted(e['path'] for e in tree['tree'] if e['path'].lower().endswith(('.step', '.stp') + ('.zip',) * ('zip' in take)) and '#' not in e['path']
                and re.search(take, e['path']) and not (leave and re.search(leave, e['path'], re.I)) and not CHIPS.search(e['path']))
-        shelve(credit, repo, ref, paths, host, {p: foldered(f'{by_folder}/{p}' if isinstance(by_folder, str) else p) for p in paths} if by_folder else {})
+        shelve(credit, repo, ref, paths, host, {p: by_folder(p) if callable(by_folder) else foldered(f'{by_folder}/{p}' if isinstance(by_folder, str) else p) for p in paths} if by_folder else {})
     for who, paths in sorted(freecad(cache).items()):
         shelve(f'FreeCAD-library, by {who} (CC BY 3.0)', 'FreeCAD/FreeCAD-library', 'master', paths)
     # Arduino's board models are in its documentation repo, whose licence is the documentation's: zipped, and named by part number, so each takes its board's name
