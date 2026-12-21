@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { $ } from './state';
-import { LIGHT_NAMES, TACT_NAMES, button, fromShelf, ledGeo, light, reading, stock, toGeo, type Item } from './parts';
+import { LIGHT_NAMES, TACT_NAMES, fromShelf, ledGeo, reading, stock, toGeo, type Item } from './parts';
 import { themed } from './view';
 import { label } from './geom';
 
@@ -83,7 +83,9 @@ function render() {
   shown = items.filter(it => (chip === 'All' || it.kind === chip) && words.every(w => it.low.includes(w)));
   // a whole word first (sma: an SMA connector), then a word's start (small), then inside a word
   const rank = (low: string) => { const t = low.split(/[^a-z0-9.]+/); return words.reduce((s, w) => s + (t.includes(w) ? 0 : t.some(x => x.startsWith(w)) ? 1 : 2), 0); };
-  if (words.length) { const r = new Map(shown.map(it => [it, rank(it.low)])); shown.sort((a, b) => r.get(a)! - r.get(b)!); }
+  // a tie goes to our own and KiCad's parts (the KiCad 'LED 5 mm' before SparkFun's LED_PTH_5mm_Blue)
+  const home = (it: Item) => it.from === 'Light' || it.from === 'Yours' || it.from.startsWith('KiCad 3D library') ? 0 : 1;
+  if (words.length) { const r = new Map(shown.map(it => [it, rank(it.low)])); shown.sort((a, b) => r.get(a)! - r.get(b)! || home(a) - home(b)); }
   const cap = 150;                                                           // ponytail: the first 150 drawn; typing narrows it. Virtualise if the shelf grows past a few thousand
   list.replaceChildren(...shown.slice(0, cap).map((it, i) => {
     const li = document.createElement('li');
@@ -108,7 +110,7 @@ async function add() {
   const it = shown[active];
   if (!it) return;
   dlg.close();
-  if (it.from === 'Light') light(it.name); else if (it.from === TACT_FROM) button(it.name); else fromShelf(it.name);
+  fromShelf(it.name);
 }
 
 chips.replaceChildren(...CHIPS.map(k => {
