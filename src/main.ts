@@ -231,7 +231,7 @@ sync.forEach(f => f());
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
 onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
-$('#reset').onclick = () => { S.p = { ...DEFAULTS }; sync.forEach(f => f()); rebuild(); };
+$('#reset').onclick = () => { S.p = { ...DEFAULTS, mode: S.p.mode }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts) stays: switching that is Make's, with its own ask
 // undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
 function back() {
   const was = undo();
