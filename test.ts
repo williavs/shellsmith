@@ -624,4 +624,12 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   assert.equal(await unzip(zipOf([['readme.txt', Buffer.from('hi'), true]])), undefined, 'a zip with no STEP should give nothing');
   console.log('ok  unzip: the STEP in a zip comes out whole, deflated or stored'); }
+{ // a Pro-Micro-size controller (Nice Nano): unnamed solids, a 1.8 mm board, its USB-C 2.64 mm tall from the board's bottom up, 1 mm past its end. The board's own bottom edge
+  // (1.8 mm thick, past the 1.75 under its top) and a socket's lower half (under the board's face, not above it) both fooled the shape rule: no socket
+  const pieces = [new THREE.BoxGeometry(18, 33.2, 1.8).translate(0, 0, -0.42), new THREE.BoxGeometry(8.98, 6.5, 2.64).translate(0, 14.35, 0)], solids: Solid[] = [];
+  let start = 0;
+  for (const g of pieces) { solids.push({ name: '', start, count: g.attributes.position.count }); start += g.attributes.position.count; }
+  const sock = bitsOf(mergeGeometries(pieces), solids).bits.find(b => b.kind === 'socket');
+  assert.ok(sock && sock.wall === -2 && Math.abs(sock.past! - 1) < 0.01 && sock.hi - sock.lo > 2.6, `a thick-boarded controller's USB-C not found: ${JSON.stringify(sock)}`);
+  console.log('ok  bitsOf: a socket reaching below the board face on a 1.8 mm board is found'); }
 console.log('all checks passed');

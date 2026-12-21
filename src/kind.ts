@@ -257,6 +257,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     }
   }
   const faceZ = boardTop ?? (b.min.z + b.max.z) / 2;
+  const underZ = Math.min(faceZ - 1.75, (B?.min[2] ?? Infinity) - 0.15);   // under the board: a thicker board's own bottom edge (the Nice Nano's 1.8 mm) is not a socket
   const bits: Bit[] = [];
   let glass: Float32Array | undefined;
   let matched = false;
@@ -347,7 +348,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
           stick = Math.max(stick, sign * (at - edge));
           cLo = Math.min(cLo, cv); cHi = Math.max(cHi, cv); zLo = Math.min(zLo, z); zHi = Math.max(zHi, z);
         }
-        if (stick > -0.5 && (zHi > faceZ + 0.15 || zLo < faceZ - 1.75)) spans.push({ stick, cLo, cHi, zLo, zHi });
+        if (stick > -0.5 && (zHi > faceZ + 0.15 || zLo < underZ || stick > 0.05)) spans.push({ stick, cLo, cHi, zLo, zHi });
       }
       if (!spans.length) continue;
       spans.sort((u, w) => u.cLo - w.cLo);
