@@ -109,3 +109,21 @@ GitHub API for licences and file trees; `curl` for headers and first bytes; pith
 ## On the shelf since (branch steplibs)
 
 `tools/shelf.py more` indexes the 20 libraries in its `MORE` table into `public/more.json`: 1,606 parts, each fetched from its own repo at runtime, none kept here. Left for later: SparkFun products filed as `model.step` (162, named by product number only), FreeCAD-library in bulk (each part needs its author from git history), Arduino's zips (needs unzip in the browser), and the official Pico files (need re-hosting). Left out on purpose: the MX keycap in foostan/kbd and the MBK caps in kleeb (origin not confirmed), MuratovAS/KiCadLibrary (Apache-2.0 on the repo, but its files are plainly manufacturers' own).
+
+### Second batch (2026-12-21)
+
+`public/more.json` now holds 1,772 parts under 47 credits. Added:
+
+- **FreeCAD-library** ([CC BY 3.0](https://github.com/FreeCAD/FreeCAD-library#license)): 134 parts from its `Electronics Parts`, `Electrical Parts` and `Computing` folders. Its README credits each part to its author and says "see commit details to find the authors", so the index gives each author a credit of their own: whoever first committed the file, followed through renames (`freecad()` in `tools/shelf.py`). 23 authors have a part that fits.
+- **Arduino's board models** ([arduino/docs-content](https://github.com/arduino/docs-content), CC BY-SA 4.0): 39 boards. The licence file names "the Arduino Documentation", and these zips are that repo's downloads. Each is a zip, so the page takes the STEP out itself (`src/unzip.ts`, the browser's own inflate, no library). Taken: zips under a `downloads/` folder holding exactly one STEP of 40 MB or less. Left: 2 Opta zips with two STEPs each, 2 with none, 1 that is a tar.gz named `.zip`, and what does not fit a case.
+- **nice!nano and nice!view** from [MickiusMousius/Rolio46Keyboard](https://github.com/MickiusMousius/Rolio46Keyboard) (MIT). Both STEP headers are Shapr3D exports from one device on one day, which fits the repo's author having drawn them. That is not proof of authorship.
+
+Looked at and left out:
+
+- **SparkFun's 196 `model.step` products**: looked up by number (archived product pages), they are Actobotics robot hardware (gears, hubs, channel) under ServoCity part numbers. Not case parts, and not SparkFun's drawings.
+- **4ms/4ms-kicad-lib** (Unlicense, 165 STEP): many files carry switch makers' part numbers (C&K, E-Switch) or are KiCad's own, so the Unlicense stamp does not settle who drew them.
+- **Sajitha-Aldeniya/KiCad-Simple-Libraries** (274 STEP): no licence in the repo. **WeAct BlackPill**: the maker's repo states no licence, so the MIT copy elsewhere does not help.
+- Copies found to be byte-identical or near-identical to non-commercial or GPL originals under an MIT stamp: Thunderbird2086/tb2086-kicad, raulmoracode/Kiboar.
+
+Still waiting on a decision: the official Pico files (need hosting here), and CC BY-NC repos fetched at runtime.
+

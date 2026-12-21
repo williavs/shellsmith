@@ -10,7 +10,7 @@ see FITS. Sizes are OCC bounding boxes of the file as drawn (a little generous o
 The cache dir keeps the downloads between runs. ponytail: sizes only. What a part IS (a display wants a window, a battery wants none)
 is guessed from its name in src/kind.ts.
 """
-import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import json, os, re, subprocess, sys, time, zipfile, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
@@ -64,7 +64,7 @@ MORE = [
     ['joric/nrfmicro (Unlicense)', 'joric/nrfmicro', 'main', '', ''],
     ['rroels/kicad_pro_micro_rp2040 (MIT)', 'rroels/kicad_pro_micro_rp2040', 'main', '', ''],
     ['SparkFun KiCad Libraries (CC BY 4.0)', 'sparkfun/SparkFun-KiCad-Libraries', 'main', '', ''],
-    ['SparkFun 3D Models (CC BY-SA 4.0)', 'sparkfun/3D_Models', 'master', '', '/model\\.step$'],   # ponytail: a product filed as model.step has only its number for a name; add when the numbers are looked up
+    ['SparkFun 3D Models (CC BY-SA 4.0)', 'sparkfun/3D_Models', 'master', '', '/model\\.step$'],   # the 196 filed as model.step are Actobotics robot hardware (gears, hubs, channel), under ServoCity part numbers: not case parts, and not SparkFun's drawings
     ['Espressif KiCad libraries (CC BY-SA 4.0, designs exempt)', 'espressif/kicad-libraries', 'main', '', ''],
     ['Tinkerforge KiCad libraries (CERN OHL 1.1)', 'Tinkerforge/kicad-libraries', 'master', '', ''],
     ['u-blox 3D STEP models (u-blox: free to use, copy, modify and distribute)', 'u-blox/3D-Step-Models-Library', 'master', '', ''],
@@ -74,6 +74,7 @@ MORE = [
     ['ATOOMNETKICAD, by Marc Ketel (CC BY-SA 4.0, designs exempt)', 'atoomnetmarc/ATOOMNETKICAD', 'main', '^3d models/', ''],   # his own FreeCAD models: the README says third-party ones were left out
     ['atoomnetmarc/3d-models, by Marc Ketel (Apache-2.0)', 'atoomnetmarc/3d-models', 'main', '^Rocker switch', ''],   # the rest of the repo is household brackets
     ['cloudrift-ai/aipc (MIT)', 'cloudrift-ai/aipc', 'main', '^parts/purchased/espressif-esp32-s3-devkitc-1/', ''],   # drawn by them from Espressif's v1.1 drawing; the repo's other parts are not electronics
+    ['Rolio46, by MickiusMousius (MIT)', 'MickiusMousius/Rolio46Keyboard', 'main', '^pcb/left/3D Models/Nice (Nano|View)\\.step$', ''],   # drawn for it (one Shapr3D export, the same day); the folder's other files are makers' downloads
     # Würth's own terms let its models be downloaded and used in designs, not passed on unchanged: so fetched from Würth like the rest, never kept
     ['Würth Elektronik KiCad library (Würth licence terms)', 'WurthElektronik/KiCad-Library', 'master', '^3dmodels/(Switch|LED|ICLED|Display)', ''],
 ]
@@ -88,22 +89,68 @@ def more(cache):
     name = lambda p: re.sub(r'\.(step|stp)$', '', p.split('/')[-1], flags=re.I)
     seen = {name(r[0]) for r in json.loads((OUT / 'adafruit.json').read_text())}
     out = []
+
+    def shelve(credit, repo, ref, paths, host=RAW, names={}):
+        """names: a path's name on the shelf, where its file name says nothing. A row with one carries it after its size"""
+        base = f'{host}{repo}/{ref}/'
+        files = [cache / repo / p for p in paths]
+        with ThreadPoolExecutor(8) as pool: list(pool.map(fetch, [(base + urllib.parse.quote(p), f) for p, f in zip(paths, files)]))
+        steps = [unzipped(f) for f in files]
+        with ProcessPoolExecutor(4) as pool: sizes = dict(zip(filter(None, steps), pool.map(measure, filter(None, steps))))
+        rows = []
+        for p, step in zip(paths, steps):
+            s, called = sizes.get(step, (0, 0, 0)), names.get(p) or name(p)
+            if s[0] > 0 and FITS(*s) and not JUNK.search(p) and called not in seen: seen.add(called); rows.append([p, *s, *filter(None, [names.get(p)])])
+        print(f'{len(rows)} of {len(paths)} kept: {credit}')
+        if rows: out.append([credit, base, rows])
+
     for credit, repo, ref, take, leave, *host in MORE:
         tree = json.load(urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{repo}/git/trees/{ref}?recursive=1', headers=head)))
         assert not tree['truncated'], repo
-        paths = sorted(e['path'] for e in tree['tree'] if e['path'].lower().endswith(('.step', '.stp')) and '#' not in e['path']
-                       and re.search(take, e['path']) and not (leave and re.search(leave, e['path'], re.I)) and not CHIPS.search(e['path']))
-        base = f'{(host or [RAW])[0]}{repo}/{ref}/'
-        files = [cache / repo / p for p in paths]
-        with ThreadPoolExecutor(8) as pool: list(pool.map(fetch, [(base + urllib.parse.quote(p), f) for p, f in zip(paths, files)]))
-        with ProcessPoolExecutor(4) as pool: sizes = list(pool.map(measure, files))
-        rows = []
-        for p, s in zip(paths, sizes):
-            if s[0] > 0 and FITS(*s) and not JUNK.search(p) and name(p) not in seen: seen.add(name(p)); rows.append([p, *s])
-        print(f'{len(rows)} of {len(paths)} kept: {credit}')
-        out.append([credit, base, rows])
+        shelve(credit, repo, ref, sorted(e['path'] for e in tree['tree'] if e['path'].lower().endswith(('.step', '.stp')) and '#' not in e['path']
+               and re.search(take, e['path']) and not (leave and re.search(leave, e['path'], re.I)) and not CHIPS.search(e['path'])), *host)
+    for who, paths in sorted(freecad(cache).items()):
+        shelve(f'FreeCAD-library, by {who} (CC BY 3.0)', 'FreeCAD/FreeCAD-library', 'master', paths)
+    # Arduino's board models are in its documentation repo, whose licence is the documentation's: zipped, and named by part number, so each takes its board's name
+    tree = json.load(urllib.request.urlopen(urllib.request.Request('https://api.github.com/repos/arduino/docs-content/git/trees/main?recursive=1', headers=head)))
+    assert not tree['truncated']
+    zips = sorted(e['path'] for e in tree['tree'] if re.search(r'/downloads/[^/]*step[^/]*\.zip$', e['path'], re.I))
+    board = lambda p: 'Arduino ' + p.split('/')[-3].replace('-', ' ').title().replace('Wifi', 'WiFi').replace('Esp32', 'ESP32')
+    twice = {b for b in map(board, zips) if list(map(board, zips)).count(b) > 1}           # a board with two models: each says which by its part number
+    shelve('Arduino documentation (CC BY-SA 4.0)', 'arduino/docs-content', 'main', zips,
+           names={p: board(p) + (f" ({name(p).removesuffix('.zip')})" if board(p) in twice else '') for p in zips})
     (OUT / 'more.json').write_text(json.dumps(out, separators=(',', ':'), ensure_ascii=False))
 
+
+def freecad(cache):
+    """{who: their paths} for FreeCAD-library's electronics. Its README: every part is CC BY 3.0, credited to its author, "see commit details
+    to find the authors of each part". So a part's author is whoever first committed the file, followed through its renames."""
+    repo = cache / 'FreeCAD-library.git'
+    git = lambda *a: subprocess.run(['git', '-C', repo, '-c', 'core.quotepath=off', *a], check=True, capture_output=True, text=True).stdout.splitlines()
+    if not repo.exists(): subprocess.run(['git', 'clone', '-q', '--bare', '--filter=blob:none', 'https://github.com/FreeCAD/FreeCAD-library', repo], check=True)
+    git('fetch', '-q', 'origin', 'master:master')
+    by, who = {}, ''
+    for line in git('log', 'master', '--reverse', '-M', '--diff-filter=AR', '--format=@%an', '--name-status'):
+        if line.startswith('@'): who = line[1:]
+        elif line.startswith('A\t'): by.setdefault(line[2:], who)
+        elif line.startswith('R'): by[line.split('\t')[2]] = by.get(line.split('\t')[1], who)
+    out = {}
+    for p in git('ls-tree', '-r', '--name-only', 'master', 'Electronics Parts', 'Electrical Parts', 'Computing'):
+        if p.lower().endswith(('.step', '.stp')) and '#' not in p and '/Headers/' not in p and not CHIPS.search(p): out.setdefault(by[p], []).append(p)
+    return out
+
+
+def unzipped(file):
+    """A zip's STEP, taken out beside it; any other file as it is. Nothing when the zip holds none, several (which one is the board?),
+    or one past 40 MB (ponytail: the page's reader runs out of memory on those; raise it when it reads them)."""
+    if file.suffix.lower() != '.zip': return file
+    if not zipfile.is_zipfile(file): return                                               # one of Arduino's is a tar.gz by another name
+    with zipfile.ZipFile(file) as z:
+        steps = [i for i in z.infolist() if i.filename.lower().endswith(('.step', '.stp')) and '__MACOSX' not in i.filename and not Path(i.filename).name.startswith('._')]
+        if len(steps) != 1 or steps[0].file_size > 40e6: return
+        to = file.with_suffix('.step')
+        if not to.exists(): to.write_bytes(z.read(steps[0]))
+        return to
 
 def get(url):
     """GitLab's API rate-limits (429): wait as long as it asks (or longer each time) and try again."""
