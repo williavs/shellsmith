@@ -140,10 +140,10 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
     if (!live.length) return;
     extra.append('Also opens:');
     const groups = new Map<string, Bit[]>();
-    for (const b of live) { const k = `${b.kind}:${b.wall ?? ''}`; groups.set(k, [...groups.get(k) ?? [], b]); }
+    for (const b of live) { const k = `${b.kind}:${b.what ?? ''}:${b.wall ?? ''}`; groups.set(k, [...groups.get(k) ?? [], b]); }
     for (const group of groups.values()) {
       const b = group[0], [one, many] = BITS[b.kind], edge = b.wall ? `, ${WALLS[b.wall]}` : '';
-      const text = group.length > 1 ? `${many}${edge} (${group.length})` : `${one}${edge}`;
+      const text = group.length > 1 ? `${b.what ?? many}${edge} (${group.length})` : `${b.what ?? one}${edge}`;
       const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: group.some(g => g.on !== false) });
       cb.onchange = () => { for (const g of group) g.on = cb.checked; rebuild(); };
       const lab = document.createElement('label');

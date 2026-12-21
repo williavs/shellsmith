@@ -83,6 +83,10 @@ const BIT_RULES: [Bit['kind'], RegExp][] = [
   ['sound', /buzzer|speaker/i],
 ];
 
+// what a named socket is, for its label in the part's panel; first match wins (a barrel jack before an audio jack)
+export const SOCKET_NAMES: [string, RegExp][] = [['USB-C', /usb.?c(?![a-z])|type.?c/i], ['micro-USB', /uconn|micro.?usb|usb.?micro|micro.?b(?![a-z])/i], ['microSD', /micro ?sd|sd.?card|tf.?card/i],
+  ['HDMI', /hdmi/i], ['barrel jack', /barrel|dc.?jack/i], ['Ethernet', /rj45/i], ['audio jack', /jack|pj-?3|trrs/i]];
+
 const HEADER_RE = /header|pin_?hd|pinhd|\bpin\d|_pin\d|\b[12]x\d+\b|female|male|conn_?\d|housing/i;
 const isBitName = (name: string) => DISPLAY_RE.test(name) || BIT_RULES.some(([, re]) => re.test(name));
 const isUnnamed = (name: string) => !name.trim() || name.trim() === '?';   // occt-import-js names unnamed STEP solids '' or '?' (mithro's SuperMini)
@@ -254,7 +258,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
   // ---- named solids pass (+ shape-only mic detection)
   if (solids.length) {
     const dispSolids: { s: Solid; top: number }[] = [];
-    const hits: { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number; down?: true }[] = [];
+    const hits: { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number; down?: true; what?: string }[] = [];
     for (let i = 0; i < solids.length; i++) {
       if (boardSet.has(i)) continue;
       const s = solids[i], sb = sboxes[i];
@@ -293,12 +297,13 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       for (let v = s.start; v < s.start + s.count; v++) pts.push([p.getX(v), p.getY(v)]);
       const box: [number, number, number, number] = [sb.min[0], sb.max[0], sb.min[1], sb.max[1]];
       // merge multi-body solids of the same component (e.g. switch body + plunger, USB shell + tongue) when their footprints overlap
-      const same = hits.find(h => h.kind === kind && h.wall === wall && boxesTouch(h.box, box));
+      const what = kind === 'socket' ? SOCKET_NAMES.find(([, re]) => re.test(s.name))?.[0] : undefined;
+      const same = hits.find(h => h.kind === kind && h.wall === wall && h.what === what && boxesTouch(h.box, box));
       if (same && !down) {
         same.box = [Math.min(same.box[0], box[0]), Math.max(same.box[1], box[1]), Math.min(same.box[2], box[2]), Math.max(same.box[3], box[3])];
         same.lo = Math.min(same.lo, sb.min[2]); same.hi = Math.max(same.hi, sb.max[2]); same.pts.push(...pts);
         same.past = Math.max(same.past, wall ? -near.d : 0);
-      } else hits.push({ kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? Math.max(0, -near.d) : 0, down });
+      } else hits.push({ kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? Math.max(0, -near.d) : 0, down, what });
     }
     if (dispSolids.length && triCount >= 3) {
       const out: number[] = [];
@@ -313,7 +318,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     }
     for (const h of hits) {
       const plan = hull2D(h.pts);
-      bits.push({ kind: h.kind, plan: plan.length ? plan : rectPlan(h.box[0], h.box[1], h.box[2], h.box[3]), lo: h.lo, hi: h.hi, ...(h.wall ? { wall: h.wall, past: h.past } : {}), ...(h.down ? { down: h.down } : {}), on: true });
+      bits.push({ kind: h.kind, plan: plan.length ? plan : rectPlan(h.box[0], h.box[1], h.box[2], h.box[3]), lo: h.lo, hi: h.hi, ...(h.wall ? { wall: h.wall, past: h.past } : {}), ...(h.down ? { down: h.down } : {}), ...(h.what ? { what: h.what } : {}), on: true });
     }
   }
 
