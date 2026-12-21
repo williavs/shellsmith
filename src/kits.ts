@@ -85,7 +85,7 @@ async function put(name: string) {
     const to = id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.keys, S.p.pitch, role), role) : undefined;
     // on its own PCB the jack is the board's: the panel-mount one is 27.6 long, reaches under the inner keys and would hang below the board
     if (role === 'jack' && to && onPcb(S.p)) await pcbJack({ port, to }); else await fromShelf(shelf, { ...(port === undefined ? {} : { port }), behind, to });
-  } } finally { loaded(); }
+  } } finally { loaded(); seatedAt = keysAt(); }
 }
 /** On its own PCB a controller stands 2.5 over the board on low sockets and a jack sits on it: the seat's 4th number (spot.ts). */
 const onBoard = (to: number[] | undefined, role: string) => to && onPcb(S.p) ? [...to, role === 'mcu' ? 2.5 : 0] : to;
@@ -109,6 +109,15 @@ function inUse() {
 /** The board or its wiring changed: the setup in goes back in on the new seats (a split's wired one gains its jack, a one-piece's loses it);
  *  with none, the board's usual one. */
 export const reseat = () => setup(S.p.preset === 'shellsmith/deck' ? DECK : inUse() ?? WIRED());   // the deck's setup is part of that board
+// the keys moved (a slider, a board unlocked into your own layout): the setup moves with them, or it is left standing where the old keys were.
+// One reseat at a time: it reads the keys as they are when it runs, so a slider's many builds need only the one queued
+const keysAt = () => S.last?.keys.map(k => `${k.x.toFixed(1)},${k.y.toFixed(1)}`).join(' ') ?? '';
+let seatedAt = '', following = false;
+onBuilt.push(() => {
+  if (S.p.mode === 'box' || following || !hasSetup() || keysAt() === seatedAt) return;
+  if (!seatedAt) { seatedAt = keysAt(); return; }   // a link reopened: its parts are where it put them
+  following = true; reseat().finally(() => { following = false; });
+});
 conn.onchange = () => { if (conn.value === 'none') clear(); else setup(conn.value === 'wired' ? WIRED() : WIRELESS[battery.value]); };
 battery.onchange = () => setup(WIRELESS[battery.value]);
 $('#kitItsy').onclick = () => setup('Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)');

@@ -11,7 +11,7 @@ import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
 import { bom, check, csv, mirror, threeMf, type Check } from './pack';
-import { $, S, fromLink, parts, whole } from './state';
+import { $, S, fromLink, parts, saved, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
 import { draw, showBuilt, themed } from './view';
@@ -65,7 +65,7 @@ for (const [id, options, key] of pickers) {
       if (S.p.screws === was) S.p.screws = now;
     }   // a keyboard's parts sat round its keys (some under the plate, below an enclosure's floor): laid out again in a row
     sync.forEach(f => f()); rebuild();
-    if (key === 'wired' && (S.p.preset || hasSetup())) reseat();                                  // the controller and jack move onto (or off) the PCB
+    if (key === 'wired' && hasSetup()) reseat();                                  // the controller and jack move onto (or off) the PCB
   };
   sync.push(() => { el.value = S.p[key]; });
 }
@@ -103,7 +103,7 @@ function choose(v: string, seat = true) {
   if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // the count controls show the board's own
   S.reframe = true;
   sync.forEach(f => f()); rebuild();
-  if (seat && (S.p.preset || hasSetup())) reseat();   // a board comes with what it needs to run, seated where the board has it
+  if (seat && hasSetup()) reseat();   // the power parts already in move to the new board's seats; none come in before the Parts step
 }
 preset.onchange = () => { if (!preset.value && lockable()) { unlock(); sync.forEach(f => f()); rebuild(); } else choose(preset.value); };   // fitting a board to the hand keeps its body: flat stays flat
 // the hand measured on the screen: a board sets its own keys, so measuring switches to the fitted layout first
@@ -210,9 +210,12 @@ const rail = [...document.querySelectorAll<HTMLButtonElement>('#rail [data-go]')
 // an enclosure is shaped round what goes in it: its parts come first, then the case. A keyboard's case comes from its keys, its parts after
 const railBtn = (k: string) => rail.find(b => b.dataset.go === k)!;
 sync.push(() => { const box = S.p.mode === 'box'; if ((railBtn('parts').nextElementSibling === railBtn('case')) !== box) railBtn(box ? 'case' : 'export').before(railBtn('parts')); });
+let offered = false;
 function go(step: string) {
   if (document.body.dataset.step !== step) $('aside').scrollTop = 0;          // a new step opens at its top; a sync on the same step leaves the scroll alone
   document.body.dataset.step = step;
+  // a keyboard's parts come in at the Parts step, not before: the board's usual power setup, once, so taking it out sticks
+  if (step === 'parts' && S.p.mode !== 'box' && !parts.length && !saved.length && !offered) { offered = true; reseat(); }
   for (const b of rail) if (b.dataset.go === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
   const on = shown(), i = on.findIndex(b => b.dataset.go === step), next = on[i + 1];
   $<HTMLButtonElement>('#prev').disabled = i <= 0;
