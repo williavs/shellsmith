@@ -74,6 +74,11 @@ MORE = [
     ['ATOOMNETKICAD, by Marc Ketel (CC BY-SA 4.0, designs exempt)', 'atoomnetmarc/ATOOMNETKICAD', 'main', '^3d models/', ''],   # his own FreeCAD models: the README says third-party ones were left out
     ['atoomnetmarc/3d-models, by Marc Ketel (Apache-2.0)', 'atoomnetmarc/3d-models', 'main', '^Rocker switch', ''],   # the rest of the repo is household brackets
     ['cloudrift-ai/aipc (MIT)', 'cloudrift-ai/aipc', 'main', '^parts/purchased/espressif-esp32-s3-devkitc-1/', ''],   # drawn by them from Espressif's v1.1 drawing; the repo's other parts are not electronics
+    ['BeagleBoard.org PocketBeagle (CC BY 4.0)', 'beagleboard/pocketbeagle', 'master', '', ''],
+    ['BeagleBoard.org PocketBeagle 2 (CC BY-SA 4.0)', 'beagleboard/pocketbeagle-2', 'main', '', ''],
+    ['Framework Laptop 13, by Framework Computer Inc (CC BY 4.0)', 'FrameworkComputer/Framework-Laptop-13', 'main', '', 'Printable Case|Laptop 13'],   # its parts, not the whole laptop or the case for its board
+    ['Framework Input Modules, by Framework Computer Inc (CC BY 4.0)', 'FrameworkComputer/InputModules', 'main', '', ''],
+    ['Seeed Studio OPL KiCad library (CC BY-SA 4.0)', 'Seeed-Studio/OPL_Kicad_Library', 'master', '', ''],
     ['Rolio46, by MickiusMousius (MIT)', 'MickiusMousius/Rolio46Keyboard', 'main', '^pcb/left/3D Models/Nice (Nano|View)\\.step$', ''],   # drawn for it (one Shapr3D export, the same day); the folder's other files are makers' downloads
     # Würth's own terms let its models be downloaded and used in designs, not passed on unchanged: so fetched from Würth like the rest, never kept
     ['Würth Elektronik KiCad library (Würth licence terms)', 'WurthElektronik/KiCad-Library', 'master', '^3dmodels/(Switch|LED|ICLED|Display)', ''],
