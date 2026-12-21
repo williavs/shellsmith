@@ -394,12 +394,14 @@ export function reading(name: string): Promise<Read> {
 export async function fromShelf(name: string, opt: Spot = {}) {
   await stock();
   name = RENAMED[name] ?? name;
+  if (Object.hasOwn(LIGHTS, name)) return light(name, opt.at, opt.side);    // an LED or a tactile switch is placed as one, not lain flat as a board
+  if (Object.hasOwn(TACTS, name)) return button(name, opt.at, opt.side);
   const url = shelf.get(name);
   if (!url) { stat.textContent = `${label(name)} is not on the shelf any more, so it was left out.`; return; }   // an old link naming a part since taken off (or one of your own, on another machine): say so
   stat.textContent = `Fetching ${label(name)}…`;
   await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
-for (const [was, port, ...at] of saved) { const src = WAS[was] ?? was; Object.hasOwn(LIGHTS, src) ? light(src, at.slice(0, 7), at[7]) : Object.hasOwn(TACTS, src) ? button(src, at.slice(0, 7), at[7]) : src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7], headers: !!at[8], off: at[9] ?? 0 }); }   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
+for (const [was, port, ...at] of saved) { const src = WAS[was] ?? was; src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7], headers: !!at[8], off: at[9] ?? 0 }); }   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
 
 // click a part in the view to pick it up (a drag is an orbit, not a click)
 const ray = new THREE.Raycaster();
