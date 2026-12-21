@@ -48,7 +48,8 @@ def kicad():
     return sorted(paths), lambda p: f'{KICAD}files/{urllib.parse.quote(p, safe="")}/raw?ref=master', lambda p: p.startswith('Connector_Coaxial.') and '/SMA_' not in p
 
 
-# Every other open library, each fetched from its own repo at runtime: [credit (who, licence), repo, branch, the paths taken, the paths left].
+# Every other open library, each fetched from its own repo at runtime: [credit (who, licence), repo, branch, the paths taken, the paths left,
+# then if needed its host and whether its parts are named by folder as well as file (or a name to lead with, where a repo is one product)].
 # A repo is here only when its licence is stated and lets the models be used commercially: see docs/step-libraries.md for where each was read
 RAW, LFS = 'https://raw.githubusercontent.com/', 'https://media.githubusercontent.com/media/'
 MORE = [
@@ -83,6 +84,13 @@ MORE = [
     # Würth's own terms let its models be downloaded and used in designs, not passed on unchanged: so fetched from Würth like the rest, never kept
     ['Würth Elektronik KiCad library (Würth licence terms)', 'WurthElektronik/KiCad-Library', 'master', '^3dmodels/(Switch|LED|ICLED|Display)', ''],
 ]
+# LilyGO keeps each board in a repo of its own, its model named anything ("H567.stp"): so each part leads with its repo's name. The MIT repos only,
+# and the boards, not the shells LilyGO drew for them
+MORE[-1:-1] = [[f'LilyGO {repo} (MIT)', f'Xinyuan-LilyGO/{repo}', ref, '', 'shell|enclos|hous|TTcar', RAW, repo] for ref, repos in {
+    'master': ['TTGO-T-Display'],
+    'main': ['Wrist-E-Paper', 'LilyGo-Modem-Series', 'LilyGo-T-OI-PLUS', 'LILYGO-T-display-RP2040', 'T-Watch-2021', 'T-Display-keyboard', 'T-Internet-COM', 'T-keyboard', 'T-QT',
+             'T-Display-S3', 'T-SimHat', 'T-Embed', 'T8-C3', 'LilyGo-T-RGB', 'T7-S3', 'T-Touch_Bar', 'T-RSC3', 'T-Display-S3-AMOLED', 'T-Display-S3-AMOLED-1.43-1.75', 'T-2Can'],
+}.items() for repo in repos] + [['M5Stack hardware (MIT)', 'm5stack/M5_Hardware', 'master', '', '', RAW, True]]
 # not case parts in any library: the bare chips, passives and pin headers
 CHIPS = re.compile(r'(^|/)(C_|R_|L_|D_|c_elec|Capacitor|Resistor|Inductor|Coil|Diode|Crystal|Clock|Housing|Package|Pin_?Header|PinHeader|Transformer|Ferrite|Tantalum|SO[TP]?-?\d|SOIC|QFN|DFN|TSSOP|[0-9x]+_(SMD|PTH)_Pin|[12]x\d\d_)', re.I)
 
@@ -109,11 +117,12 @@ def more(cache):
         print(f'{len(rows)} of {len(paths)} kept: {credit}')
         if rows: out.append([credit, base, rows])
 
-    for credit, repo, ref, take, leave, *host in MORE:
+    for credit, repo, ref, take, leave, host, by_folder in ([*row, RAW, False][:7] for row in MORE):
         tree = json.load(urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{repo}/git/trees/{ref}?recursive=1', headers=head)))
         assert not tree['truncated'], repo
-        shelve(credit, repo, ref, sorted(e['path'] for e in tree['tree'] if e['path'].lower().endswith(('.step', '.stp')) and '#' not in e['path']
-               and re.search(take, e['path']) and not (leave and re.search(leave, e['path'], re.I)) and not CHIPS.search(e['path'])), *host)
+        paths = sorted(e['path'] for e in tree['tree'] if e['path'].lower().endswith(('.step', '.stp')) and '#' not in e['path']
+               and re.search(take, e['path']) and not (leave and re.search(leave, e['path'], re.I)) and not CHIPS.search(e['path']))
+        shelve(credit, repo, ref, paths, host, {p: foldered(f'{by_folder}/{p}' if isinstance(by_folder, str) else p) for p in paths} if by_folder else {})
     for who, paths in sorted(freecad(cache).items()):
         shelve(f'FreeCAD-library, by {who} (CC BY 3.0)', 'FreeCAD/FreeCAD-library', 'master', paths)
     # Arduino's board models are in its documentation repo, whose licence is the documentation's: zipped, and named by part number, so each takes its board's name
@@ -144,6 +153,12 @@ def freecad(cache):
         if p.lower().endswith(('.step', '.stp')) and '#' not in p and '/Headers/' not in p and not CHIPS.search(p): out.setdefault(by[p], []).append(p)
     return out
 
+
+def foldered(path):
+    """A name from the folders too, where the file alone says too little: choc/v1/KiCad/black.step is "choc v1 black" """
+    words = [w for w in re.sub(r'\.(step|stp)$', '', path, flags=re.I).split('/') if w.lower() not in ('kicad', 'step', '3d_file', '3d_model', 'dimensions', 'structure', 'common', 'structures')]
+    words = [w for i, w in enumerate(words) if not any(w in later for later in words[i + 1:])]   # stabilizer/plate_mount/stabilizer_2u: said once
+    return ' '.join(words).replace('_', ' ')
 
 def unzipped(file):
     """A zip's STEP, taken out beside it; any other file as it is. Nothing when the zip holds none, several (which one is the board?),

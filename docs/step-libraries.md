@@ -125,5 +125,12 @@ Looked at and left out:
 - **Sajitha-Aldeniya/KiCad-Simple-Libraries** (274 STEP): no licence in the repo. **WeAct BlackPill**: the maker's repo states no licence, so the MIT copy elsewhere does not help.
 - Copies found to be byte-identical or near-identical to non-commercial or GPL originals under an MIT stamp: Thunderbird2086/tb2086-kicad, raulmoracode/Kiboar.
 
-Still waiting on a decision: the official Pico files (need hosting here), and CC BY-NC repos fetched at runtime.
+### Third batch (2026-12-21)
+
+- PocketBeagle and PocketBeagle 2 (BeagleBoard.org, CC BY 4.0 and CC BY-SA 4.0), Framework's hinges, webcam module and one-key input module (CC BY 4.0), Seeed's Wio-SX1262 (CC BY-SA 4.0). The BeaglePlay and Framework's larger parts do not fit a case.
+- **LilyGO** (MIT, one repo per board under [Xinyuan-LilyGO](https://github.com/Xinyuan-LilyGO)): 23 board models from the 21 repos that are MIT and hold a STEP: T-Display-S3 and its AMOLED kin, T-QT, T-Embed's kin, T-Watch-2021, T7-S3, T8-C3, T-Keyboard, T-2Can and others. The file names say little ("H567.stp"), so each part leads with its repo's name. Left: LilyGO's GPL-3.0 repos (T-Panel, T7-C6, T-Display-P4 and others), repos with no licence (T-Deck), and the shells it drew for its boards.
+- **M5Stack** ([M5_Hardware](https://github.com/m5stack/M5_Hardware), MIT): 14 parts: the Atomic, Module and Unit form-factor templates, Stamp-S3 and a few bases. No Core, Atom or Cardputer model is published there.
+- **Not done, by decision:** the official Pico files. They would have to be hosted here, and the rule that nothing is hosted here stands.
+
+Still waiting on a decision: CC BY-NC repos fetched at runtime.
 
