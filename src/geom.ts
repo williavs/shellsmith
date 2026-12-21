@@ -470,9 +470,11 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // a part that rises over the plate's top and asks for no opening up through it (a controller standing on its PCB's sockets) gets a cover:
   // its footprint grown by a wall, up to a wall over its top. Under the cover its room is open all the way down, as the case lifts straight
   // off over it (a floor under it would also seal it in, and a sealed cavity's skin comes apart from the case). A socket's way out still cuts its side
+  // A part under the keys' plate (a board whose keys sit in wells puts its parts there) is inside the case already: a cover over it stands
+  // in the hollow under the plate, touching nothing, and falls out as a piece of its own (the Glove80's jack: 14 pieces)
   const covers = parts.flatMap((q, i) => {
     const top = grown[i].boundingBox().max[2], plan = grown[i].project();
-    if (top <= 0 || faceUp(q.port) || q.stem !== undefined) return [];
+    if (top <= 0 || faceUp(q.port) || q.stem !== undefined || grownW[i].subtract(underSkin).volume() < 0.05 * grownW[i].volume()) return [];
     return [{ shell: W(plan.offset(p.wall, 'Round').extrude(top + p.wall + TOP).translate([0, 0, -TOP])), room: W(plan.extrude(top + BIG).translate([0, 0, -BIG])) }];
   });
   const walls = Manifold.union([deck, skin, ring, ...mends, ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
