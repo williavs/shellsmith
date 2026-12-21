@@ -117,7 +117,7 @@ def more(cache):
         print(f'{len(rows)} of {len(paths)} kept: {credit}')
         if rows: out.append([credit, base, rows])
 
-    for credit, repo, ref, take, leave, host, by_folder in ([*row, RAW, False][:7] for row in MORE):
+    for credit, repo, ref, take, leave, host, by_folder in (row + [RAW, False][len(row) - 5:] for row in MORE):   # the two a row may leave off, each by its own place
         tree = json.load(urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{repo}/git/trees/{ref}?recursive=1', headers=head)))
         assert not tree['truncated'], repo
         paths = sorted(e['path'] for e in tree['tree'] if e['path'].lower().endswith(('.step', '.stp')) and '#' not in e['path']
