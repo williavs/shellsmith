@@ -28,6 +28,9 @@ const run = async expr => { const m = await call('Runtime.evaluate', { expressio
 await call('Page.enable');
 await call('Page.addScriptToEvaluateOnNewDocument', { source: `
   window.__p = { lt: [], builds: [], frames: 0, inflight: 0, handler: [] };
+  // the page's own instance of a module: vite serves one changed since it started as /src/x.ts?t=..., and a plain import('/src/x.ts') is a second
+  // copy with its own state and hooks (a second kits.ts reseated every setup again: 7 builds a preset switch where the page makes 4)
+  window.__mod = f => import(performance.getEntriesByType('resource').map(r => r.name).find(n => new URL(n).pathname.endsWith('/src/' + f)) ?? '/src/' + f);
   new PerformanceObserver(l => l.getEntries().forEach(e => __p.lt.push([e.startTime, e.duration]))).observe({ type: 'longtask', buffered: true });
   (function f() { __p.frames++; requestAnimationFrame(f); })();
   const W = Worker;
@@ -100,7 +103,7 @@ await scenario('first load (Corne)', async () => {
   await new Promise(r => setTimeout(r, 500));
   await run(`await new Promise(r => { const f = () => document.querySelector('#stat')?.textContent?.includes('built') ? r() : setTimeout(f, 50); f(); });`);
 });
-await scenario('idle 1 s (frame-rate baseline)', () => run(`await new Promise(r => setTimeout(r, 1000)); document.querySelector('#view') && (await import('/src/view.ts')).draw();`));
+await scenario('idle 1 s (frame-rate baseline)', () => run(`await new Promise(r => setTimeout(r, 1000)); document.querySelector('#view') && (await __mod('view.ts')).draw();`));
 await scenario('drag a slider (2 s)', () => run(`
   const r = [...document.querySelectorAll('label.slide input[type=range]')].find(i => !i.disabled && i.closest('details')?.open) ?? [...document.querySelectorAll('label.slide input[type=range]')].find(i => !i.disabled);
   __p.slider = r.closest('label').firstChild.textContent;
@@ -108,8 +111,8 @@ await scenario('drag a slider (2 s)', () => run(`
   await new Promise(done => { const f = () => { const k = (performance.now() - t0) / 2000; if (k >= 1) return done(); r.value = String(lo + (hi - lo) * (0.5 + 0.4 * Math.sin(k * Math.PI * 2))); r.dispatchEvent(new Event('input')); requestAnimationFrame(f); }; f(); });
 `));
 console.log('  (slider:', await run('return __p.slider'), ')');
-await scenario('add a power setup', () => run(`await (await import('/src/kits.ts')).setup('Wired split (KB2040 + TRS jack)');`));
-await scenario('add a shelf part (OLED FeatherWing)', () => run(`await (await import('/src/parts.ts')).fromShelf('4650 OLED FeatherWing');`));
+await scenario('add a power setup', () => run(`await (await __mod('kits.ts')).setup('Wired split (KB2040 + TRS jack)');`));
+await scenario('add a shelf part (OLED FeatherWing)', () => run(`await (await __mod('parts.ts')).fromShelf('4650 OLED FeatherWing');`));
 await scenario('switch preset (Glove80)', () => run(`const s = document.querySelector('#preset'); s.value = 'zmk/glove80'; s.dispatchEvent(new Event('change'));`));
 await scenario('switch preset (back to Corne)', () => run(`const s = document.querySelector('#preset'); s.value = 'crkbd/rev1'; s.dispatchEvent(new Event('change'));`));
 
