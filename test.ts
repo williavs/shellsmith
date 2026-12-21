@@ -13,7 +13,7 @@ import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
-import { bitsOf, headersOf, holesOf, wants, withoutSolids, type Solid } from './src/kind.ts';
+import { SOCKET_NAMES, bitsOf, headersOf, holesOf, wants, withoutSolids, type Solid } from './src/kind.ts';
 import { limits } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -504,6 +504,11 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const named = bitsOf(geo, solids, -1);
   const sock = named.bits.find(b => b.kind === 'socket'), btn = named.bits.find(b => b.kind === 'button'), led = named.bits.find(b => b.kind === 'light');
   assert.ok(sock && sock.wall === -2, `named USB socket not found on +x (-2): ${JSON.stringify(named.bits)}`);
+  assert.equal(sock.what, 'USB-C', `named USB-C socket not labelled USB-C: ${JSON.stringify(sock)}`);
+  // socket names off the shelf's STEPs (Adafruit, Raspberry Pi), and a jack's, each to the label the panel shows
+  const what = (n: string) => SOCKET_NAMES.find(([, re]) => re.test(n))?.[0];
+  for (const [n, w] of [['USB_C_CUSB31-CFM2AX-01-X', 'USB-C'], ['4UCONN_20329_V2', 'micro-USB'], ['4UCONN_20329_SLIM', 'micro-USB'], ['MICROSD', 'microSD'],
+    ['Mini HDMI Receptacle Port, Raspberry Pi Zero 2 W', 'HDMI'], ['PJ-320A', 'audio jack'], ['3692 TRS Jack', 'audio jack'], ['Barrel jack 5.5x2.1', 'barrel jack']] as const) assert.equal(what(n), w, n);
   assert.ok(btn && btn.wall === undefined, `named top button not found: ${JSON.stringify(named.bits)}`);
   assert.ok(led && led.wall === undefined, `named top light not found: ${JSON.stringify(named.bits)}`);
   assert.ok(named.glass && named.glass.length > 0, 'named display gave no window glass');
