@@ -31,7 +31,8 @@ canvas.addEventListener('pointerup', e => {
 function nudge(dx: number, dy: number, dr: number) {
   if (key === undefined) return;
   const s = left ? -1 : 1, [, x, y, r] = S.p.edits.find(e => e[0] === key) ?? [key, 0, 0, 0], round = (v: number) => Math.round(v * 100) / 100;
-  const next = [key, round(x + s * dx), round(y + dy), round(r + s * dr)];
+  const lim = (v: number, m: number) => Math.max(-m, Math.min(m, round(v)));   // the link keeps a key within 40 mm and 90 degrees (state.ts fromLink): so does the hand, or a reload moves it back
+  const next = [key, lim(x + s * dx, 40), lim(y + dy, 40), lim(r + s * dr, 90)];
   S.p.edits = [...S.p.edits.filter(e => e[0] !== key), ...(next.slice(1).some(v => v) ? [next] : [])];   // a new array: S.p.edits starts as DEFAULTS' own
   rebuild();
 }
