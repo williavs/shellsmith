@@ -102,6 +102,7 @@ const has = (shelf: string) => parts.some(q => q.src === shelf);
 const WIRED = () => whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)';
 /** The setup in now, read off its parts (a link reopened has the parts, not the name). */
 function inUse() {
+  if (S.p.preset === 'shellsmith/deck' && has('4778 2.9 inch E-Ink Featherwing')) return DECK;   // its own set, on it
   if (has('5302 KB2040')) return WIRED();
   if (has(FEATHER)) return WIRELESS[has('258 1200mAh lipo') ? 1200 : 500];                // the deck's own set, off the deck, is the plain wireless one
   if (has('4481 ItsyBitsy nRF52840')) return 'Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)';
@@ -109,7 +110,7 @@ function inUse() {
 }
 /** The board or its wiring changed: the setup in goes back in on the new seats (a split's wired one gains its jack, a one-piece's loses it);
  *  with none, the board's usual one. */
-export const reseat = () => setup(S.p.preset === 'shellsmith/deck' ? DECK : inUse() ?? WIRED());   // the deck's setup is part of that board
+export const reseat = () => setup(inUse() ?? (S.p.preset === 'shellsmith/deck' ? DECK : WIRED()));   // what is in stays in (a wired pick on the deck too); with none, the board's own
 // the keys moved (a slider, a board unlocked into your own layout): the setup moves with them, or it is left standing where the old keys were.
 // One reseat at a time: it reads the keys as they are when it runs, so a slider's many builds need only the one queued
 const keysAt = () => S.last?.keys.map(k => `${k.x.toFixed(1)},${k.y.toFixed(1)}`).join(' ') ?? '';
