@@ -11,6 +11,7 @@ import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate, themed } from './view';
 import { measuring, pick } from './measure';
 import { dropdown } from './ui';
+import { unzip } from './unzip';
 
 const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
 const partPaint = paint(0xffffff, { vertexColors: true });
@@ -358,9 +359,9 @@ export const stock = () => stocked ??= (async () => {
   const lists = await Promise.all(SOURCES.map(async ([file, url, named]) =>
     ((await fetch(import.meta.env.BASE_URL + file).then(r => r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : [], () => [])) as (string | [string, ...number[]])[]).map(row => [row].flat() as [string, ...number[]]).map(([path, ...size]) => [named(path), url(path), size.join(' × ')] as const)));
   // every other open library, in one index: [its credit, where its files are, its parts] (MORE in tools/shelf.py, where each licence is named)
-  for (const [from, base, rows] of await fetch(import.meta.env.BASE_URL + 'more.json').then(r => r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : [], () => []) as [string, string, [string, ...number[]][]][]) {
+  for (const [from, base, rows] of await fetch(import.meta.env.BASE_URL + 'more.json').then(r => r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : [], () => []) as [string, string, [string, number, number, number, string?][]][]) {
     FROM.push(from);
-    lists.push(rows.map(([path, ...size]) => [title(path), base + encodeURI(path), size.join(' × ')] as const));
+    lists.push(rows.map(([path, long, wide, thick, name]) => [name ?? title(path), base + encodeURI(path), [long, wide, thick].join(' × ')] as const));   // a name of its own where the file's says nothing (a zip called by its part number)
   }
   for (const [name, url] of [...lists.flat(), ...DEVICES, ...Object.entries(TACTS).map(([name, f]) => [name, SOURCES[2][1](`Button_Switch_THT.3dshapes/${f}.step`)])]) shelf.set(name, url);
   return [...lists.flatMap((l, i) => l.map(([name, , size]) => ({ name, size, from: FROM[i] }))), ...DEVICES.map(([name, , size, from]) => ({ name, size, from }))];   // the index carries each part's size (tools/shelf.py)
@@ -375,7 +376,7 @@ export async function source(src = ''): Promise<{ from: string; link?: string }>
 /** A shelf part, fetched and read once: the 20 used most lately are kept, so a part looked at is there when it is added */
 export function reading(name: string): Promise<Read> {
   const [url, only] = shelf.get(name)!.split('#');                          // file.step#Body: only that body of it
-  const got = shelved.get(name) ?? fetch(url).then(async r => r.ok ? read(new File([await r.blob()], `${name}.step`), only && decodeURIComponent(only)) : undefined);
+  const got = shelved.get(name) ?? fetch(url).then(async r => { const step = !r.ok ? undefined : /\.zip$/i.test(url) ? await unzip(await r.arrayBuffer()) : await r.blob(); return step && read(new File([step], `${name}.step`), only && decodeURIComponent(only)); });
   shelved.delete(name); shelved.set(name, got.then(r => r ?? (shelved.delete(name), r), e => { shelved.delete(name); throw e; }));   // a failure is not kept: it is tried again next time
   if (shelved.size > 20) shelved.delete(shelved.keys().next().value!);
   return shelved.get(name)!;

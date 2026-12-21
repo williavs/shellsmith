@@ -591,4 +591,26 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(Math.abs(bare.geo.boundingBox!.min.z) < 1e-4, 'removing headers shifted the board frame');
   assert.ok(bitsOf(bare.geo, bare.solids).bits.some(b => b.kind === 'socket' && b.wall === -2), 'remapped solids lost the USB bit');
   console.log(`ok  headersOf: finds 10 unnamed pins + housing, stripping them drops height ${fullTall.toFixed(1)} -> ${bareTall.toFixed(1)} mm`); }
+{ // a zipped STEP comes out whole: the Finder's shadow of it is passed over, a deflated entry is inflated, a stored one is taken as it is
+  const { deflateRawSync } = await import('node:zlib'), { unzip } = await import('./src/unzip.ts');
+  const zipOf = (entries: [string, Buffer, boolean][]) => {
+    const locals: Buffer[] = [], dir: Buffer[] = []; let at = 0;
+    for (const [name, raw, deflate] of entries) {
+      const data = deflate ? deflateRawSync(raw) : raw, head = Buffer.alloc(30), row = Buffer.alloc(46);
+      head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(deflate ? 8 : 0, 8); head.writeUInt32LE(data.length, 18); head.writeUInt32LE(raw.length, 22); head.writeUInt16LE(name.length, 26);
+      row.writeUInt32LE(0x02014b50, 0); row.writeUInt16LE(deflate ? 8 : 0, 10); row.writeUInt32LE(data.length, 20); row.writeUInt32LE(raw.length, 24); row.writeUInt16LE(name.length, 28); row.writeUInt32LE(at, 42);
+      locals.push(head, Buffer.from(name), data); dir.push(row, Buffer.from(name)); at += 30 + name.length + data.length;
+    }
+    const end = Buffer.alloc(22), dirLen = dir.reduce((n, b) => n + b.length, 0);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(dirLen, 12); end.writeUInt32LE(at, 16);
+    const all = Buffer.concat([...locals, ...dir, end]);
+    return all.buffer.slice(all.byteOffset, all.byteOffset + all.length) as ArrayBuffer;
+  };
+  const step = Buffer.from('ISO-10303-21;\n' + 'DATA;'.repeat(500));
+  for (const deflate of [true, false]) {
+    const got = await unzip(zipOf([['__MACOSX/._board.step', Buffer.from('shadow'), false], ['readme.txt', Buffer.from('hi'), true], ['cad/board.step', step, deflate]]));
+    assert.ok(got && Buffer.from(await got.arrayBuffer()).equals(step), `unzip (${deflate ? 'deflated' : 'stored'}) did not give the STEP back`);
+  }
+  assert.equal(await unzip(zipOf([['readme.txt', Buffer.from('hi'), true]])), undefined, 'a zip with no STEP should give nothing');
+  console.log('ok  unzip: the STEP in a zip comes out whole, deflated or stored'); }
 console.log('all checks passed');
