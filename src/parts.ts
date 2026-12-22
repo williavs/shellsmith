@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { label, type Bit } from './geom';
 import { forget, onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, waiting, type Placed, type Spot } from './state';
-import { bitsOf, glassOf, headersOf, holesOf, run, wants, withoutSolids, type Solid } from './kind';
+import { bitsOf, covers, glassOf, headersOf, holesOf, run, wants, withoutSolids, type Solid } from './kind';
 import { OUT, arrange, inKeys, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate } from './view';
@@ -16,14 +16,8 @@ const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
 const partPaint = paint(0xffffff, { vertexColors: true });
 // a part let go in the keys goes back where it was picked up from: there it would break the plate
 const before = (m: THREE.Mesh) => [m.position.clone(), m.quaternion.clone()] as const;
-// a button is pressed from above: it stays upright (turned about z only), and nothing stands over its plunger, 2 mm round its middle
-const boxOf = (m: THREE.Mesh) => (m.updateMatrix(), m.geometry.boundingBox!.clone().applyMatrix4(m.matrix));
+// a button is pressed from above: it stays upright (turned about z only), and nothing stands over its plunger (kind.ts covers)
 const upright = (q: Placed) => q.stem === undefined || (q.mesh.updateMatrix(), q.mesh.matrix.elements[10] > 0.999);
-const covers = (o: Placed, b: Placed) => {
-  if (o === b || b.stem === undefined) return false;
-  const ob = boxOf(o.mesh), bb = boxOf(b.mesh), x = (bb.min.x + bb.max.x) / 2, y = (bb.min.y + bb.max.y) / 2;
-  return ob.min.x < x + 2 && ob.max.x > x - 2 && ob.min.y < y + 2 && ob.max.y > y - 2 && ob.max.z > b.mesh.position.z + b.stem;
-};
 const why = (q: Placed) => inKeys(q.mesh) ? 'cannot go into the keys: it would break the plate. Put it beside or under them'
   : !upright(q) ? 'is pressed from above, so it stays upright: turn it about its own axis only'
   : parts.some(b => covers(q, b) || covers(b, q)) ? 'would cover a button\'s plunger, or be covered over its own: keep the space over a button clear'

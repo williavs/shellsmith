@@ -5,8 +5,8 @@
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import { label, mesh, type Params, type Part } from './geom.ts';
 import { fit } from './fit.ts';
-import { CLEAR, hullOf, openings } from './openings.ts';
-import { FLANGE, FLANGE_AIR, GAP, bounds, ceiling, hang, hangs, holders, standoffs, type Cap } from './mount.ts';
+import { CLEAR, hullOf, openings, piecesOf } from './openings.ts';
+import { CAP_PIN, FLANGE, FLANGE_AIR, GAP, RIM, bounds, ceiling, hang, hangs, holders, standoffs, type Cap } from './mount.ts';
 import { clip, clipSpots } from './clips.ts';
 import { SCREWS, into, screw, screwSpots } from './screws.ts';
 import { seat } from './seats.ts';
@@ -14,6 +14,7 @@ import { seat } from './seats.ts';
 export const SHAPES = { hug: 'Hugs the parts', box: 'Rounded box' };
 export const LIDS = { screws: 'Bottom plate, screwed on', snap: 'Bottom plate, snaps in', press: 'Bottom plate, pressed in', slide: 'Lid slides in on top' };
 const LIP = 1.5, BEAD = 0.4, GROOVE = 1.2, LID = 2, EMPTY = [80, 50, 20], PANE = 1.2, BEVEL = 1.6;   // ...; the clear pane's recess (a 1 mm pane); the bevel's depth   // locating lip wall; snap bead; slide groove depth into the wall and lid thickness; the box shown with no parts
+const NO_CAP = /potentiometer|neopot|trim|encoder|rotary|joystick|thumbstick|gamepad|trellis|trackball|toggle|slide|dip|bcd|SH-7010|SW_XKB_DM1|DM1-16|EG1224|EG2219/i;
 
 // a cut can leave a boss standing apart from the case (an opening through the wall beside it): `dead` are the places that happened, which the next try keeps off
 export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
@@ -25,29 +26,43 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const { Manifold: M, CrossSection: CS } = m, warn: string[] = [], slide = p.lid === 'slide';
   // a knob or button stands up through the top. A fingertip (8 mm round) dips w²/64 into a hole w wide: 0.25 mm into a 4 mm plunger's, 2 mm into
   // a 12 mm cap's. When a plunger ends further under the outside top than that, the button sits lower and gets a printed cap — unless its flange has no room
-  const over = slide ? fit('slide', p.tol) + LID : p.wall, fClear = CLEAR + fit('snug', p.tol), capped = new Map<number, Cap>();
+  const f = fit('snug', p.tol), over = slide ? fit('slide', p.tol) + LID : p.wall, fClear = CLEAR + f, rRim = fClear + RIM.wide, capH = FLANGE + FLANGE_AIR + CAP_PIN;
+  const lipH = slide ? 0 : p.lid === 'press' ? Math.max(p.lip, 4) : p.lid === 'snap' ? Math.max(p.lip, 4.5) : p.lip;
+  const tooDeep = (name: string, under: number, w: number) => `${label(name)} ends ${under.toFixed(1)} mm under the top, too deep for a finger in a ${w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`;
+  const capped = new Map<number, Cap>();
   given.forEach((q, i) => {
     if (q.stem === undefined || !hangs(q)) return;
     const s = bounds(q.points, q.stem + 0.1), w = Math.min(s.max[0] - s.min[0], s.max[1] - s.min[1]);
     if (!Number.isFinite(w) || w <= 0) return;
     const tip = hullOf(m, q).boundingBox().max[2], under = over - (CLEAR - GAP + tip - q.stem);
     if (under <= w * w / 64) return;
-    // a cap is pushed: what is turned (a trimmer, a pot, an encoder) or tilted (a stick) keeps the warning
-    if (/potentiometer|trimm|encoder|rotary|joystick|thumbstick/i.test(q.name)) { warn.push(`${label(q.name)} ends ${under.toFixed(1)} mm under the top, too deep to reach. Use a taller one, or make the wall thinner.`); return; }
+    // a cap is pushed: what is turned, tilted or slid keeps the warning; a sliding lid would hit a cap
+    if (NO_CAP.test(q.name)) { warn.push(`${label(q.name)} ends ${under.toFixed(1)} mm under the top, too deep to reach. Use a taller one, or make the wall thinner.`); return; }
+    if (slide) { warn.push(tooDeep(q.name, under, w)); return; }
     const d = Math.max(3, w + 1.5), px = (s.min[0] + s.max[0]) / 2, py = (s.min[1] + s.max[1]) / 2;
-    capped.set(i, { d, df: d + 3, px, py, cx: q.matrix[0] * px + q.matrix[4] * py + q.matrix[12], cy: q.matrix[1] * px + q.matrix[5] * py + q.matrix[13], tip, w, under });
+    const b = q.under !== undefined ? bounds(q.points, q.under) : hullOf(m, q).boundingBox();
+    const throat = 2 * Math.min(px - b.min[0], b.max[0] - px, py - b.min[1], b.max[1] - py) + 2 * fClear;
+    const df = Math.min(d + 3, throat - 0.4);
+    if (df < d + 2 * f + 0.6) { warn.push(tooDeep(q.name, under, w)); return; }
+    capped.set(i, { d, df, px, py, cx: q.matrix[0] * px + q.matrix[4] * py + q.matrix[12], cy: q.matrix[1] * px + q.matrix[5] * py + q.matrix[13], tip, w, under });
   });
   // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
   let H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2], parts = hang(m, given, H, capped);
   for (;;) {
-    const hs = parts.map(q => hullOf(m, q).transform(q.matrix as never)), taken: Manifold[] = [];
+    if (!capped.size) break;
+    const hs = parts.map(q => M.union(piecesOf(m, q).map(g => g.transform(q.matrix as never).minkowskiSum(M.cube(2 * rRim, true)))));
+    const taken: { fRoom: Manifold; collar: Manifold }[] = [];
     let dropped = false;
     for (const [i, c] of [...capped]) {
-      const fRoom = M.cylinder(FLANGE + FLANGE_AIR, c.df / 2 + fClear, c.df / 2 + fClear, 48).translate([c.cx, c.cy, H - FLANGE - FLANGE_AIR]);
-      if (hs.some((h, j) => j !== i && h.intersect(fRoom).volume() > 1e-3) || taken.some(t => t.intersect(fRoom).volume() > 1e-3)) {
+      const q = parts[i], b = q.under !== undefined ? bounds(q.points, q.under) : hullOf(m, q).boundingBox();
+      const foot = CS.square([b.max[0] - b.min[0] + 2 * fClear, b.max[1] - b.min[1] + 2 * fClear], true).translate([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]);
+      const fRoom = M.cylinder(capH, c.df / 2 + fClear, c.df / 2 + fClear, 48).translate([c.cx, c.cy, H - capH]);
+      const colRaw = foot.offset(RIM.wide, 'Miter').add(CS.circle(c.df / 2 + rRim, 48).translate([c.px, c.py])).extrude(capH).transform(q.matrix as never);
+      const collar = colRaw.translate([0, 0, H - capH - colRaw.boundingBox().min[2]]);
+      if (H - FLANGE - FLANGE_AIR < lipH + 0.3 || hs.some((h, j) => j !== i && h.intersect(fRoom).volume() > 1e-3) || taken.some(t => t.collar.intersect(fRoom).volume() > 1e-3 || t.fRoom.intersect(collar).volume() > 1e-3)) {
         capped.delete(i); dropped = true;
-        warn.push(`${label(given[i].name)} ends ${c.under.toFixed(1)} mm under the top, too deep for a finger in a ${c.w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`);
-      } else taken.push(fRoom);
+        warn.push(tooDeep(given[i].name, c.under, c.w));
+      } else taken.push({ fRoom, collar });
     }
     if (!dropped) break;
     H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2];
@@ -111,7 +126,6 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     lid = plan.extrude(LID).translate([0, 0, H + f]);
   } else {
     // a shell lifting off a bottom plate: walls and a top as thick as the wall; the plate's lip locates in it
-    const lipH = p.lid === 'press' ? Math.max(p.lip, 4) : p.lid === 'snap' ? Math.max(p.lip, 4.5) : p.lip;
     const mouth = inner.offset(-fit(p.lid === 'press' ? 'press' : 'snug', p.tol), 'Round'), ring = mouth.subtract(mouth.offset(-LIP, 'Round'));
     if (spots.length && H + p.wall < SCREWS[p.screw].tall + 1.3) warn.push('Too low inside for the screw bosses: raise the headroom or use a lid that snaps in.');
     fixings = spots.map(at => ({ at, ...screw(m, at, p.floor, !!p.insert, SCREWS[p.screw]) }));
@@ -175,6 +189,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const caps = capped.size ? mesh(M.union([...capped.values()].map(c => M.union([
     M.cylinder(FLANGE, c.df / 2, c.df / 2, 48),
     M.cylinder(over + 1 + FLANGE + FLANGE_AIR, c.d / 2, c.d / 2, 48),
+    M.cylinder(CAP_PIN + 0.2, c.w / 2, c.w / 2, 48).translate([0, 0, -CAP_PIN]),
   ]).translate([c.cx, c.cy, H - FLANGE - FLANGE_AIR]))), warn) : undefined;
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
   return { loose, body: mesh(body, warn), bottom: mesh(lid, warn), ...(caps && { caps }), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };

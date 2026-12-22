@@ -1,6 +1,7 @@
 // What a part is, so it can be given the right opening and place when it is added: guessed from its name, measured off its shape.
 import * as THREE from 'three';
 import type { Bit } from './geom.ts';
+import { bounds } from './mount.ts';
 import type { Spot } from './state';
 
 export type Solid = { name: string; start: number; count: number };
@@ -525,4 +526,26 @@ export function holesOf(geo: THREE.BufferGeometry) {
     if (out.length >= 10) return new Float32Array(out);
   }
   return new Float32Array();
+}
+
+/** Does part `o` stand over (or level with the tip of) button `b`'s plunger? Tested against `o`'s own turned box, not its world AABB. */
+export function covers(o: { mesh: THREE.Mesh }, b: { mesh: THREE.Mesh; points: Float32Array; stem?: number }) {
+  if (o === b || b.stem === undefined) return false;
+  o.mesh.updateMatrix(); b.mesh.updateMatrix();
+  const s = bounds(b.points, b.stem + 0.1);
+  if (!Number.isFinite(s.min[0])) return false;
+  const og = o.mesh.geometry.boundingBox ?? (o.mesh.geometry.computeBoundingBox(), o.mesh.geometry.boundingBox!);
+  const ob = og.clone().applyMatrix4(o.mesh.matrix);
+  const box8 = (a: number[], c: number[]) => [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3(i & 1 ? c[0] : a[0], i & 2 ? c[1] : a[1], i & 4 ? c[2] : a[2]));
+  const stemW = box8(s.min, s.max).map(v => v.applyMatrix4(b.mesh.matrix));
+  const tip = Math.max(...stemW.map(v => v.z));
+  if (ob.max.z < tip - 0.01) return false;
+  const lo = tip - 0.01, hi = ob.max.z + 1;
+  const col = [0, 1, 2, 3].flatMap(i => [lo, hi].map(z => new THREE.Vector3(stemW[i].x, stemW[i].y, z)));
+  const invO = o.mesh.matrix.clone().invert();
+  const cb = new THREE.Box3().setFromPoints(col.map(v => v.applyMatrix4(invO)));
+  if (cb.max.x <= og.min.x || cb.min.x >= og.max.x || cb.max.y <= og.min.y || cb.min.y >= og.max.y || cb.max.z <= og.min.z || cb.min.z >= og.max.z) return false;
+  const invB = b.mesh.matrix.clone().invert();
+  const oInB = new THREE.Box3().setFromPoints(box8([og.min.x, og.min.y, og.min.z], [og.max.x, og.max.y, og.max.z]).map(v => v.applyMatrix4(o.mesh.matrix).applyMatrix4(invB)));
+  return oInB.max.x > s.min[0] && oInB.min.x < s.max[0] && oInB.max.y > s.min[1] && oInB.min.y < s.max[1];
 }

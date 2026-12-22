@@ -517,21 +517,51 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const seats = p.cradle ? parts.flatMap((q, i) => q.loose || button(q) ? [] : seat(m, q.hull!.boundingBox(), mul(plate, q.matrix), room, Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))) : [];
   // a button or knob standing up through the plate gets a vertical post from the floor to its real underside, so a press pushes against it (mount.ts)
   const postRoom = room.translate([0, 0, -0.5]);
+  // a switch's legs (points below its underside), one hull per leg so the space between them stays open
+  const legsOf = (pts: Float32Array, u: number) => {
+    const cells = new Map<string, V3[]>();
+    for (let k = 0; k < pts.length; k += 3) if (pts[k + 2] < u - 0.05) {
+      const p: V3 = [pts[k], pts[k + 1], pts[k + 2]], key = `${Math.floor(p[0] * 2)},${Math.floor(p[1] * 2)}`;
+      (cells.get(key) ?? (cells.set(key, []), cells.get(key)!)).push(p);
+    }
+    const out: Manifold[] = [], seen = new Set<string>();
+    for (const [k0] of cells) {
+      if (seen.has(k0)) continue;
+      seen.add(k0);
+      const q = [k0], grp: V3[] = [];
+      for (let i = 0; i < q.length; i++) {
+        const [gx, gy] = q[i].split(',').map(Number);
+        grp.push(...cells.get(q[i])!);
+        for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) if (dx * dx + dy * dy <= 5) {
+          const nk = `${gx + dx},${gy + dy}`;
+          if (cells.has(nk) && !seen.has(nk)) { seen.add(nk); q.push(nk); }
+        }
+      }
+      const h = Manifold.hull([...grp, ...grp.map(([x, y]) => [x, y, u] as V3)]);
+      if (!h.isEmpty()) out.push(h);
+    }
+    return out;
+  };
   const props = parts.flatMap((q, i) => {
     if (!button(q)) return [];
     const T = mul(plate, q.matrix), u = q.under ?? q.hull!.boundingBox().min[2];
     if (T[10] < 0.5) return [];
     const b = bounds(q.points, u), r = Math.min(PILLAR, (Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1]) - 1) / 2);
     const w = pt(T, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, u), un = [T[8], T[9], T[10]];
-    if (r <= 0.2 || w[2] - GAP / un[2] <= 1) return [];
+    if (r <= 0.2) return [];
+    const noPost = `${label(q.name)} has no room for a post under it, so a press would push it in: move it clear of what is below it.`;
+    if (w[2] - GAP / un[2] <= 1) { warn.push(noPost); return []; }
     const s = Manifold.cylinder(w[2] + 2 * r + 2, r, r, 24).translate([w[0], w[1], -0.5]).trimByPlane([-un[0], -un[1], -un[2]], GAP - dot(w, un));
-    const kept = s.intersect(postRoom).subtract(Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]));
-    // whole, or clipped at its side by the bottom plate's edge (a button near the wall) and still up to its underside: one piece, most of it
-    if (kept.volume() > 0.97 * s.volume() || kept.volume() > 0.8 * s.volume() && kept.decompose().length === 1 && kept.boundingBox().max[2] > s.boundingBox().max[2] - 0.3) return [kept];
+    const legs = legsOf(q.points, u).map(h => h.transform(T as never));
+    const base = s.intersect(postRoom).subtract(Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]));
+    const kept = legs.length ? base.subtract(Manifold.union(legs)) : base;
+    const legCut = legs.length > 0 && base.volume() - kept.volume() > 1e-3;
+    const topDisc = s.trimByPlane([un[0], un[1], un[2]], dot(w, un) - GAP - 1);
+    if (!legCut && kept.decompose().length === 1 && kept.boundingBox().min[2] < 0.1 && kept.volume() > 0.8 * s.volume() && kept.intersect(topDisc).volume() >= 0.8 * topDisc.volume()) return [kept];
     // over the case's own wall or skin, the case is what it presses against: a disc 1 mm deep under its middle, mostly case
     const disc = Manifold.cylinder(1, r, r, 24).translate([w[0], w[1], w[2] - GAP - 1]);
-    if (disc.intersect(body).volume() > 0.5 * disc.volume()) return [];
-    warn.push(`${label(q.name)} has no room for a post under it, so a press would push it in: move it clear of what is below it.`);
+    if (!legCut && disc.intersect(body).volume() > 0.5 * disc.volume()) return [];
+    warn.push(noPost);
     return [];
   });
   const stands = [...seats, ...props];

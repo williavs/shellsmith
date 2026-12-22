@@ -11,8 +11,8 @@ import { SCREWS, within } from './screws.ts';
 
 const OUT = [-2, -3, -7, -8];                                                    // openings out through a wall (spot.ts OUT)
 
-const RIM = { wide: 1.2, deep: 1.5 }, UNDER = 1;
-export const PILLAR = 1.6, GAP = 0.1, FLANGE = 1, FLANGE_AIR = 0.3;             // pillar radius; air a holder leaves; button cap flange thickness and air under ceiling
+const UNDER = 1;
+export const RIM = { wide: 1.2, deep: 1.5 }, PILLAR = 1.6, GAP = 0.1, FLANGE = 1, FLANGE_AIR = 0.3, CAP_PIN = 0.6;   // rim; pillar radius; air a holder leaves; button cap flange, air and pin
 export type Cap = { d: number; df: number; px: number; py: number; cx: number; cy: number; tip: number; w: number; under: number };
 
 /** The box of its points at or over z (its own frame): a button's body, without the legs under it */
@@ -32,7 +32,7 @@ export function ceiling(m: ManifoldToplevel, parts: Part[], headroom: number, ca
   const standing = parts.filter(q => !hangs(q)), top = (q: Part) => hullOf(m, q).transform(q.matrix as never).boundingBox().max[2];
   return Math.max(0, ...standing.map(q => top(q) + CLEAR + headroom), ...parts.flatMap((q, i) => {
     if (!hangs(q)) return [];
-    const { lo, hi } = body(m, q), c = caps.get(i), up = c ? c.tip + FLANGE + FLANGE_AIR : hi;
+    const { lo, hi } = body(m, q), c = caps.get(i), up = c ? c.tip + FLANGE + FLANGE_AIR + CAP_PIN : hi;
     const under = standing.filter(s => footprint(m, s).intersect(footprint(m, q)).area() > 0.5);
     return [up - lo + Math.max(PILLAR * 2, ...under.map(s => top(s) + UNDER))];            // room for its pillars, or over what stands under it
   }));
@@ -43,7 +43,7 @@ export function ceiling(m: ManifoldToplevel, parts: Part[], headroom: number, ca
 export const hang = (m: ManifoldToplevel, parts: Part[], H: number, caps = new Map<number, Cap>()) =>
   parts.map((q, i) => {
     if (!hangs(q)) return q;
-    const c = caps.get(i), z = c ? H - FLANGE - FLANGE_AIR - c.tip : H + CLEAR - GAP - body(m, q).hi;
+    const c = caps.get(i), z = c ? H - FLANGE - FLANGE_AIR - CAP_PIN - c.tip : H + CLEAR - GAP - body(m, q).hi;
     return { ...q, matrix: q.matrix.map((v, k) => k === 14 ? z : v) };
   });
 
@@ -66,7 +66,7 @@ export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: numb
       const foot = CS.square([b.max[0] - b.min[0] + 2 * (CLEAR + f), b.max[1] - b.min[1] + 2 * (CLEAR + f)], true).translate([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]);
       if (cap) {
         // lowered for a cap: the collar reaches down round the lowered body, and widens above the cover so the flange travels clear
-        const zStem = q.matrix[14] + q.stem!, zBot = zStem - deep, zStep = Math.min(zStem, Math.max(zBot, H - FLANGE - FLANGE_AIR - 0.4));
+        const zStem = q.matrix[14] + q.stem!, zBot = zStem - deep, zStep = Math.min(zStem, Math.max(zBot, H - FLANGE - FLANGE_AIR - CAP_PIN));
         const hole = CS.circle(cap.df / 2 + CLEAR + f, 48).translate([cap.px, cap.py]);
         const outer = foot.offset(RIM.wide, 'Miter').add(hole.offset(RIM.wide, 'Round'));
         const raw = outer.subtract(foot).extrude(H + 0.5 - zBot).subtract(hole.extrude(H + 1 - zStep).translate([0, 0, zStep - zBot])).transform(q.matrix as never);
