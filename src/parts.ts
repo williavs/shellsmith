@@ -5,7 +5,7 @@ import { label, type Bit } from './geom';
 import { forget, onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, waiting, type Placed, type Spot } from './state';
 import { bitsOf, glassOf, headersOf, holesOf, run, wants, withoutSolids, type Solid } from './kind';
-import { OUT, arrange, spot, underKeys } from './spot';
+import { OUT, arrange, inKeys, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate } from './view';
 import { measuring, pick } from './measure';
@@ -14,14 +14,28 @@ import { unzip } from './unzip';
 
 const stat = $('#stat'), warn = $('#warn'), list = $('#parts');
 const partPaint = paint(0xffffff, { vertexColors: true });
-gizmo.addEventListener('dragging-changed', e => { if (!e.value) rebuild(); });
+// a part let go in the keys goes back where it was picked up from: there it would break the plate
+const before = (m: THREE.Mesh) => [m.position.clone(), m.quaternion.clone()] as const;
+const refuse = (q: Placed, [p, r]: ReturnType<typeof before>) => {
+  if (!inKeys(q.mesh)) return false;
+  q.mesh.position.copy(p); q.mesh.quaternion.copy(r); draw();
+  stat.textContent = `${label(q.name)} cannot go into the keys: it would break the plate. Put it beside or under them.`;
+  return true;
+};
+let lifted: ReturnType<typeof before> | undefined;
+gizmo.addEventListener('dragging-changed', e => {
+  if (e.value) { lifted = S.picked && before(S.picked.mesh); return; }
+  if (!(S.picked && lifted && refuse(S.picked, lifted))) rebuild();
+});
 // an enclosure hangs a display (any part opening upward) against its ceiling: the part on screen goes where the case put it
 onBuilt.push(r => { for (const [id, z] of r.lifts ?? []) { const q = parts.find(q => q.id === id); if (q) q.mesh.position.z = z; } draw(); });
 // a part that shows through the top (a light, a display, a grill) is never under a keycap: when the layout puts keys over one (a new board, a
 // moved thumb cluster) it finds a new place. Once per build: one that finds nowhere better stays, and the case warns about it
 onBuilt.push(() => {
-  if (S.p.mode === 'box' || S.picked) return;                    // not while it is in hand: dragging it is the person's call
-  const moved = parts.filter(q => (faceUp(q.port) || q.stem !== undefined) && underKeys(q.mesh) && (spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }), !underKeys(q.mesh)));
+  if (S.p.mode === 'box') return;
+  // nor is any part in the keys (a link, or keys moved onto it): one there would break the plate. The one in hand is the person's to move
+  const wrong = (q: Placed) => (faceUp(q.port) || q.stem !== undefined) && underKeys(q.mesh) || inKeys(q.mesh);
+  const moved = parts.filter(q => q !== S.picked && wrong(q) && (spot(q.mesh, { top: q.top, port: q.port, stem: q.stem }), !wrong(q)));
   if (moved.length) rebuild();
 });
 let ids = 0;
@@ -301,7 +315,13 @@ const moves: Record<string, (m: THREE.Mesh, by: number) => void> = {
   PageUp: (m, by) => { m.position.z += by; }, PageDown: (m, by) => { m.position.z -= by; },
   r: m => { m.quaternion.premultiply(QUARTER); }, f: m => { m.rotateX(Math.PI); },
 };
-const nudge = (key: string, by = 1) => { if (!S.picked || !moves[key]) return false; moves[key](S.picked.mesh, by); rebuild(); draw(); return true; };
+const nudge = (key: string, by = 1) => {
+  if (!S.picked || !moves[key]) return false;
+  const was = before(S.picked.mesh);
+  moves[key](S.picked.mesh, by);
+  if (!refuse(S.picked, was)) { rebuild(); draw(); }
+  return true;
+};
 $('#quarter').onclick = () => nudge('r');
 $('#flip').onclick = () => nudge('f');
 addEventListener('keydown', e => {

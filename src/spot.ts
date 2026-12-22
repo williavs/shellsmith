@@ -124,14 +124,31 @@ export function arrange(gap = 3) {
  *  them is free), what it adds to the height and how far it is from the controller, and the cheapest wins, the furthest back among equals. So on a tented case a board
  *  goes under the keys, where there is height already, and on a flat one beside them. What opens through the top (a display, a light,
  *  a knob) is never under a key or in front of one; what opens through a wall is turned to face the back with nothing behind it. */
+// a long key's stabilizer housings hang under the plate like switches: each counts as a key of its own, so nothing is put through one
+const allKeys = () => S.last!.keys.flatMap(k => [k, ...stabsOf(k, S.p.sw).map(d => ({ ...k, x: k.x + d * k.m[0] / Math.hypot(k.m[0], k.m[1]), y: k.y + d * k.m[1] / Math.hypot(k.m[0], k.m[1]), w: 1 }))]);
+const bodyOf = () => (SWITCHES[S.p.sw].hole + 2) / 2 + 1, deepOf = () => S.p.plate + SWITCHES[S.p.sw].below;
+// the bottom of a key's switch, as deep as it reaches when it leans in a bowl
+const floorOf = (k: Key) => k.m[14] - deepOf() * k.m[10] - 9 * Math.sqrt(1 - k.m[10] ** 2);
+
+/** Does this part reach into the keys: over a switch and higher than its bottom? It would break the plate, so no part may sit there. */
+export function inKeys(mesh: THREE.Mesh) {
+  if (S.p.mode === 'box' || !S.last) return false;
+  // the switch's own hole less 1 mm, not the berth spot() keeps round it: a board's own seat for its jack sits closer than that (the
+  // Ferris Sweep's jack board is 0.5 mm into a thumb switch's outline, 4 mm under the plate)
+  const b = boxOf(mesh), hole = SWITCHES[S.p.sw].hole / 2 - 1, x = (b.min.x + b.max.x) / 2, y = (b.min.y + b.max.y) / 2;
+  const w = b.max.x - b.min.x, h = b.max.y - b.min.y;
+  // a turned switch against the part's box: apart along either's axes is apart (over() looks along the key's only)
+  const square = (k: Key) => hole * (Math.abs(k.m[0]) + Math.abs(k.m[1])) / Math.hypot(k.m[0], k.m[1]);
+  return allKeys().some(k => b.max.z > floorOf(k) - 0.5 && over(k, x, y, w, h, hole, hole) && Math.abs(x - k.x) < w / 2 + square(k) && Math.abs(y - k.y) < h / 2 + square(k));
+}
+
 export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind }: Spot) {
   const box = mesh.geometry.boundingBox!, size = box.getSize(new THREE.Vector3()), pitch = S.p.pitch;
-  // a long key's stabilizer housings hang under the plate like switches: each counts as a key of its own, so nothing is put through one
-  const keys = S.last!.keys.flatMap(k => [k, ...stabsOf(k, S.p.sw).map(d => ({ ...k, x: k.x + d * k.m[0] / Math.hypot(k.m[0], k.m[1]), y: k.y + d * k.m[1] / Math.hypot(k.m[0], k.m[1]), w: 1 }))]);
+  const keys = allKeys();
   const M = new THREE.Matrix4().fromArray(S.last!.plate), v = new THREE.Vector3();
-  const body = (SWITCHES[S.p.sw].hole + 2) / 2 + 1, deep = S.p.plate + SWITCHES[S.p.sw].below, edge = pitch / 2 + S.p.gap + 0.6 + S.p.wall;   // edge: from a key's centre to the outside of the wall behind it
-  // how high it can hang under some keys: 1 mm under the switches, each as deep as it reaches when it leans in a bowl
-  const hang = (under: Key[]) => Math.min(...under.map(k => k.m[14] - deep * k.m[10] - 9 * Math.sqrt(1 - k.m[10] ** 2))) - 1 - box.max.z;
+  const body = bodyOf(), edge = pitch / 2 + S.p.gap + 0.6 + S.p.wall;   // edge: from a key's centre to the outside of the wall behind it
+  // how high it can hang under some keys: 1 mm under the switches
+  const hang = (under: Key[]) => Math.min(...under.map(floorOf)) - 1 - box.max.z;
   const room = (at: P[], z: number) => Math.min(...at.map(([a, b]) => v.set(a, b, z + box.min.z).applyMatrix4(M).z));   // how far off the floor it would hang there, as the case stands
   const wall = OUT.includes(port), shows = stem !== undefined || top !== undefined || !!port && !wall;
   // a knob's body under the plate, its stem up through it; a stem too short to clear the plate (a tactile switch's plunger) rises until its tip
