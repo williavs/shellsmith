@@ -135,11 +135,19 @@ export function inKeys(mesh: THREE.Mesh) {
   if (S.p.mode === 'box' || !S.last) return false;
   // the switch's own hole less 1 mm, not the berth spot() keeps round it: a board's own seat for its jack sits closer than that (the
   // Ferris Sweep's jack board is 0.5 mm into a thumb switch's outline, 4 mm under the plate)
-  const b = boxOf(mesh), hole = SWITCHES[S.p.sw].hole / 2 - 1, x = (b.min.x + b.max.x) / 2, y = (b.min.y + b.max.y) / 2;
-  const w = b.max.x - b.min.x, h = b.max.y - b.min.y;
-  // a turned switch against the part's box: apart along either's axes is apart (over() looks along the key's only)
-  const square = (k: Key) => hole * (Math.abs(k.m[0]) + Math.abs(k.m[1])) / Math.hypot(k.m[0], k.m[1]);
-  return allKeys().some(k => b.max.z > floorOf(k) - 0.5 && over(k, x, y, w, h, hole, hole) && Math.abs(x - k.x) < w / 2 + square(k) && Math.abs(y - k.y) < h / 2 + square(k));
+  const b = boxOf(mesh), hole = SWITCHES[S.p.sw].hole / 2 - 1, g = mesh.geometry.boundingBox!;
+  // the part's own box, turned as it sits, in plan: its 8 corners, and the plan axes of its own x and y (a part on its side has one of them on edge)
+  const pts = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3(i & 1 ? g.max.x : g.min.x, i & 2 ? g.max.y : g.min.y, i & 4 ? g.max.z : g.min.z).applyMatrix4(mesh.matrix));
+  const own = [0, 1].map(c => [mesh.matrix.elements[4 * c], mesh.matrix.elements[4 * c + 1]]).filter(([a, c]) => Math.hypot(a, c) > 1e-6);
+  // apart along any axis of either (the switch's square, the part's box) is apart
+  const apart = (k: Key) => {
+    const n = Math.hypot(k.m[0], k.m[1]), u = [k.m[0] / n, k.m[1] / n], corners = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, c]) => [k.x + hole * (a * u[0] - c * u[1]), k.y + hole * (a * u[1] + c * u[0])]);
+    return [u, [-u[1], u[0]], ...own].some(([ax, ay]) => {
+      const on = (q: number[]) => q[0] * ax + q[1] * ay, a = pts.map(v => on([v.x, v.y])), c = corners.map(on);
+      return Math.max(...a) <= Math.min(...c) || Math.max(...c) <= Math.min(...a);
+    });
+  };
+  return allKeys().some(k => b.max.z > floorOf(k) - 0.5 && !apart(k));
 }
 
 export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind }: Spot) {
