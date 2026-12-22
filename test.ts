@@ -70,6 +70,11 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
     points: new Float32Array([-15.875, -16.604, -8.176, -15.875, 16.604, -8.176, 15.875, -16.604, -8.176, 15.875, 16.604, -8.176, -15.875, -16.604, 8.176, -15.875, 16.604, 8.176, 15.875, -16.604, 8.176, 15.875, 16.604, 8.176]), bits: [{kind: 'socket', plan: [-15.156, 8.733, -9.844, 8.733, -9.844, 15.604, -15.156, 15.604], lo: -0.399, hi: 4.201, wall: -2, past: 2.87, on: true}, {kind: 'socket', plan: [-7.834, 8.733, 7.834, 8.733, 7.834, 16.604, -7.834, 16.604], lo: -2.049, hi: 5.851, wall: -2, past: 3.87, on: true}, {kind: 'socket', plan: [9.844, 8.733, 15.156, 8.733, 15.156, 15.604, 9.844, 15.604], lo: -0.399, hi: 4.201, wall: -2, past: 2.87, on: true}] }]);
   assert.deepEqual(r.warn, []);
   console.log('ok  a screw boss a socket\'s cut would leave apart is moved: one case'); }
+// a flat part's default case has room for its screws: the warning is for a roof the screw's hole would break through (the top over the hole under 0.8), not for a boss taller than the inside
+{ const flat = [{ id: 1, name: 'chip', matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], points: new Float32Array([-15, -10, 0, 15, -10, 0, -15, 10, 0, 15, 10, 0, -15, -10, 1, 15, -10, 1, -15, 10, 1, 15, 10, 1]) }];
+  const low = (headroom: number) => box(m, { ...DEFAULTS, mode: 'box', headroom }, flat).warn.some(w => /Too low inside/.test(w));
+  assert.ok(!low(DEFAULTS.headroom) && !low(2.6) && low(2) && low(0), 'too-low warning follows the roof over the screw hole');
+  console.log('ok  a screw hole that would break through the top is said; a default case is not'); }
 // a socket on a board stacked under a bigger one (a Feather under an e-ink wing): the wall forms at the bigger board, 14 mm past the socket.
 // A USB-C plug's grip (12.35 x 6.5 at most, USB-C spec) has to reach the socket's face all the same: nothing of the case in its way
 { const slab = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));

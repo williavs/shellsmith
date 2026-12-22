@@ -90,7 +90,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     // a shell lifting off a bottom plate: walls and a top as thick as the wall; the plate's lip locates in it
     const lipH = p.lid === 'press' ? Math.max(p.lip, 4) : p.lid === 'snap' ? Math.max(p.lip, 4.5) : p.lip;
     const mouth = inner.offset(-fit(p.lid === 'press' ? 'press' : 'snug', p.tol), 'Round'), ring = mouth.subtract(mouth.offset(-LIP, 'Round'));
-    if (spots.length && H < SCREWS[p.screw].tall + 1) warn.push('Too low inside for the screw bosses: raise the headroom or use a lid that snaps in.');
+    if (spots.length && H + p.wall < SCREWS[p.screw].tall + 1.3) warn.push('Too low inside for the screw bosses: raise the headroom or use a lid that snaps in.');
     fixings = spots.map(at => ({ at, ...screw(m, at, p.floor, !!p.insert, SCREWS[p.screw]) }));
     let shell = outer.extrude(H + p.wall).subtract(inner.extrude(H)).add(M.union([none, ...fixings.map(f => f.boss)]));
     // a snap: a bead round the lip's outside near its top, a groove round the wall's inside where it lands
