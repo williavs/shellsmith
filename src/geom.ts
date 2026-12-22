@@ -106,7 +106,7 @@ export const HAND: string[] = ['index', 'middle', 'ring', 'pinky', 'cols', 'rows
 /** An extra opening found on a part beyond its main `port`: a button, socket, switch, LED, mic, sensor, buzzer or card slot.
  *  plan: its outline seen from above (x, y pairs, part frame). lo / hi: its z range (part frame). wall: opens through that wall (same codes as port; omitted = straight out the top). */
 export type Bit = { kind: 'button' | 'socket' | 'switch' | 'light' | 'mic' | 'sensor' | 'sound' | 'card'; plan: number[]; lo: number; hi: number; wall?: -2 | -3 | -7 | -8; past?: number; down?: true; what?: string; on: boolean };   // what: a socket's type when its STEP name says (USB-C, microSD ...). past: how far a wall bit stands past its board's edge. down: on the board's back, it opens through the floor
-export type Part = { id: number; name: string; points: Float32Array; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; matrix: number[]; port?: number; loose?: boolean; side?: number; mount?: number[]; stem?: number; under?: number; hull?: Manifold };
+export type Part = { id: number; name: string; points: Float32Array; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; matrix: number[]; port?: number; loose?: boolean; side?: number; mount?: number[]; stem?: number; under?: number; low?: Float32Array; hull?: Manifold };
 export type Mesh = { pos: Float32Array; idx: Uint32Array };
 
 /** Which finger works each column of the fitted layout, inner column first. */
@@ -516,7 +516,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const button = (q: Part) => q.stem !== undefined && q.matrix[10] > 0.999;
   const seats = p.cradle ? parts.flatMap((q, i) => q.loose || button(q) ? [] : seat(m, q.hull!.boundingBox(), mul(plate, q.matrix), room, Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))) : [];
   // a button or knob standing up through the plate gets a post straight up from the bottom plate to its real underside, so a press pushes against it (mount.ts)
-  const postRoom = room.translate([0, 0, -0.5]);
+  const postRoom = tall(mouth).translate([0, 0, -0.5]);
   const props = parts.flatMap((q, i) => {
     if (!button(q)) return [];
     const noPost = `${label(q.name)} has no room for a post under it, so a press would push it in: move it clear of what is below it.`;
@@ -526,17 +526,21 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const mx = (b.min[0] + b.max[0]) / 2, my = (b.min[1] + b.max[1]) / 2, w = pt(T, mx, my, u), un = [T[8], T[9], T[10]];
     if (r <= 0.2 || w[2] - GAP / un[2] <= 1) { warn.push(noPost); return []; }
     // one post straight up, from 0.5 into the bottom plate to GAP under the underside (which cuts its top slant). Its plan is the round
-    // under the body's middle less the shadow of everything in that column: the case, the screws, the other parts, and the button's own
-    // legs (each a run from its point up to the underside, 0.2 clear: on a tented board they lean across the column). So it has one
-    // section all the way up, and it is taken when its biggest piece keeps 0.6 of the round
+    // under the body's middle less the shadow of everything in that column: the case, the screws, the openings, the other parts, and the
+    // button's own legs (on a tented board they lean across the column). So it has one section all the way up, and it is taken when its
+    // biggest piece keeps 0.6 of the round. It may stand in the plate's lip: both are the plate
     const tan = Math.sqrt(Math.max(0, 1 - un[2] * un[2])) / un[2], hi = w[2] + r * tan + 1;
     const cut = (s: Manifold) => s.trimByPlane([-un[0], -un[1], -un[2]], GAP - dot(w, un));
     const col = cut(Manifold.cylinder(hi, r, r, 24).translate([w[0], w[1], 0]));
-    const dot2 = (x: number, y: number, z: number) => { const v = pt(T, x, y, z); return CrossSection.circle(0.2, 8).translate([v[0], v[1]]); };
-    const legs = Array.from({ length: q.points.length / 3 }, (_, k) => q.points.slice(3 * k, 3 * k + 3)).filter(v => v[2] < u - 0.01).map(v => CrossSection.hull([dot2(v[0], v[1], u), dot2(v[0], v[1], v[2])]));
-    // ponytail: a leg is known by its corner points alone, so the runs are closed over gaps under 1 mm to fill each leg in; a lead over
-    // 1.4 mm thick both ways with no point inside it would be left hollow here. Its faces would be needed to do better
-    const shadow = col.subtract(postRoom).add(col.intersect(Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))).project().add(CrossSection.union(legs).offset(0.5, 'Round').offset(-0.5, 'Round'));
+    // its legs: the faces that reach under its underside (parts.ts lowFaces), each one's shadow where it comes within the column, 0.2 clear
+    const low = q.low ?? [], legs: [number, number][][] = [];
+    for (let k = 0; k < low.length; k += 9) {
+      const t = [0, 3, 6].map(j => pt(T, low[k + j], low[k + j + 1], low[k + j + 2])), area = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]);
+      if (Math.abs(area) < 1e-6 || [0, 1].some(a => Math.min(...t.map(v => v[a])) > w[a] + r + 0.3 || Math.max(...t.map(v => v[a])) < w[a] - r - 0.3)) continue;
+      legs.push((area > 0 ? t : [t[0], t[2], t[1]]).map(v => [v[0], v[1]]));
+    }
+    const taken = col.subtract(postRoom).add(col.intersect(Manifold.union([...fixed, ...ports.map(W), ...grownW.filter((_, j) => j !== i)]))).project();
+    const shadow = legs.length ? taken.add(new CrossSection(legs, 'Positive').offset(0.2, 'Round')) : taken;
     const plan = CrossSection.circle(r, 24).translate([w[0], w[1]]).subtract(shadow).decompose().sort((a, c) => c.area() - a.area())[0];
     if (plan && plan.area() >= 0.6 * Math.PI * r * r) return [cut(plan.extrude(hi + 0.5).translate([0, 0, -0.5]))];
     // over the case's own wall or skin, the case is what it presses against: a disc 1 mm deep under its middle, mostly case, and within GAP + 0.2 of the underside

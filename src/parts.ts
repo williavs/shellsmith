@@ -94,13 +94,25 @@ const headerUI = new WeakMap<Placed, { hdr: number[]; sync: () => void }>();
 function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, jack = false) {
   const found = !loose && stem === undefined ? bitsOf(geo, solids, port) : undefined;
   if (found && jack) found.bits = found.bits.filter(b => b.kind !== 'socket');
+  const under = underside(geo);
   return {
     points: geo.attributes.position.array as Float32Array,
     glass: found?.glass ?? (geo.index ? glassOf(geo) : undefined),
     holes: holesOf(geo),
     bits: found?.bits.length ? found.bits : undefined,
-    under: underside(geo),
+    under,
+    low: stem !== undefined && under !== undefined ? lowFaces(geo, under) : undefined,
   };
+}
+/** The faces of a button that reach under its underside (its legs and pegs), as loose triangles in its own frame, cut off level with the
+ *  underside: what a post up to the underside has to keep out of (geom.ts) */
+function lowFaces(geo: THREE.BufferGeometry, under: number) {
+  const v = geo.attributes.position.array, ix = geo.index?.array, n = ix ? ix.length : v.length / 3, out: number[] = [];
+  for (let t = 0; t < n; t += 3) {
+    const c = [0, 1, 2].map(k => 3 * (ix ? ix[t + k] : t + k));
+    if (c.some(i => v[i + 2] < under - 0.01)) for (const i of c) out.push(v[i], v[i + 1], Math.min(v[i + 2], under));
+  }
+  return new Float32Array(out);
 }
 
 /** Rebuild a placed part's geometry with or without its pin-header solids, keeping its position and frame intact. */

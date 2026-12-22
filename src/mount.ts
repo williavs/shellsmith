@@ -48,8 +48,9 @@ export const hang = (m: ManifoldToplevel, parts: Part[], H: number, caps = new M
   });
 
 /** The holders of the hanging parts: rims on the ceiling (none under a sliding lid: they would stop it) and pillars from the floor.
- *  room: where a holder may stand. off: what it must keep out of (screw bosses, the lip; parts' hulls are added here per part). */
-export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: number, rims: boolean, room: Manifold, off: Manifold, held = new Set<number>(), caps = new Map<number, Cap>(), rimRoom = room, rimOff = off) {
+ *  room: where a holder may stand. off: what it must keep out of (screw bosses, the lip; parts' hulls are added here per part).
+ *  postOff: the same for a button's post, which may stand in the lip (both are the bottom plate). A button left without a post says so. */
+export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: number, rims: boolean, room: Manifold, off: Manifold, held = new Set<number>(), caps = new Map<number, Cap>(), rimRoom = room, rimOff = off, postOff = off) {
   const { Manifold: M, CrossSection: CS } = m, out: { rims: Manifold[]; pillars: Manifold[]; warn: string[] } = { rims: [], pillars: [], warn: [] };
   const hulls = parts.map(q => hullOf(m, q).transform(q.matrix as never));
   for (const [i, q] of parts.entries()) {
@@ -84,7 +85,9 @@ export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: numb
     if (button) {
       const [cx, cy] = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2], w = [q.matrix[0] * cx + q.matrix[4] * cy + q.matrix[12], q.matrix[1] * cx + q.matrix[5] * cy + q.matrix[13]];
       const tall = q.matrix[14] + q.under! - GAP, r = Math.min(PILLAR, (Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1]) - 1) / 2);
-      if (tall > 1) out.pillars.push(...whole(M.cylinder(tall + 0.5, r, r, 24).translate([w[0], w[1], -0.5])));
+      const post = M.cylinder(tall + 0.5, r, r, 24).translate([w[0], w[1], -0.5]), kept = tall > 1 && r > 0.2 ? post.intersect(room).subtract(M.union([postOff, ...others])) : undefined;
+      if (kept && kept.volume() > 0.97 * post.volume()) out.pillars.push(kept);
+      else out.warn.push(`${label(q.name)} has no room for a post under it, so a press would push it in: move it clear of what is below it.`);
       continue;
     }
     if (held.has(i)) continue;                                                     // on standoffs through its own holes instead
