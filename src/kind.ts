@@ -516,7 +516,11 @@ export function holesOf(geo: THREE.BufferGeometry) {
         const at = Math.hypot(p[i] - cx, p[i + 1] - cy), into = side * (z - p[i + 2]);
         if (at < d / 2 + 0.01 && into > 0.05 && into < 3) { r = Math.min(r, at); if (into > side * (z - far)) far = p[i + 2]; }
       }
-      if (Math.abs(far - z) >= 0.5 && 2 * r >= 1.95 && 2 * r <= 3.6) out.push(cx, cy, 2 * r, Math.min(z, far), Math.max(z, far));
+      // a loop with a flat face inside it (a screw's end in a terminal block, or a recess's floor) is not an open hole
+      let shut = false;
+      for (let t = 0; t < idx.count && !shut; t += 3) { if (!keys[t / 3]) continue; const [a, b, c] = [0, 1, 2].map(k => 3 * idx.getX(t + k)), dz = side * (z - p[a + 2]);
+        if (dz > -0.05 && dz < 3 && Math.hypot((p[a] + p[b] + p[c]) / 3 - cx, (p[a + 1] + p[b + 1] + p[c + 1]) / 3 - cy) < r - 0.1) shut = true; }
+      if (!shut && Math.abs(far - z) >= 0.5 && 2 * r >= 1.95 && 2 * r <= 3.6) out.push(cx, cy, 2 * r, Math.min(z, far), Math.max(z, far));
     }
     if (out.length >= 10) return new Float32Array(out);
   }
