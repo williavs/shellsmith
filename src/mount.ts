@@ -11,7 +11,8 @@ import { SCREWS, within } from './screws.ts';
 
 const OUT = [-2, -3, -7, -8];                                                    // openings out through a wall (spot.ts OUT)
 
-const RIM = { wide: 1.2, deep: 1.5 }, PILLAR = 1.6, GAP = 0.1, UNDER = 1;   // rim; pillar radius; air a holder leaves; air between a hanging part and what stands under it
+const RIM = { wide: 1.2, deep: 1.5 }, UNDER = 1;
+export const PILLAR = 1.6, GAP = 0.1;                                            // pillar radius; air a holder leaves
 
 /** The box of its points at or over z (its own frame): a button's body, without the legs under it */
 export function bounds(p: Float32Array, z: number) {

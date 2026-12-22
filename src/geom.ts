@@ -10,6 +10,7 @@ import { rest } from './rest.ts';
 import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
 import { BIG, faceUp, openings } from './openings.ts';
+import { bounds, GAP, PILLAR } from './mount.ts';
 import { kept } from './gc.ts';
 
 /** hole: the plate's cutout. lip: the plate thickness its clips catch under. below: how deep it reaches under the plate's top, pins and all.
@@ -511,13 +512,30 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // a seat under every held part: a pad and four corner posts, each whole or absent (seats.ts). Seats keep 0.6 off the lip, so the wall,
   // the openings through it and the wall tabs are never theirs to cut
   const room = tall(mouth.offset(-0.6)), fixed = [...screws.map(f => f.room), W(bodies), body];
-  const seats = p.cradle ? parts.flatMap((q, i) => q.loose ? [] : seat(m, q.hull!.boundingBox(), mul(plate, q.matrix), room, Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))) : [];
-  if (seats.length) bottom = bottom.add(Manifold.union(seats));
+  const button = (q: Part) => q.stem !== undefined && q.matrix[10] > 0.999;
+  const seats = p.cradle ? parts.flatMap((q, i) => q.loose || button(q) ? [] : seat(m, q.hull!.boundingBox(), mul(plate, q.matrix), room, Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))) : [];
+  // a button or knob standing up through the plate gets a vertical post from the floor to its real underside, so a press pushes against it (mount.ts)
+  const postRoom = room.translate([0, 0, -0.5]);
+  const props = parts.flatMap((q, i) => {
+    if (!button(q)) return [];
+    const T = mul(plate, q.matrix), u = q.under ?? q.hull!.boundingBox().min[2];
+    if (T[10] < 0.5) return [];
+    const b = bounds(q.points, u), r = Math.min(PILLAR, (Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1]) - 1) / 2);
+    const w = pt(T, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, u), un = [T[8], T[9], T[10]];
+    if (r <= 0.2 || w[2] - GAP / un[2] <= 1) return [];
+    const s = Manifold.cylinder(w[2] + 2 * r + 2, r, r, 24).translate([w[0], w[1], -0.5]).trimByPlane([-un[0], -un[1], -un[2]], GAP - dot(w, un));
+    const kept = s.intersect(postRoom).subtract(Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]));
+    if (kept.volume() > 0.97 * s.volume()) return [kept];
+    warn.push(`${label(q.name)} has no room for a post under it, so a press would push it in: move it clear of what is below it.`);
+    return [];
+  });
+  const stands = [...seats, ...props];
+  if (stands.length) bottom = bottom.add(Manifold.union(stands));
 
   // wire clips on the open floor: clear of the switches where they hang within a clip's height, of every part, and of the screws
   if (p.clips) {
     const low = W(bodies).trimByPlane([0, 0, -1], -CLIP.tall - 2);
-    const taken = CrossSection.union([...(low.isEmpty() ? [] : [low.project()]), ...grownW.map(g => g.project()), ...seats.map(g => g.project()), ...screws.map(f => f.room.project())]);
+    const taken = CrossSection.union([...(low.isEmpty() ? [] : [low.project()]), ...grownW.map(g => g.project()), ...stands.map(g => g.project()), ...screws.map(f => f.room.project())]);
     const stood = clipSpots(innerW, taken, p.clips).map(at => clip(m, at));
     if (stood.length) bottom = bottom.add(Manifold.union(stood));
   }

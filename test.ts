@@ -278,6 +278,25 @@ const holed = check('with a sound hole and a light', DEFAULTS, [{ ...part, hull:
   const k = low.keys[1], under = build(m, DEFAULTS, [{ ...light, id: 9, hull: undefined, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, k.x + 4, k.y, -DEFAULTS.plate - 6, 1] }]);
   assert.ok(under.warn.some(w => w.includes('not cut')) && Math.abs(under.solid.volume() - low.solid.volume()) < 0.02 * low.solid.volume(), 'a light under a key cut the key plate');
   console.log('ok  a light under a key leaves the key plate whole and says so'); }
+{ // a tactile button standing up through the key plate gets a vertical post on the bottom plate up to its real underside (between its legs),
+  // even when tented and tilted; another part under it leaves the post out instead of cutting into it
+  const btn: Part = { id: 10, name: 'tactile', points: tact6(5), stem: 4.1, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, top + 20, -4.5, 1] };
+  const p = { ...DEFAULTS, tent: 14, tilt: 5 }, r = build(m, p, [btn]);
+  assert.deepEqual(r.warn, [], 'keyboard with a tactile button');
+  assert.equal(r.base.decompose().length, 1, 'bottom plate with a button post came out in pieces');
+  const P = r.plate, M = btn.matrix, w = [0, 1, 2].map(a => P[a] * M[12] + P[4 + a] * M[13] + P[8 + a] * M[14] + P[12 + a]);
+  const probe = m.Manifold.cube([1, 1, 1.5], true).translate([w[0], w[1], w[2] - 1.2]);
+  assert.ok(probe.intersect(r.base).volume() > 1.4, `no post under the tactile button's underside (${probe.intersect(r.base).volume().toFixed(2)} mm³)`);
+  const bodyBox = m.Manifold.cube([5, 5, 3.6], true).translate([0, 0, 1.8]).transform(M as never).transform(P as never);
+  assert.ok(bodyBox.intersect(r.base).volume() < 1e-3, 'the button post enters the button body');
+  for (let up = 1; up <= 60; up += 3) assert.ok(r.solid.translate([0, 0, up]).intersect(r.base).volume() < 1e-3, `with a button post the case jams ${up} mm up`);
+  const blocker: Part = { id: 11, name: 'blocker', points: new Float32Array(cube(-6, 6, -6, 6, 0, 2)), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, top + 20, -14, 1], loose: true };
+  const blocked = build(m, p, [{ ...btn, hull: undefined }, blocker]);
+  const P2 = blocked.plate, w2 = [0, 1, 2].map(a => P2[a] * M[12] + P2[4 + a] * M[13] + P2[8 + a] * M[14] + P2[12 + a]);
+  assert.ok(m.Manifold.cube([1, 1, 1.5], true).translate([w2[0], w2[1], w2[2] - 1.2]).intersect(blocked.base).volume() < 1e-3, 'a blocked button post was not left out');
+  assert.ok(hullOf(m, blocker).transform(blocker.matrix as never).transform(P2 as never).intersect(blocked.base).volume() < 1e-3, 'the bottom plate enters the part under the button');
+  assert.ok(blocked.warn.some(w => /no room for a post/.test(w)), 'a button left without a post is not said');
+  console.log('ok  a tactile button in keyboard mode gets a post to its underside, or none when blocked, and says so'); }
 for (const q of [part, light]) {
   const rod = m.Manifold.cylinder(50, 0.6, 0.6, 12).transform(q.matrix as never).transform(holed.plate as never);
   assert.ok(rod.intersect(holed.solid).volume() < 1e-3, `the opening over the ${q.name} is blocked`);
