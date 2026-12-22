@@ -17,7 +17,7 @@ pnpm build
 
 - Board layouts: QMK's keyboard data ([qmk_firmware](https://github.com/qmk/qmk_firmware), GPL-2.0-or-later) and ZMK's physical layouts ([zmk](https://github.com/zmkfirmware/zmk), MIT), turned into `src/presets.ts` by `tools/presets.mjs`.
 - Controller and jack seats: read off each board's own KiCad PCB by `tools/hardware.py` (`src/hardware.ts`, `src/pcbs.ts`).
-- Parts shelf: [Adafruit_CAD_Parts](https://github.com/adafruit/Adafruit_CAD_Parts) (MIT) and the [KiCad 3D library](https://gitlab.com/kicad/libraries/kicad-packages3D) (CC BY-SA 4.0 with the design exception), fetched from their own hosts when a part is picked. Only an index of paths and sizes ships here.
+- Parts shelf: [Adafruit_CAD_Parts](https://github.com/adafruit/Adafruit_CAD_Parts) (MIT) and the [KiCad 3D library](https://gitlab.com/kicad/libraries/kicad-packages3D) (CC BY-SA 4.0 with the design exception), fetched from their own hosts when a part is picked. Only an index of paths and sizes ships here. More libraries come the same way through `public/more.json` (`MORE` in `tools/shelf.py` names each one's licence); a few are non-commercial, and their credit on the shelf says so.
 - Keycaps: [ScottoCaps](https://github.com/joe-scotto/scottokeebs) by Joe Scotto, CC BY-NC-SA 4.0. They are not in this repository or on the site. To use them locally, generate `public/caps.json` with `tools/caps.mjs`.
 
 ## Not yet proven on a printer

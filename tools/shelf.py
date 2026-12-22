@@ -51,7 +51,7 @@ def kicad():
 # Every other open library, each fetched from its own repo at runtime: [credit (who, licence), repo, branch, the paths taken, the paths left,
 # then if needed its host and whether its parts are named by folder as well as file (or a name to lead with, where a repo is one product; or a
 # function giving a path its name). A take that names zip takes zips too: each must hold one STEP.
-# A repo is here only when its licence is stated and lets the models be used commercially: see docs/step-libraries.md for where each was read
+# A repo is here only when its licence is stated: see docs/step-libraries.md for where each was read. The few that are non-commercial say so in their credit
 RAW, LFS = 'https://raw.githubusercontent.com/', 'https://media.githubusercontent.com/media/'
 MORE = [
     ['kiswitch keyswitch library (MIT / CC BY-SA 4.0)', 'kiswitch/kiswitch', 'main', '', ''],
@@ -82,6 +82,9 @@ MORE = [
     ['Framework Input Modules, by Framework Computer Inc (CC BY 4.0)', 'FrameworkComputer/InputModules', 'main', '', ''],
     ['Seeed Studio OPL KiCad library (CC BY-SA 4.0)', 'Seeed-Studio/OPL_Kicad_Library', 'master', '', ''],
     ['Rolio46, by MickiusMousius (MIT)', 'MickiusMousius/Rolio46Keyboard', 'main', '^pcb/left/3D Models/Nice (Nano|View)\\.step$', ''],   # drawn for it (one Shapr3D export, the same day); the folder's other files are makers' downloads
+    # Non-commercial licences (Willy's own decision, 2026-12-21: yes, fetched from their own repo in the user's browser, never kept here). The credit says so, and it is what the parts list prints
+    ['ScottoKeebs, by Joe Scotto (CC BY-NC-SA 4.0: non-commercial use only)', 'joe-scotto/scottokeebs', 'main', '^Extras/ScottoKicad/', ''],   # its parts library, his own drawings only (DRAWN below); the keycaps are tools/caps.mjs's, the rest is whole keyboards
+    ['keyswitch_model, by koktoh (CC BY-NC-SA 4.0: non-commercial use only)', 'koktoh/keyswitch_model', 'master', '', '/parts/', RAW, True],   # whole switches and stabilizers, not their springs and stems
     # Würth's own terms let its models be downloaded and used in designs, not passed on unchanged: so fetched from Würth like the rest, never kept
     ['Würth Elektronik KiCad library (Würth licence terms)', 'WurthElektronik/KiCad-Library', 'master', '^3dmodels/(Switch|LED|ICLED|Display)', ''],
 ]
@@ -119,6 +122,10 @@ MORE[-1:-1] = [sparkfun('APDS-9960_RGB_and_Gesture_Sensor', 'master', '3.0'), sp
     'SparkFun_Qwiic_Directional_Pad', 'SparkFun_Qwiic_Navigation_Switch', 'SparkFun_RFID_USB-C_Reader', 'SparkFun_RTK_Facet_mosaic', 'SparkFun_RTK_Postcard', 'SparkFun_Soft_Power_Switch_Mk2',
     'SparkFun_Soft_Power_Switch_USB-C', 'SparkFun_Spectral_Sensor_Breakout_AS7343_Qwiic', 'SparkFun_UM980_Triband_GNSS_RTK_Breakout', 'SparkFun_XRP_Controller', 'SparkFun_u-blox_NEO-F10N']] + [
 ]
+# A repo that mixes its own drawings with files copied from other libraries, which its licence cannot cover: a file is taken only when its own
+# STEP header says who drew it. ScottoKeebs' ScottoKicad folder (its README sends you to each source library for its licence): Joe Scotto's
+# are the Shapr3D exports naming jscotto (four more, from its phone app, name no one and are left out); the rest are kiswitch's, KiCad's, Keebio's, marbastlib's, Adafruit's and makers' own files
+DRAWN = {'joe-scotto/scottokeebs': r'jscotto'}
 # not case parts in any library: the bare chips, passives and pin headers
 CHIPS = re.compile(r'(^|/)(C_|R_|L_|D_|c_elec|Capacitor|Resistor|Inductor|Coil|Diode|Crystal|Clock|Housing|Package|Pin_?Header|PinHeader|Transformer|Ferrite|Tantalum|SO[TP]?-?\d|SOIC|QFN|DFN|TSSOP|[0-9x]+_(SMD|PTH)_Pin|[12]x\d\d_)', re.I)
 
@@ -141,7 +148,7 @@ def more(cache):
         rows = []
         for p, step in zip(paths, steps):
             s, called = sizes.get(step, (0, 0, 0)), names.get(p) or name(p)
-            if s[0] > 0 and FITS(*s) and not JUNK.search(p) and called not in seen: seen.add(called); rows.append([p, *s, *filter(None, [names.get(p)])])
+            if s[0] > 0 and FITS(*s) and not JUNK.search(p) and called not in seen and (repo not in DRAWN or re.search(DRAWN[repo], step.read_bytes()[:4000].split(b'ENDSEC')[0].decode('latin1'))): seen.add(called); rows.append([p, *s, *filter(None, [names.get(p)])])
         print(f'{len(rows)} of {len(paths)} kept: {credit}')
         if rows: out.append([credit, base, rows])
 
