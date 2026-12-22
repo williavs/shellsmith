@@ -167,7 +167,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const room = tall(inner.offset(-0.6, 'Round')).translate([0, 0, -200]), held = standoffs(m, parts, hulls, p.floor, room, M.union([none, ...fixings.map(f => f.room)]));   // a standoff may join the plate's lip: both are the plate
   warn.push(...held.warn);
   const innerRoom = tall(inner).translate([0, 0, -200]), rimRoom = !slide && capped.size ? tall(inner.offset(0.5, 'Round')).translate([0, 0, -200]).intersect(body.add(innerRoom)) : innerRoom;
-  const hold = holders(m, parts, H, p.tol, !slide, innerRoom, M.union([none, ...fixed]), held.held, capped, rimRoom, M.union([none, ...rimOff]), M.union([none, ...fixings.map(f => f.room)]));
+  const hold = holders(m, parts, H, p.tol, !slide, innerRoom, M.union([none, ...fixed]), held.held, capped, rimRoom, M.union([none, ...rimOff]), M.union([none, ...fixings.map(f => f.room), ...ports]));
   warn.push(...hold.warn);
   body = body.add(M.union([none, ...hold.rims]));
   // a display's window dressed in the top face: a recess round it for a clear pane, or a 45 degree bevel. ponytail: for a part facing up only

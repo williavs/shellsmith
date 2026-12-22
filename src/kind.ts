@@ -556,7 +556,7 @@ export function lowFaces(v: ArrayLike<number>, ix: ArrayLike<number> | undefined
   const n = ix ? ix.length : v.length / 3, out: number[] = [];
   for (let t = 0; t < n; t += 3) {
     const c = [0, 1, 2].map(k => { const i = 3 * (ix ? ix[t + k] : t + k); return [v[i], v[i + 1], v[i + 2]]; });
-    if (!c.some(a => a[2] < under - 0.01)) continue;
+    if (!c.some(a => a[2] < under - 0.01) || !c.every(a => a.every(Number.isFinite))) continue;
     // the part of it at or under the underside: each corner that is, and the point on each edge that crosses
     const kept = c.flatMap((a, k) => {
       const b = c[(k + 1) % 3], f = (under - a[2]) / (b[2] - a[2]);

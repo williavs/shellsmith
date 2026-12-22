@@ -138,6 +138,14 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
   const over = box(m, { ...DEFAULTS, mode: 'box' }, [sw(4.3), { id: 2, name: 'board', points: new Float32Array(cube(-15, 15, -15, 15, 0, 3)), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }]);
   assert.ok(over.warn.some(w => /no room for a post/.test(w)), 'a button over a board, left without a post, is not said');
   for (const lid of ['screws', 'snap'] as const) assert.ok(box(m, { ...DEFAULTS, mode: 'box', lip: 0, lid }, [sw(5)]).base.volume() > 100, `lip 0, lid ${lid}: the bottom plate is empty`);
+  // fifth review: a button's post keeps out of the collar round a lower button beside it (the plate would not go in); a thin sheet across
+  // it leaves no post, and that is said (a stub on the floor passed for one)
+  const at0 = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const lowSmd: Part = { id: 5, name: 'low smd', points: new Float32Array([...cube(-2.5, 2.5, -2.5, 2.5, 0, 1.5), ...cube(-1.2, 1.2, -1.2, 1.2, 1.5, 4.5)]), stem: 1.5, under: 0, matrix: at0(0, 0, 3) };
+  const beside = box(m, { ...DEFAULTS, mode: 'box' }, [lowSmd, sw(8, 6, 6)]);
+  assert.ok(beside.solid.intersect(beside.base).volume() < 1e-3, `a post stands ${beside.solid.intersect(beside.base).volume().toFixed(2)} mm3 in the collar of the button beside it`);
+  const sheet = box(m, { ...DEFAULTS, mode: 'box' }, [sw(5), { id: 8, name: 'sheet', points: new Float32Array(cube(-6, 6, -6, 6, 1, 1.2)), matrix: at0(0, 0, 0) }, { id: 9, name: 'tall board', points: new Float32Array(cube(-5, 5, -5, 5, 0, 10)), matrix: at0(15, 0, 0) }]);
+  assert.ok(sheet.warn.some(w => /no room for a post/.test(w)), 'a post cut through by a thin sheet is not said');
   // a box too narrow for its screws' wall line has no corner to put one in: it is built, where it threw
   box(m, { ...DEFAULTS, mode: 'box', shape: 'box', screw: 'm3', wall: 1.6 }, [{ id: 1, name: 'tact6x35', points: new Float32Array([...cube(-3, 3, -1.75, 1.75, 0, 3.6), ...cube(-1.5, 1.5, -0.75, 0.75, 3.6, 8)]), stem: 3.6, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] }]);
   assert.ok(m.Manifold.cube([1, 1, 1], true).translate([0, 0, r.parts[0].matrix[14] - 0.6]).intersect(r.base).volume() > 0.9, 'lowered button lost its post');
