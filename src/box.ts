@@ -14,7 +14,7 @@ import { seat } from './seats.ts';
 export const SHAPES = { hug: 'Hugs the parts', box: 'Rounded box' };
 export const LIDS = { screws: 'Bottom plate, screwed on', snap: 'Bottom plate, snaps in', press: 'Bottom plate, pressed in', slide: 'Lid slides in on top' };
 const LIP = 1.5, BEAD = 0.4, GROOVE = 1.2, LID = 2, EMPTY = [80, 50, 20], PANE = 1.2, BEVEL = 1.6;   // ...; the clear pane's recess (a 1 mm pane); the bevel's depth   // locating lip wall; snap bead; slide groove depth into the wall and lid thickness; the box shown with no parts
-const NO_CAP = /potentiometer|neopot|trim|encoder|rotary|joystick|thumbstick|gamepad|trellis|trackball|toggle|slide|dip|bcd|SH-7010|SW_XKB_DM1|DM1-16|EG1224|EG2219/i;
+const NO_CAP = /potentiometer|neopot|trim|encoder|rotary|joystick|thumbstick|gamepad|trellis|trackball|toggle|slide|sw_dip|dip_sw|dip switch|bcd|pb86|stemma buttons|modulino|angled|right-angle|SH-7010|SW_XKB_DM1|DM1-16|EG1224|EG2219/i;
 
 // a cut can leave a boss standing apart from the case (an opening through the wall beside it): `dead` are the places that happened, which the next try keeps off
 export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
@@ -47,55 +47,62 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     capped.set(i, { d, df, px, py, cx: q.matrix[0] * px + q.matrix[4] * py + q.matrix[12], cy: q.matrix[1] * px + q.matrix[5] * py + q.matrix[13], tip, w, under });
   });
   // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
-  let H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2], parts = hang(m, given, H, capped);
+  const plan = () => {
+    const H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2], parts = hang(m, given, H, capped);
+    const op = openings(m, parts, p);
+    const flanges = [...capped.values()].map(c => CS.circle(c.df / 2 + fClear, 48).translate([c.cx, c.cy]));
+    // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
+    const need = parts.length ? CS.union([...op.shy.map(g => g.project()), ...flanges]) : CS.square(EMPTY.slice(0, 2) as [number, number], true);
+    const b = need.bounds(), r = Math.max(0.5, p.radius - p.wall);
+    // hugging: closed wider until the parts make one outline (then their hull), so two parts apart still get one case
+    const hug = () => [6, 10, 16, 24, 40].map(c => need.offset(c, 'Round').offset(-c, 'Round')).find(c => c.decompose().length === 1) ?? need.hull();
+    // its corners rounded, but never into what a part needs: a rounded corner under a part's corner is wall the case catches on as it lifts off
+    const rect = (b: { min: number[]; max: number[] }) => CS.square([b.max[0] - b.min[0], b.max[1] - b.min[1]]).translate([b.min[0], b.min[1]]).offset(-r, 'Round').offset(r, 'Round');
+    const round = (slide || p.shape === 'box' ? rect(b) : hug().offset(-r, 'Round').offset(r, 'Round')).add(need);
+    // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
+    // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
+    const low = CS.union([...op.grown.map(g => g.project()), ...flanges, ...dead.map(at => CS.circle(0.1, 8).translate(at))]), s = SCREWS[p.screw];
+    const place = (round: CrossSection) => {
+      // a box's corners: where its wall line comes nearest each corner of its bounds, so the boss sits in the rounded corner
+      const line = (round.offset(-into(s, p.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = round.bounds();
+      const corners = p.shape === 'box' ? [[min[0], min[1]], [max[0], max[1]], [max[0], min[1]], [min[0], max[1]]].map(c => line.reduce((a, v) => Math.hypot(v[0] - c[0], v[1] - c[1]) < Math.hypot(a[0] - c[0], a[1] - c[1]) ? v : a)) : [];
+      const spots = p.lid === 'screws' ? screwSpots(round, low, p.screws, s, p.wall, 2 * s.r + 1, corners) : [];   // an ear reaches far enough for a boss to clear a part that fills the case
+      const ear = (at: [number, number]) => CS.hull([CS.circle(into(s, p.wall), 32).translate(at), round.intersect(CS.circle(3 * s.r, 32).translate(at))]);
+      const eared = CS.union([round, ...spots.map(ear)]);
+      return { spots, inner: p.shape === 'box' && spots.length ? rect(eared.bounds()).add(eared) : eared };   // a box takes its ears in: still a box
+    };
+    // a box that took ears in along its sides is wider there, and its corners may now be free: the screws are placed again in that box,
+    // and moved there when they all still fit and the box grows no further (0.1: an ear's arc rounds a few hundredths either way)
+    const first = place(round), again = p.shape === 'box' && first.spots.length ? place(first.inner) : first, wide = (c: CrossSection) => { const { min, max } = c.bounds(); return [...min, ...max]; };
+    const { spots, inner } = again.spots.length >= first.spots.length && wide(again.inner).every((v, i) => Math.abs(v - wide(first.inner)[i]) < 0.1) ? again : first;
+    const mouth = inner.offset(-fit(p.lid === 'press' ? 'press' : 'snug', p.tol), 'Round'), ring = mouth.subtract(mouth.offset(-LIP, 'Round'));
+    return { H, parts, ...op, low, spots, inner, mouth, ring };
+  };
+  let cur = plan();
   for (;;) {
     if (!capped.size) break;
-    const hs = parts.map(q => M.union(piecesOf(m, q).map(g => g.transform(q.matrix as never).minkowskiSum(M.cube(2 * rRim, true)))));
+    const { H, parts, ring } = cur, lipSolid = !slide && lipH > 0 ? ring.extrude(lipH) : cur.none;
+    const hs = parts.map(q => { const pad = hangs(q) ? rRim : CLEAR; return M.union(piecesOf(m, q).map(g => g.transform(q.matrix as never).minkowskiSum(M.cube(2 * pad, true)))); });
     const taken: { fRoom: Manifold; collar: Manifold }[] = [];
     let dropped = false;
     for (const [i, c] of [...capped]) {
       const q = parts[i], b = q.under !== undefined ? bounds(q.points, q.under) : hullOf(m, q).boundingBox();
       const foot = CS.square([b.max[0] - b.min[0] + 2 * fClear, b.max[1] - b.min[1] + 2 * fClear], true).translate([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]);
       const fRoom = M.cylinder(capH, c.df / 2 + fClear, c.df / 2 + fClear, 48).translate([c.cx, c.cy, H - capH]);
+      const fLip = M.cylinder(FLANGE + FLANGE_AIR + 0.8, c.df / 2 + fClear, c.df / 2 + fClear, 48).translate([c.cx, c.cy, H - FLANGE - FLANGE_AIR - 0.8]);
       const colRaw = foot.offset(RIM.wide, 'Miter').add(CS.circle(c.df / 2 + rRim, 48).translate([c.px, c.py])).extrude(capH).transform(q.matrix as never);
       const collar = colRaw.translate([0, 0, H - capH - colRaw.boundingBox().min[2]]);
-      if (H - FLANGE - FLANGE_AIR < lipH + 0.3 || hs.some((h, j) => j !== i && h.intersect(fRoom).volume() > 1e-3) || taken.some(t => t.collar.intersect(fRoom).volume() > 1e-3 || t.fRoom.intersect(collar).volume() > 1e-3)) {
+      if (lipSolid.intersect(fLip).volume() > 1e-3 || hs.some((h, j) => j !== i && h.intersect(fRoom).volume() > 1e-3) || taken.some(t => t.collar.intersect(fRoom).volume() > 1e-3 || t.fRoom.intersect(collar).volume() > 1e-3)) {
         capped.delete(i); dropped = true;
         warn.push(tooDeep(given[i].name, c.under, c.w));
       } else taken.push({ fRoom, collar });
     }
     if (!dropped) break;
-    H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2];
-    parts = hang(m, given, H, capped);
+    cur = plan();
   }
-  const { hulls, grown, opens, shy, rod, threaded, none, tall } = openings(m, parts, p);
+  const { H, parts, hulls, grown, opens, shy, rod, threaded, none, tall, low, spots, inner, mouth, ring } = cur;
   const capHoles = [...capped.values()].map(c => M.cylinder(over + 3, c.d / 2 + fit('snug', p.tol), c.d / 2 + fit('snug', p.tol), 48).translate([c.cx, c.cy, H - 0.5]));
   const ports = [...opens.filter(o => !o.up || !capped.has(parts.indexOf(o.part))).map(o => o.solid), ...capHoles];
-  const flanges = [...capped.values()].map(c => CS.circle(c.df / 2 + fClear, 48).translate([c.cx, c.cy]));
-  // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
-  const need = parts.length ? CS.union([...shy.map(g => g.project()), ...flanges]) : CS.square(EMPTY.slice(0, 2) as [number, number], true);
-  const b = need.bounds(), r = Math.max(0.5, p.radius - p.wall);
-  // hugging: closed wider until the parts make one outline (then their hull), so two parts apart still get one case
-  const hug = () => [6, 10, 16, 24, 40].map(c => need.offset(c, 'Round').offset(-c, 'Round')).find(c => c.decompose().length === 1) ?? need.hull();
-  // its corners rounded, but never into what a part needs: a rounded corner under a part's corner is wall the case catches on as it lifts off
-  const rect = (b: { min: number[]; max: number[] }) => CS.square([b.max[0] - b.min[0], b.max[1] - b.min[1]]).translate([b.min[0], b.min[1]]).offset(-r, 'Round').offset(r, 'Round');
-  const round = (slide || p.shape === 'box' ? rect(b) : hug().offset(-r, 'Round').offset(r, 'Round')).add(need);
-  // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
-  // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
-  const low = CS.union([...grown.map(g => g.project()), ...flanges, ...dead.map(at => CS.circle(0.1, 8).translate(at))]), s = SCREWS[p.screw];
-  const place = (round: CrossSection) => {
-    // a box's corners: where its wall line comes nearest each corner of its bounds, so the boss sits in the rounded corner
-    const line = (round.offset(-into(s, p.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = round.bounds();
-    const corners = p.shape === 'box' ? [[min[0], min[1]], [max[0], max[1]], [max[0], min[1]], [min[0], max[1]]].map(c => line.reduce((a, v) => Math.hypot(v[0] - c[0], v[1] - c[1]) < Math.hypot(a[0] - c[0], a[1] - c[1]) ? v : a)) : [];
-    const spots = p.lid === 'screws' ? screwSpots(round, low, p.screws, s, p.wall, 2 * s.r + 1, corners) : [];   // an ear reaches far enough for a boss to clear a part that fills the case
-    const ear = (at: [number, number]) => CS.hull([CS.circle(into(s, p.wall), 32).translate(at), round.intersect(CS.circle(3 * s.r, 32).translate(at))]);
-    const eared = CS.union([round, ...spots.map(ear)]);
-    return { spots, inner: p.shape === 'box' && spots.length ? rect(eared.bounds()).add(eared) : eared };   // a box takes its ears in: still a box
-  };
-  // a box that took ears in along its sides is wider there, and its corners may now be free: the screws are placed again in that box,
-  // and moved there when they all still fit and the box grows no further (0.1: an ear's arc rounds a few hundredths either way)
-  const first = place(round), again = p.shape === 'box' && first.spots.length ? place(first.inner) : first, wide = (c: CrossSection) => { const { min, max } = c.bounds(); return [...min, ...max]; };
-  const { spots, inner } = again.spots.length >= first.spots.length && wide(again.inner).every((v, i) => Math.abs(v - wide(first.inner)[i]) < 0.1) ? again : first;
   const outer = inner.offset(p.wall, 'Round');
   if (spots.length < p.screws && p.lid === 'screws') warn.push(`Only ${spots.length} of ${p.screws} screws found room.`);
   if (slide && p.shape !== 'box') warn.push('A sliding lid needs straight walls: the case is a rounded box.');
@@ -126,7 +133,6 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     lid = plan.extrude(LID).translate([0, 0, H + f]);
   } else {
     // a shell lifting off a bottom plate: walls and a top as thick as the wall; the plate's lip locates in it
-    const mouth = inner.offset(-fit(p.lid === 'press' ? 'press' : 'snug', p.tol), 'Round'), ring = mouth.subtract(mouth.offset(-LIP, 'Round'));
     if (spots.length && H + p.wall < SCREWS[p.screw].tall + 1.3) warn.push('Too low inside for the screw bosses: raise the headroom or use a lid that snaps in.');
     fixings = spots.map(at => ({ at, ...screw(m, at, p.floor, !!p.insert, SCREWS[p.screw]) }));
     let shell = outer.extrude(H + p.wall).subtract(inner.extrude(H)).add(M.union([none, ...fixings.map(f => f.boss)]));
@@ -155,6 +161,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   warn.push(...held.warn);
   const innerRoom = tall(inner).translate([0, 0, -200]), rimRoom = !slide && capped.size ? tall(inner.offset(0.5, 'Round')).translate([0, 0, -200]).intersect(body.add(innerRoom)) : innerRoom;
   const hold = holders(m, parts, H, p.tol, !slide, innerRoom, M.union([none, ...fixed]), held.held, capped, rimRoom, M.union([none, ...rimOff]));
+  warn.push(...hold.warn);
   body = body.add(M.union([none, ...hold.rims]));
   // a display's window dressed in the top face: a recess round it for a clear pane, or a 45 degree bevel. ponytail: for a part facing up only
   const top = slide ? H + 2 * fit('slide', p.tol) + LID : H + p.wall;

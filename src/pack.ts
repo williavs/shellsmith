@@ -77,3 +77,11 @@ export function mirror({ pos, idx }: Mesh): Mesh {
   for (let k = 0; k < i.length; k += 3) [i[k + 1], i[k + 2]] = [i[k + 2], i[k + 1]];
   return { pos: p, idx: i };
 }
+/** Turn printed button caps upside down (180° about x) with the shaft's top end on z = 0, so the shaft stands on the bed and the flange is near the top. */
+export function flat({ pos, idx }: Mesh): Mesh {
+  let top = -Infinity;
+  for (let k = 2; k < pos.length; k += 3) if (pos[k] > top) top = pos[k];
+  const p = pos.slice();
+  for (let k = 0; k < p.length; k += 3) { p[k + 1] = -p[k + 1]; p[k + 2] = top - p[k + 2]; }
+  return { pos: p, idx };
+}

@@ -50,7 +50,7 @@ export const hang = (m: ManifoldToplevel, parts: Part[], H: number, caps = new M
 /** The holders of the hanging parts: rims on the ceiling (none under a sliding lid: they would stop it) and pillars from the floor.
  *  room: where a holder may stand. off: what it must keep out of (screw bosses, the lip; parts' hulls are added here per part). */
 export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: number, rims: boolean, room: Manifold, off: Manifold, held = new Set<number>(), caps = new Map<number, Cap>(), rimRoom = room, rimOff = off) {
-  const { Manifold: M, CrossSection: CS } = m, out: { rims: Manifold[]; pillars: Manifold[] } = { rims: [], pillars: [] };
+  const { Manifold: M, CrossSection: CS } = m, out: { rims: Manifold[]; pillars: Manifold[]; warn: string[] } = { rims: [], pillars: [], warn: [] };
   const hulls = parts.map(q => hullOf(m, q).transform(q.matrix as never));
   for (const [i, q] of parts.entries()) {
     if (!hangs(q)) continue;
@@ -70,7 +70,11 @@ export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: numb
         const hole = CS.circle(cap.df / 2 + CLEAR + f, 48).translate([cap.px, cap.py]);
         const outer = foot.offset(RIM.wide, 'Miter').add(hole.offset(RIM.wide, 'Round'));
         const raw = outer.subtract(foot).extrude(H + 0.5 - zBot).subtract(hole.extrude(H + 1 - zStep).translate([0, 0, zStep - zBot])).transform(q.matrix as never);
-        out.rims.push(...raw.translate([0, 0, zBot - raw.boundingBox().min[2]]).intersect(rimRoom).subtract(rBlock).decompose().filter(r => r.volume() > 2));
+        const col = raw.translate([0, 0, zBot - raw.boundingBox().min[2]]), kept = col.intersect(rimRoom).subtract(rBlock).decompose().filter(r => r.volume() > 2);
+        out.rims.push(...kept);
+        const bodyCol = col.intersect(room).trimByPlane([0, 0, -1], -zStem);
+        if (bodyCol.volume() > 1 && (!kept.length || M.union(kept).intersect(room).trimByPlane([0, 0, -1], -zStem).volume() < 1))
+          out.warn.push(`${label(q.name)} has no room for the collar that holds it.`);
       } else {
         const ring = foot.offset(RIM.wide, 'Miter').subtract(foot).extrude(deep + 0.5).transform(q.matrix as never);
         // ponytail: the rim's sides are kept wherever they fit (a wall may stand in for one); its depth is from the ceiling down

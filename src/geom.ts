@@ -515,52 +515,42 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const room = tall(mouth.offset(-0.6)), fixed = [...screws.map(f => f.room), W(bodies), body];
   const button = (q: Part) => q.stem !== undefined && q.matrix[10] > 0.999;
   const seats = p.cradle ? parts.flatMap((q, i) => q.loose || button(q) ? [] : seat(m, q.hull!.boundingBox(), mul(plate, q.matrix), room, Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))) : [];
-  // a button or knob standing up through the plate gets a vertical post from the floor to its real underside, so a press pushes against it (mount.ts)
+  // a button or knob standing up through the plate gets a post along its own axis from its real underside down to the floor, so a press pushes against it (mount.ts)
   const postRoom = room.translate([0, 0, -0.5]);
-  // a switch's legs (points below its underside), one hull per leg so the space between them stays open
-  const legsOf = (pts: Float32Array, u: number) => {
-    const cells = new Map<string, V3[]>();
-    for (let k = 0; k < pts.length; k += 3) if (pts[k + 2] < u - 0.05) {
-      const p: V3 = [pts[k], pts[k + 1], pts[k + 2]], key = `${Math.floor(p[0] * 2)},${Math.floor(p[1] * 2)}`;
-      (cells.get(key) ?? (cells.set(key, []), cells.get(key)!)).push(p);
-    }
-    const out: Manifold[] = [], seen = new Set<string>();
-    for (const [k0] of cells) {
-      if (seen.has(k0)) continue;
-      seen.add(k0);
-      const q = [k0], grp: V3[] = [];
-      for (let i = 0; i < q.length; i++) {
-        const [gx, gy] = q[i].split(',').map(Number);
-        grp.push(...cells.get(q[i])!);
-        for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) if (dx * dx + dy * dy <= 5) {
-          const nk = `${gx + dx},${gy + dy}`;
-          if (cells.has(nk) && !seen.has(nk)) { seen.add(nk); q.push(nk); }
-        }
-      }
-      const h = Manifold.hull([...grp, ...grp.map(([x, y]) => [x, y, u] as V3)]);
-      if (!h.isEmpty()) out.push(h);
-    }
-    return out;
-  };
+  const inv = (m: M4): M4 => [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0,
+    -(m[0] * m[12] + m[1] * m[13] + m[2] * m[14]), -(m[4] * m[12] + m[5] * m[13] + m[6] * m[14]), -(m[8] * m[12] + m[9] * m[13] + m[10] * m[14]), 1];
   const props = parts.flatMap((q, i) => {
     if (!button(q)) return [];
-    const T = mul(plate, q.matrix), u = q.under ?? q.hull!.boundingBox().min[2];
-    if (T[10] < 0.5) return [];
-    const b = bounds(q.points, u), r = Math.min(PILLAR, (Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1]) - 1) / 2);
-    const w = pt(T, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, u), un = [T[8], T[9], T[10]];
-    if (r <= 0.2) return [];
     const noPost = `${label(q.name)} has no room for a post under it, so a press would push it in: move it clear of what is below it.`;
-    if (w[2] - GAP / un[2] <= 1) { warn.push(noPost); return []; }
-    const s = Manifold.cylinder(w[2] + 2 * r + 2, r, r, 24).translate([w[0], w[1], -0.5]).trimByPlane([-un[0], -un[1], -un[2]], GAP - dot(w, un));
-    const legs = legsOf(q.points, u).map(h => h.transform(T as never));
-    const base = s.intersect(postRoom).subtract(Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]));
-    const kept = legs.length ? base.subtract(Manifold.union(legs)) : base;
-    const legCut = legs.length > 0 && base.volume() - kept.volume() > 1e-3;
-    const topDisc = s.trimByPlane([un[0], un[1], un[2]], dot(w, un) - GAP - 1);
-    if (!legCut && kept.decompose().length === 1 && kept.boundingBox().min[2] < 0.1 && kept.volume() > 0.8 * s.volume() && kept.intersect(topDisc).volume() >= 0.8 * topDisc.volume()) return [kept];
-    // over the case's own wall or skin, the case is what it presses against: a disc 1 mm deep under its middle, mostly case
-    const disc = Manifold.cylinder(1, r, r, 24).translate([w[0], w[1], w[2] - GAP - 1]);
-    if (!legCut && disc.intersect(body).volume() > 0.5 * disc.volume()) return [];
+    const T = mul(plate, q.matrix), u = q.under ?? q.hull!.boundingBox().min[2];
+    if (T[10] < 0.5) { warn.push(noPost); return []; }
+    const b = bounds(q.points, u), r = Math.min(PILLAR, (Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1]) - 1) / 2);
+    const mx = (b.min[0] + b.max[0]) / 2, my = (b.min[1] + b.max[1]) / 2, w = pt(T, mx, my, u), un = [T[8], T[9], T[10]];
+    if (r <= 0.2 || w[2] - GAP / un[2] <= 1) { warn.push(noPost); return []; }
+    // a post from 0.5 into the bottom plate up to GAP under the underside, along the button's own axis (clear of its legs on a tented board),
+    // or else straight up (near a tented case's wall the axis runs off the plate). Taken when its biggest piece stands on the plate and is
+    // at least 0.6 of a whole post's section all the way up; the ends, cut slant by the plate and the underside, are left out of that
+    const full = Math.PI * r * r, tan = Math.sqrt(Math.max(0, 1 - un[2] * un[2])) / un[2];
+    const post = (F: number[]) => {
+      const len = (w[2] + r + 2) / F[10] + 1;
+      const s = Manifold.cylinder(len, r, r, 24).translate([0, 0, -len]).transform(F as never).trimByPlane([0, 0, 1], -0.5).trimByPlane([-un[0], -un[1], -un[2]], GAP - dot(w, un));
+      const k = s.intersect(postRoom).subtract(Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)])).decompose().sort((a, c) => c.volume() - a.volume())[0];
+      if (!k || k.boundingBox().min[2] > 0.1 || k.slice(0).area() < 0.6 * full) return;
+      const local = k.transform(inv(F) as never), { min, max } = local.boundingBox();
+      if (max[2] < -GAP / un[2] - 0.2) return;                      // it stops short of the underside: something stands under the button
+      for (let z = max[2] - r * tan - 0.05; z > min[2] + r * tan + 0.05; z -= 1) if (local.slice(z).area() < 0.6 * full) return;
+      return k;
+    };
+    // straight up only where it keeps clear of the button's own legs: at each leg point's depth under the underside the post has slid
+    // that depth x tan off the button's axis, and it stays 0.2 short of every one (a straight leg is a run between two such points)
+    const legs = Array.from({ length: q.points.length / 3 }, (_, k) => q.points.slice(3 * k, 3 * k + 3)).filter(v => v[2] < u - 0.01);
+    const upright = legs.every(v => Math.hypot(v[0] - mx, v[1] - my) - r - (u - v[2]) * tan > 0.2);
+    const kept = post([T[0], T[1], T[2], 0, T[4], T[5], T[6], 0, T[8], T[9], T[10], 0, w[0], w[1], w[2], 1]) ?? (upright ? post([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, w[0], w[1], w[2], 1]) : undefined);
+    if (kept) return [kept];
+    // over the case's own wall or skin, the case is what it presses against: a disc 1 mm deep under its middle, mostly case, and within GAP + 0.2 of the underside
+    const disc = Manifold.cylinder(1, r, r, 24).translate([mx, my, u - GAP - 1]).transform(T as never);
+    const near = Manifold.cylinder(GAP + 0.2, r, r, 24).translate([mx, my, u - GAP - 0.2]).transform(T as never);
+    if (disc.intersect(body).volume() > 0.5 * disc.volume() && near.intersect(body).volume() > 1e-3) return [];
     warn.push(noPost);
     return [];
   });

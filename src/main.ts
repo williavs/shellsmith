@@ -10,7 +10,7 @@ import { ask, onBuilt, onCoupon, rebuild, undo } from './build';
 import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
-import { bom, check, csv, mirror, threeMf, type Check } from './pack';
+import { bom, check, csv, flat, mirror, threeMf, type Check } from './pack';
 import { $, S, fromLink, parts, saved, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
@@ -253,14 +253,6 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-stl]')) b.on
 // the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 placed the pins are filled in; otherwise they are left for you
 $('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, parts.some(q => q.name.includes('KB2040')), whole()), null, 2)).buffer as ArrayBuffer, 'shellsmith_info.json'); };
 $('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys)).buffer as ArrayBuffer, 'shellsmith_transform.dtsi'); };
-/** Lay a mesh's lowest point on z = 0, so printed button caps sit flange-down on the bed with no support. */
-const flat = (m: Mesh): Mesh => {
-  let z = Infinity;
-  for (let i = 2; i < m.pos.length; i += 3) if (m.pos[i] < z) z = m.pos[i];
-  const pos = m.pos.slice();
-  for (let i = 2; i < pos.length; i += 3) pos[i] -= z;
-  return { pos, idx: m.idx };
-};
 // every printed piece of this design, named for the download: both halves' cases and bottoms (the left mirrored), the tenting base and stand
 function pieces(): { name: string; mesh: Mesh; left?: boolean }[] {
   if (!S.last) return [];
