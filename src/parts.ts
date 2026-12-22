@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { label, type Bit } from './geom';
 import { forget, onBuilt, rebuild } from './build';
 import { $, S, first, parts, saved, waiting, type Placed, type Spot } from './state';
-import { bitsOf, covers, glassOf, headersOf, holesOf, run, wants, withoutSolids, type Solid } from './kind';
+import { bitsOf, covers, glassOf, headersOf, holesOf, lowFaces, run, wants, withoutSolids, type Solid } from './kind';
 import { OUT, arrange, inKeys, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate } from './view';
@@ -101,20 +101,9 @@ function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: n
     holes: holesOf(geo),
     bits: found?.bits.length ? found.bits : undefined,
     under,
-    low: stem !== undefined && under !== undefined ? lowFaces(geo, under) : undefined,
+    low: stem !== undefined && under !== undefined ? lowFaces(geo.attributes.position.array, geo.index?.array, under) : undefined,
   };
 }
-/** The faces of a button that reach under its underside (its legs and pegs), as loose triangles in its own frame, cut off level with the
- *  underside: what a post up to the underside has to keep out of (geom.ts) */
-function lowFaces(geo: THREE.BufferGeometry, under: number) {
-  const v = geo.attributes.position.array, ix = geo.index?.array, n = ix ? ix.length : v.length / 3, out: number[] = [];
-  for (let t = 0; t < n; t += 3) {
-    const c = [0, 1, 2].map(k => 3 * (ix ? ix[t + k] : t + k));
-    if (c.some(i => v[i + 2] < under - 0.01)) for (const i of c) out.push(v[i], v[i + 1], Math.min(v[i + 2], under));
-  }
-  return new Float32Array(out);
-}
-
 /** Rebuild a placed part's geometry with or without its pin-header solids, keeping its position and frame intact. */
 const bitKey = (b: Bit) => `${b.kind}:${b.wall ?? ''}:${b.plan.map(v => v.toFixed(0)).join()}`;
 export function setHeaders(q: Placed, on: boolean) {

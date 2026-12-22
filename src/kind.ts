@@ -549,3 +549,20 @@ export function covers(o: { mesh: THREE.Mesh }, b: { mesh: THREE.Mesh; points: F
   const oInB = new THREE.Box3().setFromPoints(box8([og.min.x, og.min.y, og.min.z], [og.max.x, og.max.y, og.max.z]).map(v => v.applyMatrix4(o.mesh.matrix).applyMatrix4(invB)));
   return oInB.max.x > s.min[0] && oInB.min.x < s.max[0] && oInB.max.y > s.min[1] && oInB.min.y < s.max[1];
 }
+
+/** The faces of a button that reach under its underside (its legs and pegs), as loose triangles in its own frame, each cut off at the
+ *  underside: what a post up to the underside has to keep out of (geom.ts). A face that crosses the underside is cut where it crosses. */
+export function lowFaces(v: ArrayLike<number>, ix: ArrayLike<number> | undefined, under: number) {
+  const n = ix ? ix.length : v.length / 3, out: number[] = [];
+  for (let t = 0; t < n; t += 3) {
+    const c = [0, 1, 2].map(k => { const i = 3 * (ix ? ix[t + k] : t + k); return [v[i], v[i + 1], v[i + 2]]; });
+    if (!c.some(a => a[2] < under - 0.01)) continue;
+    // the part of it at or under the underside: each corner that is, and the point on each edge that crosses
+    const kept = c.flatMap((a, k) => {
+      const b = c[(k + 1) % 3], f = (under - a[2]) / (b[2] - a[2]);
+      return [...(a[2] <= under ? [a] : []), ...((a[2] <= under) !== (b[2] <= under) ? [[a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), under]] : [])];
+    });
+    for (let k = 1; k + 1 < kept.length; k++) out.push(...kept[0], ...kept[k], ...kept[k + 1]);
+  }
+  return new Float32Array(out);
+}

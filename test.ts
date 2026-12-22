@@ -13,7 +13,7 @@ import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
-import { SOCKET_NAMES, bitsOf, covers, socketByShape, headersOf, holesOf, wants, withoutSolids, type Solid } from './src/kind.ts';
+import { SOCKET_NAMES, bitsOf, covers, socketByShape, headersOf, holesOf, lowFaces, wants, withoutSolids, type Solid } from './src/kind.ts';
 import { limits } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -44,9 +44,9 @@ const m = await Module(); m.setup(); track(m);
 const cube = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
 const tact6 = (tall: number) => new Float32Array([...cube(-3, 3, -3, 3, 0, 3.6), ...cube(-2.5, 2.5, -2.5, 2.5, 4.1, 4.1), ...cube(-1.75, 1.75, -1.75, 1.75, 4.1, tall),
   ...[-1, 1].flatMap(x => [-1, 1].flatMap(y => [...cube(x * 3, x * 3.59, y * 1.9, y * 2.6, -3.5, -0.46), ...cube(x * 3, x * 3.3, y * 1.9, y * 2.6, -0.46, 1.5)]))]);
-// a button's faces under its underside (parts.ts lowFaces makes them from its mesh): here its leg boxes' twelve triangles each, cut off at the underside
+// a button's faces under its underside (kind.ts lowFaces, from its mesh): here from its leg boxes' twelve triangles each
 const hexTris = (c: number[][]) => [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]].flatMap(([a, b, d, e]) => [a, b, d, a, d, e].flatMap(k => c[k]));
-const lowOf = (boxes: number[][], under = 0) => new Float32Array(boxes.flatMap(([x0, x1, y0, y1, z0, z1]) => hexTris(Array.from({ length: 8 }, (_, k) => [k & 1 ? x1 : x0, k & 2 ? y1 : y0, Math.min(k & 4 ? z1 : z0, under)]))));
+const lowOf = (boxes: number[][], under = 0) => lowFaces(boxes.flatMap(([x0, x1, y0, y1, z0, z1]) => hexTris(Array.from({ length: 8 }, (_, k) => [k & 1 ? x1 : x0, k & 2 ? y1 : y0, k & 4 ? z1 : z0]))), undefined, under);
 const tact6Legs = [-1, 1].flatMap(x => [-1, 1].flatMap(y => [[x * 3, x * 3.59, y * 1.9, y * 2.6, -3.5, -0.46], [x * 3, x * 3.3, y * 1.9, y * 2.6, -0.46, 1.5]]));
 // a button is held by its body, not its legs: one post up to its underside between the legs, a collar round the body. A post at each
 // corner once ran up the hull to the leg tips, and a press pushed the switch down on its pins
@@ -468,17 +468,22 @@ const holed = check('with a sound hole and a light', DEFAULTS, [{ ...part, hull:
   // fourth review: the legs are the button's own faces, so flat tabs 1.6 and 2 mm wide and legs that splay outward are kept out of as they
   // are (known by their corner points alone, a wide tab was left hollow and a splayed leg stood straight); and a button just behind the
   // wall's notch, 87 % of its column clear, has its post, which may stand in the plate's lip
-  const flatBody = [...cube(-3, 3, -3, 3, 0, 3.6), ...cube(-1.75, 1.75, -1.75, 1.75, 3.6, 5)], M20 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, top + 20, -4.5, 1];
-  const splay = [-1, 1].map(x => Array.from({ length: 8 }, (_, k) => [x * ((k & 4 ? 1 : 3) + (k & 1 ? 0.4 : 0)), k & 2 ? 0.35 : -0.35, k & 4 ? 0 : -3.5]));
+  const flatBody = [...cube(-3, 3, -3, 3, 0, 3.6), ...cube(-1.75, 1.75, -1.75, 1.75, 3.6, 5)], M20a = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, top + 20, -4.5, 1];
+  // (fifth review: and legs that cross the underside on the slant, out or in, are cut where they cross it, not pushed straight down to it)
+  const slant = (hi: number, lo: number, zHi: number) => [-1, 1].map(x => Array.from({ length: 8 }, (_, k) => [x * ((k & 4 ? hi : lo) + (k & 1 ? 0.4 : 0)), k & 2 ? 0.35 : -0.35, k & 4 ? zHi : -3.5]));
+  const hulled = (c: number[][][]) => m.Manifold.union(c.map(h => m.Manifold.hull(h as [number, number, number][]))).trimByPlane([0, 0, -1], 0);
+  const M20r = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, top + 20, -4.5, 1];
   for (const [what, tris, solid] of [...[0.8, 1].map(h => [[-3.2, -2.8, -h, h, -3.5, 0], [2.8, 3.2, -h, h, -3.5, 0]]).map(l => [`tabs ${2 * l[0][3]} mm wide`, lowOf(l), legBoxes(l)]),
-    ['legs splayed outward', new Float32Array(splay.flatMap(hexTris)), m.Manifold.union(splay.map(c => m.Manifold.hull(c as [number, number, number][])))]] as [string, Float32Array, typeof r.base][])
-    for (const tent of [0, 14, 25, 35, 40]) {
+    ...([['legs splayed outward', slant(1, 3, 0)], ['legs splayed outward across the underside', slant(1, 3, 1.5)], ['legs splayed inward across the underside', slant(3, 1, 1.5)]] as [string, number[][][]][]).map(([n, c]) => [n, lowFaces(c.flatMap(hexTris), undefined, 0), hulled(c)])] as [string, Float32Array, typeof r.base][])
+    for (const tent of [0, 14, 25, 35, 40, 50]) for (const M20 of [M20a, M20r]) {
+      const from = mark();                                                         // 60 builds: each one's solids are freed, or the heap runs out further on
       const rr = build(m, { ...DEFAULTS, tent, tilt: 0 }, [{ id: 24, name: 'tabbed', points: new Float32Array(flatBody), low: tris, stem: 3.6, under: 0, matrix: M20 }]);
       const hit = rr.base.intersect(solid.transform(M20 as never).transform(rr.plate as never)).volume();
       assert.ok(hit < 1e-3, `tent ${tent}, ${what}: the post is ${hit.toFixed(3)} mm3 into them`);
       const P = rr.plate, at = [0, 1, 2].map(a => P[a] * M20[12] + P[4 + a] * M20[13] + P[8 + a] * M20[14] + P[12 + a]);   // straight down from the underside's middle: the post is upright, the button is not
       const post = m.Manifold.cylinder(1, 1.6, 1.6, 48).translate([at[0], at[1], at[2] - 3]).intersect(rr.base).volume();   // a mm of the column, 2 to 3 under the underside: 0.6 of it is a post
       assert.ok(post > 4.4 || rr.warn.some(w => /no room for a post/.test(w)), `tent ${tent}, ${what}: neither post nor warning (${post.toFixed(2)} mm3 of 8.04)`);
+      release(from);
     }
   const notch = build(m, { ...DEFAULTS, tent: 14, tilt: 0 }, [{ ...btn, hull: undefined, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -13, top + 15, -4.5, 1] }]);
   assert.deepEqual(notch.warn, [], 'a button just behind the wall, most of its column clear');
