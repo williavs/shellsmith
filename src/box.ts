@@ -18,7 +18,7 @@ const LIP = 1.5, BEAD = 0.4, GROOVE = 1.2, LID = 2, EMPTY = [80, 50, 20], PANE =
 // a cut can leave a boss standing apart from the case (an opening through the wall beside it): `dead` are the places that happened, which the next try keeps off
 export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   const dead: [number, number][] = [];
-  for (;;) { const { loose, ...r } = enclose(m, p, given, dead); if (!loose.length) return r; dead.push(...loose); }
+  for (let tries = 1; ; tries++) { const { loose, ...r } = enclose(m, p, given, dead); if (!loose.length || tries === 4) return r; dead.push(...loose); }   // ponytail: 4 builds at most; past that the case says it is in pieces
 }
 
 function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, number][]) {
