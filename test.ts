@@ -64,6 +64,12 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
       -10.31231689453125, -14.9002103805542, 3.200000047683716, -16.112228393554688, 14.999937057495117, -2.309802293777466, 14.88779067993164, 15.000062942504883, -0.5000004768371582]) }]);
   assert.deepEqual(r.warn, []);   // the plate keeps its biggest piece whatever happens: the warning is what says it split
   console.log('ok  the wall under a socket on the plate stands on the floor: one bottom plate'); }
+// three sockets side by side on one wall (an RS-232 level shifter's): the wall under the middle one is cut away on both sides, and a screw boss standing there
+// was left on a sill of its own, a second piece. The case keeps its screws off any spot a cut would leave apart
+{ const r = box(m, { ...DEFAULTS, mode: 'box' }, [{ id: 1, name: 'three sockets', port: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -16.604, 10.176, 1],
+    points: new Float32Array([-15.875, -16.604, -8.176, -15.875, 16.604, -8.176, 15.875, -16.604, -8.176, 15.875, 16.604, -8.176, -15.875, -16.604, 8.176, -15.875, 16.604, 8.176, 15.875, -16.604, 8.176, 15.875, 16.604, 8.176]), bits: [{kind: 'socket', plan: [-15.156, 8.733, -9.844, 8.733, -9.844, 15.604, -15.156, 15.604], lo: -0.399, hi: 4.201, wall: -2, past: 2.87, on: true}, {kind: 'socket', plan: [-7.834, 8.733, 7.834, 8.733, 7.834, 16.604, -7.834, 16.604], lo: -2.049, hi: 5.851, wall: -2, past: 3.87, on: true}, {kind: 'socket', plan: [9.844, 8.733, 15.156, 8.733, 15.156, 15.604, 9.844, 15.604], lo: -0.399, hi: 4.201, wall: -2, past: 2.87, on: true}] }]);
+  assert.deepEqual(r.warn, []);
+  console.log('ok  a screw boss a socket\'s cut would leave apart is moved: one case'); }
 // a socket on a board stacked under a bigger one (a Feather under an e-ink wing): the wall forms at the bigger board, 14 mm past the socket.
 // A USB-C plug's grip (12.35 x 6.5 at most, USB-C spec) has to reach the socket's face all the same: nothing of the case in its way
 { const slab = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));

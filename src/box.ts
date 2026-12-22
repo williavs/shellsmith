@@ -15,7 +15,13 @@ export const SHAPES = { hug: 'Hugs the parts', box: 'Rounded box' };
 export const LIDS = { screws: 'Bottom plate, screwed on', snap: 'Bottom plate, snaps in', press: 'Bottom plate, pressed in', slide: 'Lid slides in on top' };
 const LIP = 1.5, BEAD = 0.4, GROOVE = 1.2, LID = 2, EMPTY = [80, 50, 20], PANE = 1.2, BEVEL = 1.6;   // ...; the clear pane's recess (a 1 mm pane); the bevel's depth   // locating lip wall; snap bead; slide groove depth into the wall and lid thickness; the box shown with no parts
 
+// a cut can leave a boss standing apart from the case (an opening through the wall beside it): `dead` are the places that happened, which the next try keeps off
 export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
+  const dead: [number, number][] = [];
+  for (;;) { const { loose, ...r } = enclose(m, p, given, dead); if (!loose.length) return r; dead.push(...loose); }
+}
+
+function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, number][]) {
   const { Manifold: M, CrossSection: CS } = m, warn: string[] = [], slide = p.lid === 'slide';
   // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
   const H = given.length ? ceiling(m, given, p.headroom) : EMPTY[2], parts = hang(m, given, H);
@@ -38,7 +44,7 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
   const round = (slide || p.shape === 'box' ? rect(b) : hug().offset(-r, 'Round').offset(r, 'Round')).add(need);
   // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
   // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
-  const low = CS.union(grown.map(g => g.project())), s = SCREWS[p.screw];
+  const low = CS.union([...grown.map(g => g.project()), ...dead.map(at => CS.circle(0.1, 8).translate(at))]), s = SCREWS[p.screw];
   const place = (round: CrossSection) => {
     // a box's corners: where its wall line comes nearest each corner of its bounds, so the boss sits in the rounded corner
     const line = (round.offset(-into(s, p.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = round.bounds();
@@ -137,9 +143,10 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
     if (lumps.slice(1).some(l => l.volume() > 0.01 * lumps[0].volume())) warn.push(`The ${what} came out as ${lumps.length} pieces.`);
     return lumps[0];
   };
+  const apart = body.decompose().sort((a, c) => c.volume() - a.volume()).slice(1), loose = fixings.filter(f => apart.some(l => l.intersect(f.boss).volume() > 0.01)).map(f => f.at as [number, number]);
   body = one(body, 'case'); lid = one(lid, slide ? 'lid' : 'bottom plate');
   parts.forEach((q, i) => { if (hulls[i].boundingBox().min[2] < -0.01) warn.push(`${label(q.name)} is below the floor.`); });
   const bb = body.boundingBox(), I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
-  return { body: mesh(body, warn), bottom: mesh(lid, warn), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
+  return { loose, body: mesh(body, warn), bottom: mesh(lid, warn), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
 }
