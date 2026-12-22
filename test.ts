@@ -86,11 +86,24 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
   const hit = plug.intersect(r.solid).volume();
   assert.ok(hit < 1e-3, `a USB-C plug cannot reach a socket 14 mm inside the wall: ${hit.toFixed(1)} mm³ of case in its way`);
   console.log('ok  a socket set back behind a bigger board gets a pocket its plug reaches through'); }
-// a button too short to push is said, by how far a finger reaches into its hole: a 4.3 mm switch's plunger ends under a 2.4 mm top, an 8 mm one stands over it
-{ const sw = (tall: number): Part => ({ id: 1, name: `switch ${tall}`, points: tact6(tall), stem: 4.1, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] });
-  const said = (tall: number) => box(m, { ...DEFAULTS, mode: 'box' }, [sw(tall)]).warn.some(w => /too deep for a finger/.test(w));
-  assert.ok(said(4.3) && !said(8), `a 4.3 mm switch said: ${said(4.3)}, an 8 mm one: ${said(8)}`);
-  console.log('ok  a button too short to push is said, a tall one is not'); }
+// a button too short to push gets a printed cap instead of a warning (unless its flange has no room); a tall one stands out on its own
+{ const sw = (tall: number, id = 1, x = 0): Part => ({ id, name: `switch ${tall}`, points: tact6(tall), stem: 4.1, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 3, 1] });
+  const r = box(m, { ...DEFAULTS, mode: 'box' }, [sw(4.3)]);
+  assert.ok(!r.warn.some(w => /too deep/.test(w)), `capped 4.3 mm switch still warned: ${r.warn}`);
+  assert.ok(r.caps && r.caps.idx.length > 0, 'no caps mesh for a 4.3 mm switch');
+  const cap = new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: r.caps.pos, triVerts: r.caps.idx }));
+  const proud = cap.boundingBox().max[2] - r.solid.boundingBox().max[2];
+  assert.ok(Math.abs(proud - 1) <= 0.2, `cap stands ${proud.toFixed(2)} mm over the outside top, not 1 mm (±0.2)`);
+  assert.ok(cap.intersect(r.solid).volume() < 1e-3, `cap intersects the case body (${cap.intersect(r.solid).volume().toFixed(3)} mm³)`);
+  const btn = hullOf(m, r.parts[0]).transform(r.parts[0].matrix as never);
+  assert.ok(cap.intersect(btn).volume() < 1e-3, `cap intersects the button (${cap.intersect(btn).volume().toFixed(3)} mm³)`);
+  assert.ok(m.Manifold.cube([1, 1, 1], true).translate([0, 0, r.parts[0].matrix[14] - 0.6]).intersect(r.base).volume() > 0.9, 'lowered button lost its post');
+  assert.ok(m.Manifold.cube([0.8, 0.8, 2], true).translate([4.2, 0, r.parts[0].matrix[14] + 2.5]).intersect(r.solid).volume() > 0.5, 'lowered button lost its collar');
+  const tall = box(m, { ...DEFAULTS, mode: 'box' }, [sw(8)]);
+  assert.ok(!tall.caps && !tall.warn.some(w => /too deep/.test(w)), 'an 8 mm switch got a cap or a too-deep warning');
+  const crowded = box(m, { ...DEFAULTS, mode: 'box' }, [sw(4.3, 1, 0), sw(4.3, 2, 7)]);
+  assert.ok(!crowded.caps && crowded.warn.some(w => /too deep for a finger/.test(w)), 'two switches with no room for flanges did not warn');
+  console.log('ok  a short tactile button gets a printed cap standing 1 mm proud, clear of case and switch; a tall one gets none, a crowded one still warns'); }
 // a box's screws go in its corners when the corners are free: a board that fills the box pushes the bosses out into ears along its sides,
 // the box takes the ears in, and that leaves its corners free (they once stayed mid-wall)
 { const corners = (w: number, l: number, h: number) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [0, h].flatMap(z => [x * w / 2, y * l / 2, z])));

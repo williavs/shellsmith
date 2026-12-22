@@ -253,11 +253,19 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-stl]')) b.on
 // the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 placed the pins are filled in; otherwise they are left for you
 $('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, parts.some(q => q.name.includes('KB2040')), whole()), null, 2)).buffer as ArrayBuffer, 'shellsmith_info.json'); };
 $('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys)).buffer as ArrayBuffer, 'shellsmith_transform.dtsi'); };
+/** Lay a mesh's lowest point on z = 0, so printed button caps sit flange-down on the bed with no support. */
+const flat = (m: Mesh): Mesh => {
+  let z = Infinity;
+  for (let i = 2; i < m.pos.length; i += 3) if (m.pos[i] < z) z = m.pos[i];
+  const pos = m.pos.slice();
+  for (let i = 2; i < pos.length; i += 3) pos[i] -= z;
+  return { pos, idx: m.idx };
+};
 // every printed piece of this design, named for the download: both halves' cases and bottoms (the left mirrored), the tenting base and stand
 function pieces(): { name: string; mesh: Mesh; left?: boolean }[] {
   if (!S.last) return [];
   const L = S.last.left ?? S.last, one = whole();
-  if (S.p.mode === 'box') return [{ name: 'case', mesh: S.last.body }, { name: S.p.lid === 'slide' ? 'lid' : 'bottom', mesh: S.last.bottom }];
+  if (S.p.mode === 'box') return [{ name: 'case', mesh: S.last.body }, { name: S.p.lid === 'slide' ? 'lid' : 'bottom', mesh: S.last.bottom }, ...(S.last.caps ? [{ name: 'button_caps', mesh: flat(S.last.caps) }] : [])];
   return [
     ...(one ? [{ name: 'case', mesh: S.last.body }, { name: 'bottom', mesh: S.last.bottom }] : [{ name: 'case_right', mesh: S.last.body }, { name: 'case_left', mesh: L.body, left: true }, { name: 'bottom_right', mesh: S.last.bottom }, { name: 'bottom_left', mesh: L.bottom, left: true }]),
     ...(S.last.tentBase ? [{ name: one ? 'tent_base' : 'tent_base_right', mesh: S.last.tentBase }, ...(one ? [] : [{ name: 'tent_base_left', mesh: L.tentBase ?? S.last.tentBase, left: true }]), { name: one ? 'stand_and_pins' : 'stand_and_pins_print_two', mesh: S.last.stand! }] : []),
@@ -293,7 +301,7 @@ $('#bomCsv').onclick = async () => save(text(csv(await billed())).buffer as Arra
 async function assembly() {
   const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
   const g = new THREE.Group(), mesh = (m: Mesh, color: number, name: string) => Object.assign(new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(m.pos, 3)).setIndex(new THREE.BufferAttribute(m.idx, 1)), new THREE.MeshStandardMaterial({ color, roughness: 0.6 })), { name });
-  for (const p of pieces()) { const m = mesh(p.mesh, p.name === 'case' ? themed('--case') : themed('--bottom'), p.name); m.geometry.computeVertexNormals(); g.add(m); }
+  for (const p of pieces()) { const m = mesh(p.name === 'button_caps' ? S.last!.caps! : p.mesh, p.name === 'case' ? themed('--case') : p.name === 'button_caps' ? themed('--accent-deep') : themed('--bottom'), p.name); m.geometry.computeVertexNormals(); g.add(m); }
   for (const q of parts) { q.mesh.updateMatrix(); const m = new THREE.Mesh(q.mesh.geometry, q.mesh.material); m.name = q.name; m.applyMatrix4(q.mesh.matrix); g.add(m); }
   g.rotation.x = -Math.PI / 2;                                                     // glTF is y-up; the design is z-up
   return await new GLTFExporter().parseAsync(g, { binary: true }) as ArrayBuffer;

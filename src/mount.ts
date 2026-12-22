@@ -12,7 +12,8 @@ import { SCREWS, within } from './screws.ts';
 const OUT = [-2, -3, -7, -8];                                                    // openings out through a wall (spot.ts OUT)
 
 const RIM = { wide: 1.2, deep: 1.5 }, UNDER = 1;
-export const PILLAR = 1.6, GAP = 0.1;                                            // pillar radius; air a holder leaves
+export const PILLAR = 1.6, GAP = 0.1, FLANGE = 1, FLANGE_AIR = 0.3;             // pillar radius; air a holder leaves; button cap flange thickness and air under ceiling
+export type Cap = { d: number; df: number; px: number; py: number; cx: number; cy: number; tip: number; w: number; under: number };
 
 /** The box of its points at or over z (its own frame): a button's body, without the legs under it */
 export function bounds(p: Float32Array, z: number) {
@@ -27,35 +28,54 @@ const body = (m: ManifoldToplevel, q: Part) => { const b = hullOf(m, q).bounding
 const footprint = (m: ManifoldToplevel, q: Part) => hullOf(m, q).transform(q.matrix as never).project();
 
 /** The inside height: over every standing part by `headroom`, and tall enough for each hanging part above whatever stands under it. */
-export function ceiling(m: ManifoldToplevel, parts: Part[], headroom: number) {
+export function ceiling(m: ManifoldToplevel, parts: Part[], headroom: number, caps = new Map<number, Cap>()) {
   const standing = parts.filter(q => !hangs(q)), top = (q: Part) => hullOf(m, q).transform(q.matrix as never).boundingBox().max[2];
-  return Math.max(0, ...standing.map(q => top(q) + CLEAR + headroom), ...parts.filter(hangs).map(q => {
-    const { lo, hi } = body(m, q), under = standing.filter(s => footprint(m, s).intersect(footprint(m, q)).area() > 0.5);
-    return hi - lo + Math.max(PILLAR * 2, ...under.map(s => top(s) + UNDER));             // room for its pillars, or over what stands under it
+  return Math.max(0, ...standing.map(q => top(q) + CLEAR + headroom), ...parts.flatMap((q, i) => {
+    if (!hangs(q)) return [];
+    const { lo, hi } = body(m, q), c = caps.get(i), up = c ? c.tip + FLANGE + FLANGE_AIR : hi;
+    const under = standing.filter(s => footprint(m, s).intersect(footprint(m, q)).area() > 0.5);
+    return [up - lo + Math.max(PILLAR * 2, ...under.map(s => top(s) + UNDER))];            // room for its pillars, or over what stands under it
   }));
 }
 
-/** The parts as they sit in a case `H` tall inside: each hanging one moved up so its body's top is in its pocket, GAP short of the roof. */
-export const hang = (m: ManifoldToplevel, parts: Part[], H: number) =>
-  parts.map(q => hangs(q) ? { ...q, matrix: q.matrix.map((v, i) => i === 14 ? H + CLEAR - GAP - body(m, q).hi : v) } : q);
+/** The parts as they sit in a case `H` tall inside: each hanging one moved up so its body's top is in its pocket, GAP short of the roof
+ *  (or lower for a capped button, so its cap's flange fits between its plunger tip and the ceiling). */
+export const hang = (m: ManifoldToplevel, parts: Part[], H: number, caps = new Map<number, Cap>()) =>
+  parts.map((q, i) => {
+    if (!hangs(q)) return q;
+    const c = caps.get(i), z = c ? H - FLANGE - FLANGE_AIR - c.tip : H + CLEAR - GAP - body(m, q).hi;
+    return { ...q, matrix: q.matrix.map((v, k) => k === 14 ? z : v) };
+  });
 
 /** The holders of the hanging parts: rims on the ceiling (none under a sliding lid: they would stop it) and pillars from the floor.
- *  room: where a holder may stand. off: what it must keep out of (the parts themselves, screw bosses, the lip). */
-export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: number, rims: boolean, room: Manifold, off: Manifold, held = new Set<number>()) {
+ *  room: where a holder may stand. off: what it must keep out of (screw bosses, the lip; parts' hulls are added here per part). */
+export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: number, rims: boolean, room: Manifold, off: Manifold, held = new Set<number>(), caps = new Map<number, Cap>(), rimRoom = room, rimOff = off) {
   const { Manifold: M, CrossSection: CS } = m, out: { rims: Manifold[]; pillars: Manifold[] } = { rims: [], pillars: [] };
-  const whole = (s: Manifold) => { const kept = s.intersect(room).subtract(off); return kept.volume() > 0.97 * s.volume() ? [kept] : []; };
+  const hulls = parts.map(q => hullOf(m, q).transform(q.matrix as never));
   for (const [i, q] of parts.entries()) {
     if (!hangs(q)) continue;
-    const hull = hullOf(m, q).transform(q.matrix as never), f = fit('snug', tol);
+    const hull = hulls[i], f = fit('snug', tol), cap = caps.get(i);
     // a button or knob is held by its body: a collar round it as deep as the body (to 3 mm), and one post up to its real underside in the
     // middle (between its legs), so a press cannot push it back in. Its body is what stands over that underside, not its legs
     const button = q.stem !== undefined && q.under !== undefined, b = button ? bounds(q.points, q.under!) : hullOf(m, q).boundingBox();
+    const others = [...hulls.filter((_, j) => j !== i), ...(button ? [] : [hull])];
+    const block = M.union([off, ...others]), rBlock = rimOff === off ? block : M.union([rimOff, ...others]);
+    const whole = (s: Manifold) => { const kept = s.intersect(room).subtract(block); return kept.volume() > 0.97 * s.volume() ? [kept] : []; };
     const deep = button ? Math.min(3, q.stem! - q.under!) : RIM.deep;
     if (rims) {
       const foot = CS.square([b.max[0] - b.min[0] + 2 * (CLEAR + f), b.max[1] - b.min[1] + 2 * (CLEAR + f)], true).translate([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]);
-      const ring = foot.offset(RIM.wide, 'Miter').subtract(foot).extrude(deep + 0.5).transform(q.matrix as never);
-      // ponytail: the rim's sides are kept wherever they fit (a wall may stand in for one); its depth is from the ceiling down
-      out.rims.push(...ring.translate([0, 0, H - deep - ring.boundingBox().min[2]]).intersect(room).subtract(off).decompose().filter(r => r.volume() > 2));
+      if (cap) {
+        // lowered for a cap: the collar reaches down round the lowered body, and widens above the cover so the flange travels clear
+        const zStem = q.matrix[14] + q.stem!, zBot = zStem - deep, zStep = Math.min(zStem, Math.max(zBot, H - FLANGE - FLANGE_AIR - 0.4));
+        const hole = CS.circle(cap.df / 2 + CLEAR + f, 48).translate([cap.px, cap.py]);
+        const outer = foot.offset(RIM.wide, 'Miter').add(hole.offset(RIM.wide, 'Round'));
+        const raw = outer.subtract(foot).extrude(H + 0.5 - zBot).subtract(hole.extrude(H + 1 - zStep).translate([0, 0, zStep - zBot])).transform(q.matrix as never);
+        out.rims.push(...raw.translate([0, 0, zBot - raw.boundingBox().min[2]]).intersect(rimRoom).subtract(rBlock).decompose().filter(r => r.volume() > 2));
+      } else {
+        const ring = foot.offset(RIM.wide, 'Miter').subtract(foot).extrude(deep + 0.5).transform(q.matrix as never);
+        // ponytail: the rim's sides are kept wherever they fit (a wall may stand in for one); its depth is from the ceiling down
+        out.rims.push(...ring.translate([0, 0, H - deep - ring.boundingBox().min[2]]).intersect(room).subtract(block).decompose().filter(r => r.volume() > 2));
+      }
     }
     if (button) {
       const [cx, cy] = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2], w = [q.matrix[0] * cx + q.matrix[4] * cy + q.matrix[12], q.matrix[1] * cx + q.matrix[5] * cy + q.matrix[13]];

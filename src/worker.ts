@@ -24,7 +24,7 @@ async function answer(d: Ask) {
     const m = await ready, half = (not: number) => { const { solid, base, hinged, board, ...r } = build(m, p, parts.filter(q => q.side !== not)); return r; };
     const r = p.mode === 'box' ? (({ solid, base, parts: placed, ...r }) => r)(box(m, p, parts)) : half(2), left = p.mode !== 'box' && parts.some(q => q.side) ? half(1) : undefined;   // an enclosure is one piece, no halves       // the left half is the right one mirrored, unless a part sits in one half only
     for (const q of parts) hulls.set(q.id, q.hull);
-    postMessage({ n, ...r, left, ms: performance.now() - t }, { transfer: [r, left].flatMap(h => h ? [h.body.pos.buffer, h.body.idx.buffer, h.bottom.pos.buffer, h.bottom.idx.buffer] : []) });
+    postMessage({ n, ...r, left, ms: performance.now() - t }, { transfer: [r, left].flatMap(h => h ? [h.body.pos.buffer, h.body.idx.buffer, h.bottom.pos.buffer, h.bottom.idx.buffer, ...('caps' in h && h.caps ? [h.caps.pos.buffer, h.caps.idx.buffer] : [])] : []) });
   } catch (err) {
     postMessage({ n, error: String(err) });
   }

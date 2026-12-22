@@ -5,8 +5,8 @@
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import { label, mesh, type Params, type Part } from './geom.ts';
 import { fit } from './fit.ts';
-import { openings } from './openings.ts';
-import { bounds, ceiling, hang, hangs, holders, standoffs } from './mount.ts';
+import { CLEAR, hullOf, openings } from './openings.ts';
+import { FLANGE, FLANGE_AIR, GAP, bounds, ceiling, hang, hangs, holders, standoffs, type Cap } from './mount.ts';
 import { clip, clipSpots } from './clips.ts';
 import { SCREWS, into, screw, screwSpots } from './screws.ts';
 import { seat } from './seats.ts';
@@ -23,19 +23,42 @@ export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
 
 function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, number][]) {
   const { Manifold: M, CrossSection: CS } = m, warn: string[] = [], slide = p.lid === 'slide';
-  // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
-  const H = given.length ? ceiling(m, given, p.headroom) : EMPTY[2], parts = hang(m, given, H);
-  const { hulls, grown, opens, shy, rod, threaded, none, tall } = openings(m, parts, p), ports = opens.map(o => o.solid);
   // a knob or button stands up through the top. A fingertip (8 mm round) dips w²/64 into a hole w wide: 0.25 mm into a 4 mm plunger's, 2 mm into
-  // a 12 mm cap's. A top further under the outside than that (a 4.3 mm tactile switch under a 2.4 mm top) cannot be pushed
-  parts.forEach((q, i) => {
+  // a 12 mm cap's. When a plunger ends further under the outside top than that, the button sits lower and gets a printed cap — unless its flange has no room
+  const over = slide ? fit('slide', p.tol) + LID : p.wall, fClear = CLEAR + fit('snug', p.tol), capped = new Map<number, Cap>();
+  given.forEach((q, i) => {
     if (q.stem === undefined || !hangs(q)) return;
     const s = bounds(q.points, q.stem + 0.1), w = Math.min(s.max[0] - s.min[0], s.max[1] - s.min[1]);
-    const under = H + p.wall - hulls[i].boundingBox().max[2];
-    if (under > w * w / 64) warn.push(`${label(q.name)} ends ${under.toFixed(1)} mm under the top, too deep for a finger in a ${w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`);
+    if (!Number.isFinite(w) || w <= 0) return;
+    const tip = hullOf(m, q).boundingBox().max[2], under = over - (CLEAR - GAP + tip - q.stem);
+    if (under <= w * w / 64) return;
+    // a cap is pushed: what is turned (a trimmer, a pot, an encoder) or tilted (a stick) keeps the warning
+    if (/potentiometer|trimm|encoder|rotary|joystick|thumbstick/i.test(q.name)) { warn.push(`${label(q.name)} ends ${under.toFixed(1)} mm under the top, too deep to reach. Use a taller one, or make the wall thinner.`); return; }
+    const d = Math.max(3, w + 1.5), px = (s.min[0] + s.max[0]) / 2, py = (s.min[1] + s.max[1]) / 2;
+    capped.set(i, { d, df: d + 3, px, py, cx: q.matrix[0] * px + q.matrix[4] * py + q.matrix[12], cy: q.matrix[1] * px + q.matrix[5] * py + q.matrix[13], tip, w, under });
   });
+  // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
+  let H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2], parts = hang(m, given, H, capped);
+  for (;;) {
+    const hs = parts.map(q => hullOf(m, q).transform(q.matrix as never)), taken: Manifold[] = [];
+    let dropped = false;
+    for (const [i, c] of [...capped]) {
+      const fRoom = M.cylinder(FLANGE + FLANGE_AIR, c.df / 2 + fClear, c.df / 2 + fClear, 48).translate([c.cx, c.cy, H - FLANGE - FLANGE_AIR]);
+      if (hs.some((h, j) => j !== i && h.intersect(fRoom).volume() > 1e-3) || taken.some(t => t.intersect(fRoom).volume() > 1e-3)) {
+        capped.delete(i); dropped = true;
+        warn.push(`${label(given[i].name)} ends ${c.under.toFixed(1)} mm under the top, too deep for a finger in a ${c.w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`);
+      } else taken.push(fRoom);
+    }
+    if (!dropped) break;
+    H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2];
+    parts = hang(m, given, H, capped);
+  }
+  const { hulls, grown, opens, shy, rod, threaded, none, tall } = openings(m, parts, p);
+  const capHoles = [...capped.values()].map(c => M.cylinder(over + 3, c.d / 2 + fit('snug', p.tol), c.d / 2 + fit('snug', p.tol), 48).translate([c.cx, c.cy, H - 0.5]));
+  const ports = [...opens.filter(o => !o.up || !capped.has(parts.indexOf(o.part))).map(o => o.solid), ...capHoles];
+  const flanges = [...capped.values()].map(c => CS.circle(c.df / 2 + fClear, 48).translate([c.cx, c.cy]));
   // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
-  const need = parts.length ? CS.union(shy.map(g => g.project())) : CS.square(EMPTY.slice(0, 2) as [number, number], true);
+  const need = parts.length ? CS.union([...shy.map(g => g.project()), ...flanges]) : CS.square(EMPTY.slice(0, 2) as [number, number], true);
   const b = need.bounds(), r = Math.max(0.5, p.radius - p.wall);
   // hugging: closed wider until the parts make one outline (then their hull), so two parts apart still get one case
   const hug = () => [6, 10, 16, 24, 40].map(c => need.offset(c, 'Round').offset(-c, 'Round')).find(c => c.decompose().length === 1) ?? need.hull();
@@ -44,7 +67,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const round = (slide || p.shape === 'box' ? rect(b) : hug().offset(-r, 'Round').offset(r, 'Round')).add(need);
   // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
   // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
-  const low = CS.union([...grown.map(g => g.project()), ...dead.map(at => CS.circle(0.1, 8).translate(at))]), s = SCREWS[p.screw];
+  const low = CS.union([...grown.map(g => g.project()), ...flanges, ...dead.map(at => CS.circle(0.1, 8).translate(at))]), s = SCREWS[p.screw];
   const place = (round: CrossSection) => {
     // a box's corners: where its wall line comes nearest each corner of its bounds, so the boss sits in the rounded corner
     const line = (round.offset(-into(s, p.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = round.bounds();
@@ -71,7 +94,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     const { min, max } = n.boundingBox();
     return [{ plan: n.project(), lo: min[2], hi: max[2] }];
   });
-  const fixed: Manifold[] = [];                                               // what a seat or a clip keeps off
+  const fixed: Manifold[] = [], rimOff: Manifold[] = [];                      // what a seat or pillar keeps off; what a ceiling rim keeps off
 
   let body: Manifold, lid: Manifold, fixings: (ReturnType<typeof screw> & { at: number[] })[] = [];
   if (slide) {
@@ -109,13 +132,15 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     if (noses.length) plate = plate.add(M.union(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([cut, aloft])).decompose().filter(l => l.boundingBox().min[2] < 0.01)));
     plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...opens.filter(o => o.up).map(o => o.solid)]));
     fixed.push(...fixings.map(f => f.room), tall(ring.offset(0.6)));
+    rimOff.push(...fixings.map(f => f.room), ring.offset(0.6).extrude(lipH + 0.6));
     lid = plate;
   }
   // the hanging parts' holders: rims round them on the ceiling, pillars up from the floor (mount.ts)
   // a board with mounting holes stands on standoffs through them, screwed down; it needs no seat and no pillars (mount.ts)
   const room = tall(inner.offset(-0.6, 'Round')).translate([0, 0, -200]), held = standoffs(m, parts, hulls, p.floor, room, M.union([none, ...fixings.map(f => f.room)]));   // a standoff may join the plate's lip: both are the plate
   warn.push(...held.warn);
-  const hold = holders(m, parts, H, p.tol, !slide, tall(inner).translate([0, 0, -200]), M.union([none, ...hulls, ...fixed]), held.held);
+  const innerRoom = tall(inner).translate([0, 0, -200]), rimRoom = !slide && capped.size ? tall(inner.offset(0.5, 'Round')).translate([0, 0, -200]).intersect(body.add(innerRoom)) : innerRoom;
+  const hold = holders(m, parts, H, p.tol, !slide, innerRoom, M.union([none, ...fixed]), held.held, capped, rimRoom, M.union([none, ...rimOff]));
   body = body.add(M.union([none, ...hold.rims]));
   // a display's window dressed in the top face: a recess round it for a clear pane, or a 45 degree bevel. ponytail: for a part facing up only
   const top = slide ? H + 2 * fit('slide', p.tol) + LID : H + p.wall;
@@ -147,6 +172,10 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   body = one(body, 'case'); lid = one(lid, slide ? 'lid' : 'bottom plate');
   parts.forEach((q, i) => { if (hulls[i].boundingBox().min[2] < -0.01) warn.push(`${label(q.name)} is below the floor.`); });
   const bb = body.boundingBox(), I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const caps = capped.size ? mesh(M.union([...capped.values()].map(c => M.union([
+    M.cylinder(FLANGE, c.df / 2, c.df / 2, 48),
+    M.cylinder(over + 1 + FLANGE + FLANGE_AIR, c.d / 2, c.d / 2, 48),
+  ]).translate([c.cx, c.cy, H - FLANGE - FLANGE_AIR]))), warn) : undefined;
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
-  return { loose, body: mesh(body, warn), bottom: mesh(lid, warn), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
+  return { loose, body: mesh(body, warn), bottom: mesh(lid, warn), ...(caps && { caps }), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
 }

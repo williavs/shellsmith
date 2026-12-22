@@ -21,7 +21,7 @@ export const paint = (color: number, o = {}) => {
 };
 /** A colour from the page's theme (index.html :root): the model wears the same flavor as the panels. */
 export const themed = (v: string) => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(v).trim()).getHex();
-const body = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--case'))), bottom = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--bottom')));
+const body = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--case'))), bottom = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--bottom'))), btnCaps = new THREE.Mesh(new THREE.BufferGeometry(), paint(themed('--accent-deep')));
 // the left half's own case, for when a part sits in one half only: drawn in the mirror pass in place of the right one
 const bodyL = new THREE.Mesh(new THREE.BufferGeometry(), body.material), bottomL = new THREE.Mesh(new THREE.BufferGeometry(), bottom.material);
 // the hinged tenting base and its stand stay on the desk, the stand swung about its pivot in the base; an own pair for the left half too
@@ -37,10 +37,10 @@ plate.add(caps);
 export const inkRight = new THREE.MeshBasicMaterial({ color: 0xf2efe6 }), inkLeft = new THREE.MeshBasicMaterial({ color: 0xf2efe6, side: THREE.DoubleSide, visible: false });
 /** The crease lines on every printed piece: reads as a part, not a blob. */
 export const ink = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4 });
-for (const m of [body, bottom, bodyL, bottomL, tentBase, tentBaseL, flap, flapL, board]) m.add(new THREE.LineSegments(new THREE.BufferGeometry(), ink));
+for (const m of [body, bottom, bodyL, bottomL, tentBase, tentBaseL, flap, flapL, board, btnCaps]) m.add(new THREE.LineSegments(new THREE.BufferGeometry(), ink));
 /** The bodies the display panel lists: which meshes, which paint. Caps and parts paint themselves (caps.ts, parts.ts). */
 export const BODIES = {
-  case: { label: 'Case', meshes: [body, bodyL], paints: [body.material] },
+  case: { label: 'Case', meshes: [body, bodyL, btnCaps], paints: [body.material, btnCaps.material] },
   bottom: { label: 'Bottom plate', meshes: [bottom, bottomL], paints: [bottom.material] },
   base: { label: 'Tent base + stand', meshes: [tentBase, tentBaseL, flap, flapL], paints: [tentBase.material, flap.material] },
   pcb: { label: 'PCB', meshes: [board], paints: [board.material] },
@@ -58,7 +58,7 @@ sun.position.set(-150, -250, 400);
 under.position.set(100, 150, -400);                // a weak light from below: the Under view shows the bottom plate, base and stand, not a silhouette
 const half = new THREE.Group(), lifted = new THREE.Group();      // one hand; what tents on the hinge
 lifted.matrixAutoUpdate = false;
-lifted.add(body, bottom, bodyL, bottomL, plate, board);
+lifted.add(body, bottom, bodyL, bottomL, plate, board, btnCaps);
 half.add(lifted, tentBase, tentBaseL, flap, flapL);
 /** What is drawn but is not the model: the measure marks (measure.ts). Drawn once, un-mirrored. */
 export const overlay = new THREE.Group();
@@ -82,7 +82,7 @@ export const onHand: ((left: boolean) => void)[] = [];
 /** Lift the pieces apart, mm: the case and PCB up, the caps up twice as far, the tent base down. */
 export function explode(e: number) {
   for (const m of [body, bodyL, board]) m.position.z = e;
-  caps.position.z = 2 * e;
+  caps.position.z = btnCaps.position.z = 2 * e;
   for (const m of [tentBase, tentBaseL]) m.position.z = -e;
   draw();
 }
@@ -91,6 +91,7 @@ export function explode(e: number) {
 function hand(left: boolean) {
   const L = S.last?.left, own = !!(left && L);                          // this pass draws the left half's own build
   body.visible = !own && shown.case; bottom.visible = !own && shown.bottom; bodyL.visible = own && shown.case; bottomL.visible = own && shown.bottom;
+  btnCaps.visible = !own && !!S.last?.caps && shown.case;
   board.visible = !!(own ? L : S.last)?.pcb && shown.pcb;
   caps.visible = shown.caps;
   const h = (own ? L : S.last)?.hinge, at = h && pose.selectedIndex > 0 ? h.poses[pose.selectedIndex - 1] : [0, 0];   // the tent step on show: the case turned on the hinge, the stand swung out
@@ -197,6 +198,7 @@ function show(target: THREE.Mesh, m: Mesh) {
 /** A new build on screen. */
 export function showBuilt(r: Built) {
   show(body, r.body); show(bottom, r.bottom);
+  if (r.caps) show(btnCaps, r.caps);
   if (r.left) { show(bodyL, r.left.body); show(bottomL, r.left.bottom); }
   if (r.pcb) show(board, r.pcb);
   if (r.tentBase) { show(tentBase, r.tentBase); show(flap, r.flap!); }
