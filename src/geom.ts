@@ -388,7 +388,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
 
   // plan: the roof is the skin seen from above, the window is the roof less the wall; round them a flat DECK at plate level covers the parts
   const roofW = skin.project(), windowW = roofW.offset(-p.wall, 'Round');
-  const round = CrossSection.union([windowW, ...shy.map(g => W(g).project()), ...(board ? [W(slab(board.offset(0.5), pcbLo, pcbHi)).project()] : [])]);   // the case goes round the PCB too
+  // a button or knob gets a wall and 1 mm round it, so the hollow under the deck reaches under it and its post has room
+  const round = CrossSection.union([windowW, ...shy.map((g, i) => parts[i].stem !== undefined && parts[i].matrix[10] > 0.999 ? W(g).project().offset(p.wall + 1, 'Round') : W(g).project()), ...(board ? [W(slab(board.offset(0.5), pcbLo, pcbHi)).project()] : [])]);   // the case goes round the PCB too
   const need = PRESETS[p.preset]?.slab ? round.hull() : round;      // a slab (a typing deck): one straight-sided case round keys and parts, no bays between the parts
   // under each nose the wall is left out of the case, from the floor up, and belongs to the bottom plate instead: the case still lifts straight off
   const noses = grown.flatMap((g, i) => {
@@ -525,7 +526,11 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     if (r <= 0.2 || w[2] - GAP / un[2] <= 1) return [];
     const s = Manifold.cylinder(w[2] + 2 * r + 2, r, r, 24).translate([w[0], w[1], -0.5]).trimByPlane([-un[0], -un[1], -un[2]], GAP - dot(w, un));
     const kept = s.intersect(postRoom).subtract(Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]));
-    if (kept.volume() > 0.97 * s.volume()) return [kept];
+    // whole, or clipped at its side by the bottom plate's edge (a button near the wall) and still up to its underside: one piece, most of it
+    if (kept.volume() > 0.97 * s.volume() || kept.volume() > 0.8 * s.volume() && kept.decompose().length === 1 && kept.boundingBox().max[2] > s.boundingBox().max[2] - 0.3) return [kept];
+    // over the case's own wall or skin, the case is what it presses against: a disc 1 mm deep under its middle, mostly case
+    const disc = Manifold.cylinder(1, r, r, 24).translate([w[0], w[1], w[2] - GAP - 1]);
+    if (disc.intersect(body).volume() > 0.5 * disc.volume()) return [];
     warn.push(`${label(q.name)} has no room for a post under it, so a press would push it in: move it clear of what is below it.`);
     return [];
   });
