@@ -65,7 +65,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     const place = (round: CrossSection) => {
       // a box's corners: where its wall line comes nearest each corner of its bounds, so the boss sits in the rounded corner
       const line = (round.offset(-into(s, p.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = round.bounds();
-      const corners = p.shape === 'box' ? [[min[0], min[1]], [max[0], max[1]], [max[0], min[1]], [min[0], max[1]]].map(c => line.reduce((a, v) => Math.hypot(v[0] - c[0], v[1] - c[1]) < Math.hypot(a[0] - c[0], a[1] - c[1]) ? v : a)) : [];
+      const corners = p.shape === 'box' && line.length ? [[min[0], min[1]], [max[0], max[1]], [max[0], min[1]], [min[0], max[1]]].map(c => line.reduce((a, v) => Math.hypot(v[0] - c[0], v[1] - c[1]) < Math.hypot(a[0] - c[0], a[1] - c[1]) ? v : a)) : [];
       const spots = p.lid === 'screws' ? screwSpots(round, low, p.screws, s, p.wall, 2 * s.r + 1, corners) : [];   // an ear reaches far enough for a boss to clear a part that fills the case
       const ear = (at: [number, number]) => CS.hull([CS.circle(into(s, p.wall), 32).translate(at), round.intersect(CS.circle(3 * s.r, 32).translate(at))]);
       const eared = CS.union([round, ...spots.map(ear)]);
@@ -82,7 +82,14 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   for (;;) {
     if (!capped.size) break;
     const { H, parts, ring } = cur, lipSolid = !slide && lipH > 0 ? ring.extrude(lipH) : cur.none;
-    const hs = parts.map(q => { const pad = hangs(q) ? rRim : CLEAR; return M.union(piecesOf(m, q).map(g => g.transform(q.matrix as never).minkowskiSum(M.cube(2 * pad, true)))); });
+    // what a flange must keep off: every part, and a hanging part's rim on the ceiling, drawn as mount.ts draws it (square to the part, mitred)
+    const hs = parts.map(q => {
+      const solid = M.union(piecesOf(m, q).map(g => g.transform(q.matrix as never).minkowskiSum(M.cube(2 * CLEAR, true))));
+      if (!hangs(q)) return solid;
+      const b = q.stem !== undefined && q.under !== undefined ? bounds(q.points, q.under) : hullOf(m, q).boundingBox();
+      const rim = CS.square([b.max[0] - b.min[0] + 2 * rRim, b.max[1] - b.min[1] + 2 * rRim], true).translate([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]).extrude(capH).transform(q.matrix as never);
+      return solid.add(rim.translate([0, 0, H - capH - rim.boundingBox().min[2]]));
+    });
     const taken: { fRoom: Manifold; collar: Manifold }[] = [];
     let dropped = false;
     for (const [i, c] of [...capped]) {

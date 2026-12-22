@@ -114,6 +114,20 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
   assert.ok(pressed.intersect(btn.subtract(plungerCol)).volume() < 1e-3, `pressed cap hits the switch cover (${pressed.intersect(btn.subtract(plungerCol)).volume().toFixed(3)} mm³)`);
   const r47 = box(m, { ...DEFAULTS, mode: 'box' }, [sw(4.7)]), body47 = hullOf(m, r47.parts[0]).trimByPlane([0, 0, -1], -4.1).transform(r47.parts[0].matrix as never);
   assert.ok(toSolid(r47.caps!).translate([0, 0, -0.5]).intersect(body47).volume() < 1e-3, 'pressed cap enters the 4.7 mm switch body below the plunger');
+  // third review: a cap keeps out of a hanging part's rim as it is really built, square to the part and mitred (a round display's rim has
+  // corners its outline has not, a display turned 45 degrees reaches further along its diagonal): no cap there, or one that touches nothing
+  const ringPts = Array.from({ length: 32 }, (_, k) => [10 * Math.cos(k * Math.PI / 16), 10 * Math.sin(k * Math.PI / 16)]).flatMap(([x, y]) => [x, y, -2, x, y, 2]), c45 = Math.SQRT1_2;
+  for (const [what, x, y, disp] of [['a round display', 12, 12, { points: new Float32Array(ringPts), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 4, 1] }],
+    ['a display turned 45 degrees', 19.8, 0, { points: new Float32Array(cube(-10, 10, -10, 10, -2, 2)), matrix: [c45, c45, 0, 0, -c45, c45, 0, 0, 0, 0, 1, 0, 0, 0, 4, 1] }]] as [string, number, number, { points: Float32Array; matrix: number[] }][]) {
+    const rd = box(m, { ...DEFAULTS, mode: 'box' }, [{ ...sw(4.3), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 3, 1] }, { id: 2, name: 'display', port: -1, ...disp }]);
+    for (const dz of [0, -0.5]) assert.ok(!rd.caps || toSolid(rd.caps).translate([0, 0, dz]).intersect(rd.solid).volume() < 1e-3, `beside ${what} the cap, ${-dz} mm down, is in the display's rim`);
+    assert.ok(rd.caps || rd.warn.some(w => /too deep/.test(w)), `beside ${what} a button left without a cap is not said`);
+  }
+  // two switches 9 mm apart each keep their cap (their legs and a rim's width once stood in for the neighbour)
+  const pair = box(m, { ...DEFAULTS, mode: 'box' }, [sw(4.3), sw(4.3, 3, 9)]);
+  assert.ok(pair.caps && toSolid(pair.caps).decompose().length === 2 && [0, -0.5].every(dz => toSolid(pair.caps!).translate([0, 0, dz]).intersect(pair.solid).volume() < 1e-3), 'two switches 9 mm apart lost a cap, or one touches the case');
+  // a box too narrow for its screws' wall line has no corner to put one in: it is built, where it threw
+  box(m, { ...DEFAULTS, mode: 'box', shape: 'box', screw: 'm3', wall: 1.6 }, [{ id: 1, name: 'tact6x35', points: new Float32Array([...cube(-3, 3, -1.75, 1.75, 0, 3.6), ...cube(-1.5, 1.5, -0.75, 0.75, 3.6, 8)]), stem: 3.6, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] }]);
   assert.ok(m.Manifold.cube([1, 1, 1], true).translate([0, 0, r.parts[0].matrix[14] - 0.6]).intersect(r.base).volume() > 0.9, 'lowered button lost its post');
   // collar probe strictly inside the case wall: air at wall level z = 2, solid at collar level
   assert.ok(m.Manifold.cube([0.6, 0.6, 2], true).translate([0, 3.8, 2]).intersect(r.solid).volume() < 1e-3, 'collar probe is inside the case wall');
@@ -383,18 +397,19 @@ const holed = check('with a sound hole and a light', DEFAULTS, [{ ...part, hull:
   assert.ok(m.Manifold.cube([1, 1, 1.5], true).translate([w2[0], w2[1], w2[2] - 1.2]).intersect(blocked.base).volume() < 1e-3, 'a blocked button post was not left out');
   assert.ok(hullOf(m, blocker).transform(blocker.matrix as never).transform(P2 as never).intersect(blocked.base).volume() < 1e-3, 'the bottom plate enters the part under the button');
   assert.ok(blocked.warn.some(w => /no room for a post/.test(w)), 'a button left without a post is not said');
-  // B1: axis-aligned post on a steep tent (35 / 40) never crosses the 6 x 3.5 switch's legs (gets a post where room allows, else warns); 3-leg and 4-leg switches get a post
+  // B1: the post on a steep tent (35 / 40) never crosses the 6 x 3.5 switch's legs (gets a post where room allows, else warns); 3-leg and 4-leg switches get a post
   const sw6x35Pts = new Float32Array([...cube(-3, 3, -1.75, 1.75, 0, 3.6), ...cube(-1.5, 1.5, -0.75, 0.75, 3.6, 5), ...[-1, 1].flatMap(x => cube(x * 3, x * 3.5, -0.35, 0.35, -3.5, 0))]);
   const legSolid = m.Manifold.union([-1, 1].map(x => m.Manifold.hull(Array.from({ length: 8 }, (_, k) => [k & 1 ? x * 3.5 : x * 3, k & 2 ? 0.35 : -0.35, k & 4 ? 0 : -3.5] as [number, number, number]))));
+  // (a leg leaning across the column takes a slot out of the post: 1.1 of the 1.5 mm3 probe is a post with its slot)
   for (const tent of [35, 40]) {
     const Mhi = [...M], tHi = build(m, { ...DEFAULTS, tent, tilt: 0 }, [{ id: 12, name: 'tact6x35', points: sw6x35Pts, stem: 3.6, under: 0, matrix: Mhi }]);
     assert.ok(tHi.base.intersect(legSolid.transform(Mhi as never).transform(tHi.plate as never)).volume() < 1e-3, `tent ${tent}: post runs through 6 x 3.5 switch legs`);
     const pHi = m.Manifold.cube([1, 1, 1.5], true).translate([0, 0, -1.2]).transform(Mhi as never).transform(tHi.plate as never).intersect(tHi.base).volume();
-    assert.ok(pHi > 1.4 || tHi.warn.some(w => /no room for a post/.test(w)), `tent ${tent}: neither post nor warning`);
+    assert.ok(pHi > 1.1 || tHi.warn.some(w => /no room for a post/.test(w)), `tent ${tent}: neither post nor warning`);
     const Mlo = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 80, top + 20, -4.5, 1];
     const tLo = build(m, { ...DEFAULTS, tent, tilt: 0 }, [{ id: 12, name: 'tact6x35', points: sw6x35Pts, stem: 3.6, under: 0, matrix: Mlo }]);
     assert.ok(tLo.base.intersect(legSolid.transform(Mlo as never).transform(tLo.plate as never)).volume() < 1e-3, `tent ${tent} low side: post runs through legs`);
-    assert.ok(m.Manifold.cube([1, 1, 1.5], true).translate([0, 0, -1.2]).transform(Mlo as never).transform(tLo.plate as never).intersect(tLo.base).volume() > 1.4 && !tLo.warn.length, `tent ${tent} low side: 6 x 3.5 switch did not get a clean post (${tLo.warn})`);
+    assert.ok(m.Manifold.cube([1, 1, 1.5], true).translate([0, 0, -1.2]).transform(Mlo as never).transform(tLo.plate as never).intersect(tLo.base).volume() > 1.1 && !tLo.warn.length, `tent ${tent} low side: 6 x 3.5 switch did not get a clean post (${tLo.warn})`);
   }
   const leg3: Part = { id: 15, name: '3leg', points: new Float32Array([...cube(-1.5, 1.5, -1.5, 1.5, 0, 3.6), ...cube(-0.8, 0.8, -0.8, 0.8, 3.6, 5),
     ...cube(-1.5, -1.1, -0.5, 0.5, -3, 0), ...cube(-0.5, 0.5, 1.1, 1.5, -3, 0), ...cube(1.1, 1.5, -0.5, 0.5, -3, 0)]), stem: 3.6, under: 0, matrix: [...M] };
@@ -413,12 +428,30 @@ const holed = check('with a sound hole and a light', DEFAULTS, [{ ...part, hull:
   assert.ok(build(m, { ...DEFAULTS, tent: 65, tilt: 0 }, [{ ...btn, hull: undefined }]).warn.some(w => /no room for a post/.test(w)), 'B2: tent 65 button silently dropped post');
   const hoverBtn: Part = { id: 18, name: 'hover tact', points: new Float32Array([...cube(-3, 3, -3, 3, 0, 3.6), ...cube(-1.75, 1.75, -1.75, 1.75, 3.6, 5)]), stem: 3.6, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, top + 20, 0.45, 1] };
   assert.ok(build(m, { ...DEFAULTS, tent: 0, tilt: 0 }, [hoverBtn]).warn.some(w => /no room for a post/.test(w)), 'B2: 0.45 mm hover over body silently dropped post');
-  // B3: needle check — slicing every 1 mm catches both a top needle (tent 30) and a mid-shaft notch on a 20 mm post
+  // B3: a needle left at the top (tent 30) and a notch mid-way up a 20 mm post
   const needle: Part = { id: 14, name: 'neigh', points: new Float32Array(cube(-8, 0.8, -5, 5, -3.5, -0.5)), matrix: [...M], loose: true };
   assert.ok(build(m, { ...DEFAULTS, tent: 30 }, [{ ...btn, hull: undefined }, needle]).warn.some(w => /no room for a post/.test(w)), 'B3: needle-thin clipped post did not warn');
   const spacer: Part = { id: 19, name: 'spacer', points: new Float32Array(cube(-5, 5, -5, 5, -20, -2)), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 40, top + 20, -4.5, 1], loose: true };
   const midBlk: Part = { id: 20, name: 'midBlk', points: new Float32Array(cube(-10, 0.95, -5, 5, -11, -9.8)), matrix: [...M], loose: true };
   assert.ok(build(m, { ...DEFAULTS, tent: 0, tilt: 0 }, [{ ...btn, hull: undefined }, spacer, midBlk]).warn.some(w => /no room for a post/.test(w)), 'B3: 20 mm post narrowed mid-shaft did not warn');
+  // third review: the post is one section all the way up, so these need no slicing. A post with nothing in its way is there wherever the
+  // button stands (cut slant at its foot it was once measured there and refused); near the low wall of a steep tent it keeps out of the
+  // legs, a 4-leg switch's and a pair set close; a blade 0.1 mm thick across it, or a block just under the body, leaves it out and says so
+  const legBoxes = (l: number[][]) => m.Manifold.union(l.map(([x0, x1, y0, y1, z0, z1]) => m.Manifold.cube([x1 - x0, y1 - y0, z1 - z0]).translate([x0, y0, z0])));
+  const tactLegs = [-3.59, 3].flatMap(x => [-2.6, 1.9].map(y => [x, x + 0.59, y, y + 0.7, -3.5, 0])), minX = Math.min(...low.keys.map(k => k.x));
+  const closeLegs = [[-3.6, -3.11, -0.35, 0.35, -1.5, 0], [3.11, 3.6, -0.35, 0.35, -1.5, 0]];
+  const close = new Float32Array([...cube(-3, 3, -3, 3, 0, 3.6), ...cube(-1.75, 1.75, -1.75, 1.75, 3.6, 5), ...closeLegs.flatMap(l => cube(l[0], l[1], l[2], l[3], l[4], l[5]))]);
+  for (const [what, tent, x, y, points, legs] of [['foot cut slant', 35, 77, top + 20, tact6(5), tactLegs], ['foot cut slant', 40, 82.5, top + 20, tact6(5), tactLegs],
+    ['by the low wall', 35, minX - 8, top + 12, tact6(5), tactLegs], ['legs set close, by the low wall', 40, minX - 8, top + 12, close, closeLegs]] as [string, number, number, number, Float32Array, number[][]][]) {
+    const Mq = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, -4.5, 1], rr = build(m, { ...DEFAULTS, tent, tilt: 0 }, [{ id: 21, name: 'tact', points, stem: points === close ? 3.6 : 4.1, under: 0, matrix: Mq }]);
+    assert.deepEqual(rr.warn, [], `tent ${tent}, ${what}: a button with room under it`);
+    assert.ok(m.Manifold.cube([1, 1, 1.5], true).translate([0, 0, -1.2]).transform(Mq as never).transform(rr.plate as never).intersect(rr.base).volume() > 1.4, `tent ${tent}, ${what}: no post under the button`);
+    assert.ok(rr.base.intersect(legBoxes(legs).transform(Mq as never).transform(rr.plate as never)).volume() < 1e-3, `tent ${tent}, ${what}: the post runs through the legs`);
+  }
+  const blade: Part = { id: 22, name: 'blade', points: new Float32Array(cube(-10, 1.05, -5, 5, -3.7, -3.6)), matrix: [...M], loose: true };
+  assert.ok(build(m, { ...DEFAULTS, tent: 0, tilt: 0 }, [{ ...btn, hull: undefined }, blade]).warn.some(w => /no room for a post/.test(w)), 'a post cut nearly through by a thin blade is not said');
+  const M80 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 80, top + 20, -4.5, 1], under35: Part = { id: 23, name: 'under', points: new Float32Array(cube(-10, 1.05, -5, 5, -0.8, -0.45)), matrix: M80, loose: true };
+  assert.ok(build(m, { ...DEFAULTS, tent: 35, tilt: 0 }, [{ ...btn, hull: undefined, matrix: M80 }, under35]).warn.some(w => /no room for a post/.test(w)), 'a post cut to a needle just under the body is not said');
   console.log('ok  a tactile button in keyboard mode gets a post to its underside, or none when blocked/leg-cut/low/needle-clipped, and says so'); }
 for (const q of [part, light]) {
   const rod = m.Manifold.cylinder(50, 0.6, 0.6, 12).transform(q.matrix as never).transform(holed.plate as never);
