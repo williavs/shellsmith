@@ -25,9 +25,19 @@ export const undo = () => past.length > 1 ? (past.pop(), past.at(-1)) : undefine
 
 // the choices a part's panel makes past its opening, only when there are any: headers on, and a mask of the openings turned off. ponytail: 31 openings at most
 const flags = (q: Placed) => { const off = (q.bits ?? []).reduce((m, b, i) => b.on ? m : m | 1 << i, 0); return q.headers || off ? [q.headers ? 1 : 0, off] : []; };
+const hash = () => JSON.stringify({ ...S.p, parts: parts.filter(q => q.src).map(q => [q.src, q.port, ...q.mesh.position.toArray().map(v => +v.toFixed(1)), ...q.mesh.quaternion.toArray().map(v => +v.toFixed(4)), q.side, ...flags(q)]) });
+/** Rewrite the current link and undo's top without adding an undo step or rebuilding (for edits the layout skipped). */
+export function syncLink() {
+  if (loading.size) return;
+  const link = hash();
+  if (past.length) {
+    if (past.length > 1 && past[past.length - 2] === link) past.pop();   // a skipped edit brought us back to the previous step: drop the duplicate
+    else past[past.length - 1] = link;
+  }
+  history.replaceState(null, '', '#' + encodeURIComponent(link));
+}
 export function rebuild() {
-  const spots = parts.filter(q => q.src).map(q => [q.src, q.port, ...q.mesh.position.toArray().map(v => +v.toFixed(1)), ...q.mesh.quaternion.toArray().map(v => +v.toFixed(4)), q.side, ...flags(q)]);
-  const link = JSON.stringify({ ...S.p, parts: spots }), now = performance.now();
+  const link = hash(), now = performance.now();
   if (!loading.size) {   // a link's parts still loading: the page keeps the link as opened, so a reload, a copy or undo has them all
     if (link !== past.at(-1)) { if (now - last < 600 && past.length > 1) past[past.length - 1] = link; else past.push(link); }
     last = now;

@@ -20,7 +20,7 @@ const CODES: Record<string, string> = { ',': 'COMMA', '.': 'DOT', '/': 'FSLH', '
  *  The left half is the mirror, so its matrix columns count from its far side. */
 function order(keys: Key[]) {
   const at = matrix(keys), rows = Math.max(...at.map(a => a[0])) + 1, cols = Math.max(...at.map(a => a[1])) + 1;
-  const both = [...keys.map((k, i) => ({ i, left: true, row: at[i][0], col: cols - 1 - at[i][1], x: -k.x - 1e4 })), ...keys.map((k, i) => ({ i, left: false, row: at[i][0], col: cols + at[i][1], x: k.x }))];
+  const both = [...keys.map((k, i) => ({ id: k.id, left: true, row: at[i][0], col: cols - 1 - at[i][1], x: -k.x - 1e4 })), ...keys.map((k, i) => ({ id: k.id, left: false, row: at[i][0], col: cols + at[i][1], x: k.x }))];
   return { rows, cols, lines: Array.from({ length: rows }, (_, r) => both.filter(k => k.row === r).sort((a, b) => a.x - b.x)) };
 }
 
@@ -49,8 +49,8 @@ export function zmkShield(keys: Key[], legends: [string[], string[]] = [[], []],
   const { board, name, pins: PINS } = ZMK_BOARDS[on], { rows, cols, lines } = order(keys), fits = rows + cols <= PINS.length, pin = (n: number, flags: string) => `<${PINS[n][1]} ${flags}>`;
   const list = (pins: string[]) => fits ? `\n        = ${pins.join('\n        , ')}\n        ;` : ' = < >; /* more wires than the controller has free pins: fill these in */';
   const colPins = Array.from({ length: cols }, (_, c) => pin(c, 'GPIO_ACTIVE_HIGH')), rowPins = Array.from({ length: rows }, (_, r) => pin(cols + r, '(GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)'));
-  const bind = (k: { i: number; left: boolean }) => {
-    const t = (legends[k.left ? 1 : 0][k.i] ?? '').trim().split(/\s+/)[0] ?? '';
+  const bind = (k: { id: number; left: boolean }) => {
+    const t = (legends[k.left ? 1 : 0][k.id] ?? '').trim().split(/\s+/)[0] ?? '';
     return /^[a-z]$/i.test(t) ? `&kp ${t.toUpperCase()}` : /^\d$/.test(t) ? `&kp N${t}` : CODES[t] ? `&kp ${CODES[t]}` : '&none';
   };
   const dir = 'boards/shields/shellsmith/';

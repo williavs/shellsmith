@@ -11,7 +11,7 @@ import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
 import { BIG, faceUp, openings } from './openings.ts';
 import { bounds, GAP, PILLAR } from './mount.ts';
-import { kept } from './gc.ts';
+import { kept, mark, release } from './gc.ts';
 
 /** hole: the plate's cutout. lip: the plate thickness its clips catch under. below: how deep it reaches under the plate's top, pins and all.
  *  cap: a stand-in cap's height. top: the cap's top over the plate's top. keycap: a 1u cap's footprint. pcb: its PCB's top under the plate's top.
@@ -140,17 +140,65 @@ function laidAll(m: ManifoldToplevel, given: Params): Key[] {
   }
   return keys;
 }
-/** Drop removed keys and re-point up / side to the new numbering; refuses any removal that would leave no finger key. */
-function prune(keys: Key[], given: Params): Key[] {
-  if (onPcb(given) || !given.gone.length) return keys;
-  const drop = new Set(given.gone), keep = keys.filter((_, i) => !drop.has(i));
-  if (!keep.some(k => !k.thumb)) return keys;
-  const to = new Map(keep.map((k, j) => [k.id, j]));
-  return keep.map(k => ({ ...k, up: k.up === undefined ? undefined : to.get(k.up), side: k.side === undefined ? undefined : to.get(k.side) }));
+/** Drop removed keys in order, skipping any that would leave no finger key or split the case's closed outline into more pieces.
+ *  A removed key with kept keys on both sides along its column, its row, or its thumb cluster stays in `tiles` as a blank piece of plate
+ *  (no switch hole, no cap, no wiring), so holes and notches between kept keys cannot exist. */
+function prune(m: ManifoldToplevel | undefined, all: Key[], given: Params): { keys: Key[]; tiles: Key[] } {
+  if (onPcb(given) || !given.gone.length || !m) return { keys: all, tiles: all };
+  const p = settle(given), n = all.length;
+  const down: number[][] = Array.from({ length: n }, () => []), left: number[][] = Array.from({ length: n }, () => []);
+  const thumbs: number[] = [];
+  all.forEach((k, i) => {
+    if (k.thumb) thumbs.push(i);
+    if (k.up !== undefined) down[k.up].push(i);
+    if (k.side !== undefined) left[k.side].push(i);
+  });
+  const reach = (start: number, step: (i: number) => number[], kept: (i: number) => boolean) => {
+    const stack = [...step(start)], seen = new Set<number>();
+    while (stack.length) {
+      const j = stack.pop()!;
+      if (seen.has(j)) continue;
+      seen.add(j);
+      if (kept(j)) return true;
+      stack.push(...step(j));
+    }
+    return false;
+  };
+  const blanksOf = (drop: Set<number>) => {
+    const kept = (i: number) => !drop.has(i), out = new Set<number>();
+    for (const i of drop) {
+      if (all[i].thumb) {
+        const at = thumbs.indexOf(i);
+        if (thumbs.slice(0, at).some(kept) && thumbs.slice(at + 1).some(kept)) out.add(i);
+      } else if ((reach(i, j => all[j].up === undefined ? [] : [all[j].up!], kept) && reach(i, j => down[j], kept))
+        || (reach(i, j => all[j].side === undefined ? [] : [all[j].side!], kept) && reach(i, j => left[j], kept))) out.add(i);
+    }
+    return out;
+  };
+  const from = mark(), drop = new Set<number>();
+  let blanks = new Set<number>(), prev = n;
+  try {
+    const sq = all.map(k => m.CrossSection.square([(k.w ?? 1) * p.pitch, (k.h ?? 1) * p.pitch], true).rotate(k.r).translate([k.x, k.y]));
+    const pieces = (ids: number[]) => m.CrossSection.union(ids.map(i => sq[i])).offset(24, 'Round').offset(-24, 'Round').decompose().length;
+    const base = pieces(all.map((_, i) => i));
+    for (const gi of given.gone) {
+      if (gi < 0 || gi >= n || drop.has(gi)) continue;
+      drop.add(gi);
+      if (!all.some((k, i) => !k.thumb && !drop.has(i))) { drop.delete(gi); continue; }
+      const b = blanksOf(drop), ids = all.map((_, i) => i).filter(i => !drop.has(i) || b.has(i));
+      if (ids.length < prev && pieces(ids) > base) { drop.delete(gi); continue; }
+      blanks = b; prev = ids.length;
+    }
+  } finally { release(from); }
+  const relink = (pick: (i: number) => boolean) => {
+    const list = all.filter((_, i) => pick(i)), to = new Map(list.map((k, j) => [k.id, j]));
+    return list.map(k => ({ ...k, up: k.up === undefined ? undefined : to.get(k.up), side: k.side === undefined ? undefined : to.get(k.side) }));
+  };
+  return { keys: relink(i => !drop.has(i)), tiles: relink(i => !drop.has(i) || blanks.has(i)) };
 }
 /** Right hand, x toward the pinky. Columns fan about their home key and are pushed apart until the caps clear by 1 mm. With bowl / dish
  *  the rows and columns sit on arcs whose centres are above the caps, so the cap tops stay a key apart (the Dactyl construction). */
-export function layout(m: ManifoldToplevel, given: Params): Key[] { return prune(laidAll(m, given), given); }
+export function layout(m: ManifoldToplevel, given: Params): Key[] { return prune(m, laidAll(m, given), given).keys; }
 /** The fitted layout nearest a board's keys, what "Fitted to my hand" starts from when it leaves the board: its full columns inner to outer
  *  (a stray key beside them is not a column; past 6, the outer 6: a board's extra inner columns are more index keys), its tallest column's
  *  rows, its thumbs, and each finger's length worked back from its column's stagger (top key to top key). A split board's only: the fitted layout is two hands.
@@ -343,7 +391,7 @@ export function build(m: ManifoldToplevel, given: Params, parts: Part[]) {
 let shell: { key: string; skin: Manifold; underTop: Manifold; underSkin: Manifold } | undefined;
 function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, number][]) {
   const { Manifold, CrossSection } = m, sw = SWITCHES[p.sw], warn: string[] = [], TOP = p.plate;
-  const all = laidAll(m, p), keys = prune(all, p);
+  const all = laidAll(m, p), { keys, tiles } = prune(m, all, p);
   const size = (k: Key, one: number): [number, number] => [((k.w ?? 1) - 1) * p.pitch + one, ((k.h ?? 1) - 1) * p.pitch + one];
   const cap = (k: Key, grow = 0): [number, number] => k.knob ? [KNOB + grow, KNOB + grow] : size(k, 0).map((v, i) => v + sw.keycap[i] + grow) as [number, number];   // the key's cap footprint
   const box = (k: Key, wide: [number, number], lo: number, hi: number) => Manifold.cube([...wide, hi - lo], true).translate([0, 0, (lo + hi) / 2]).transform(k.m as never);
@@ -373,37 +421,37 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const turn = mul(ry(onHinge ? 0 : p.tent), rx(p.tilt));
   // how far a tile's free edge stands out past its key: air, plus the sideways swing of a leaning switch body, so it clears the vertical wall
   const margin = (k: Key) => { const up = mul(turn, k.m)[10]; return p.gap + 0.6 + Math.min(15, (TOP + sw.below) * Math.sqrt(1 - up * up) / up); };
-  const overLip = keys.map(k => box(k, size(k, p.pitch + 2 * (margin(k) + p.wall)), -TOP - p.lip - 0.5, -TOP));   // the plate's underside, wall strip included (the lip runs under it where a notch is closed), clears the bottom plate's lip
+  const overLip = tiles.map(k => box(k, size(k, p.pitch + 2 * (margin(k) + p.wall)), -TOP - p.lip - 0.5, -TOP));   // the plate's underside, wall strip included (the lip runs under it where a notch is closed), clears the bottom plate's lip
   const plate = mul(move(0, 0, Math.max(1 - Manifold.union([bodies, ...hulls]).transform(turn as never).boundingBox().min[2], -Manifold.union(overLip).transform(turn as never).boundingBox().min[2])), turn);
   const W = (s: Manifold) => s.transform(plate as never);
   const grownW = grown.map(W), n = [plate[8], plate[9], plate[10]], at = n[0] * plate[12] + n[1] * plate[13] + n[2] * plate[14];
   const under = (cs: CrossSection, z: number) => cs.isEmpty() ? none : tall(cs).trimByPlane([-n[0], -n[1], -n[2]], -at - z);   // the column, up to plate level z
 
-  // the SKIN: a plate tile under every key, in the key's own frame, and webs hulled between neighbours' edges, so it follows a bowl.
+  // the SKIN: a plate tile under every kept or blank key, in the key's own frame, and webs hulled between neighbours' edges, so it follows a bowl.
   // Tiles reach past the keys on the layout's outer sides by the margin plus the wall, which that strip carries.
-  const frames = keys.map(k => mul(plate, k.m)), reach = (k: Key) => margin(k) + p.wall;
-  const free = keys.map((k, i) => [!keys.some(q => q.side === i), k.side === undefined, !keys.some(q => q.up === i), k.up === undefined]);   // left, right, bottom, top
+  const frames = tiles.map(k => mul(plate, k.m)), reach = (k: Key) => margin(k) + p.wall;
+  const free = tiles.map((k, i) => [!tiles.some(q => q.side === i), k.side === undefined, !tiles.some(q => q.up === i), k.up === undefined]);   // left, right, bottom, top
   const corner = (i: number, sx: number, sy: number): [number, number, number] => {
-    const k = keys[i], out = (side: number) => free[i][side] ? reach(k) : 0.02;   // 0.02 into a neighbour: tiles that only TOUCH (a flat grid) do not fuse into one solid
+    const k = tiles[i], out = (side: number) => free[i][side] ? reach(k) : 0.02;   // 0.02 into a neighbour: tiles that only TOUCH (a flat grid) do not fuse into one solid
     return [i, sx * ((k.w ?? 1) * p.pitch / 2 + out(sx < 0 ? 0 : 1)), sy * ((k.h ?? 1) * p.pitch / 2 + out(sy < 0 ? 2 : 3))];
   };
-  const pieces = keys.map((_, i) => [corner(i, -1, -1), corner(i, 1, -1), corner(i, 1, 1), corner(i, -1, 1)]);
-  keys.forEach((k, i) => {
-    const { up, side } = k, far = side === undefined ? undefined : keys[side].up;
+  const pieces = tiles.map((_, i) => [corner(i, -1, -1), corner(i, 1, -1), corner(i, 1, 1), corner(i, -1, 1)]);
+  tiles.forEach((k, i) => {
+    const { up, side } = k, far = side === undefined ? undefined : tiles[side].up;
     if (up !== undefined) pieces.push([corner(i, -1, 1), corner(i, 1, 1), corner(up, 1, -1), corner(up, -1, -1)]);
     if (side !== undefined) pieces.push([corner(i, 1, -1), corner(i, 1, 1), corner(side, -1, 1), corner(side, -1, -1)]);
-    if (up !== undefined && side !== undefined && far !== undefined && keys[up].side === far) pieces.push([corner(i, 1, 1), corner(up, 1, -1), corner(far, -1, -1), corner(side, -1, 1)]);
+    if (up !== undefined && side !== undefined && far !== undefined && tiles[up].side === far) pieces.push([corner(i, 1, 1), corner(up, 1, -1), corner(far, -1, -1), corner(side, -1, 1)]);
   });
   const drop = (v: V3): V3 => [v[0], v[1], v[2] - BIG];
   const tops = pieces.map(c => c.map(([i, x, y]) => pt(frames[i], x, y, 0))), bots = pieces.map(c => c.map(([i, x, y]) => pt(frames[i], x, y, -TOP)));
   // the thumb cluster sits on its own plane: where its tiles and the fingers' overlap in plan, fill from the lower underside to the higher top, so the step between them is closed
-  const col = (thumb: boolean, face: V3[][], far: number) => Manifold.union(pieces.flatMap((c, i) => !!keys[c[0][0]].thumb === thumb ? [Manifold.hull([...face[i], ...face[i].map(v => [v[0], v[1], v[2] + far] as V3)])] : []));
+  const col = (thumb: boolean, face: V3[][], far: number) => Manifold.union(pieces.flatMap((c, i) => !!tiles[c[0][0]].thumb === thumb ? [Manifold.hull([...face[i], ...face[i].map(v => [v[0], v[1], v[2] + far] as V3)])] : []));
   // the skin and what is under it are a third of a build, and most sliders (floor, lip, screws, grills, seats) leave them as they were:
   // kept from the last build while their corners are the same, to the last digit
-  const shellKey = JSON.stringify([tops, bots, pieces.map(c => !!keys[c[0][0]].thumb)]);
+  const shellKey = JSON.stringify([tops, bots, pieces.map(c => !!tiles[c[0][0]].thumb)]);
   if (shell?.key !== shellKey) {
     if (shell) for (const s of [shell.skin, shell.underTop, shell.underSkin]) { kept.delete(s); s.delete(); }
-    const step = keys.some(k => k.thumb) ? [col(false, tops, -BIG).intersect(col(true, bots, BIG)), col(true, tops, -BIG).intersect(col(false, bots, BIG))] : [];
+    const step = tiles.some(k => k.thumb) ? [col(false, tops, -BIG).intersect(col(true, bots, BIG)), col(true, tops, -BIG).intersect(col(false, bots, BIG))] : [];
     const skin = Manifold.union([...pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i]])), ...step]);
     const underTop = Manifold.union(pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i], ...tops[i].map(drop), ...bots[i].map(drop)])));   // everything below the skin's top
     shell = { key: shellKey, skin, underTop, underSkin: underTop.subtract(skin) };                                                            // and below its underside
@@ -459,16 +507,19 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // the deck: only where the outline runs past the roof (round parts, across notches). It sits at the rim's level, raised if need be so
   // its underside clears the bottom plate's lip at its own lowest point
   // crumbs of deck under 1.6 mm wide (the closing rounds the roof's inside corners) are dropped, outline and all: each one stood a fin of wall up to deck level
-  const level0 = keys.every(k => Math.abs(k.m[14]) < 1e-6 && k.m[10] > 0.999999);
-  const gapsW = innerW.offset(p.wall, 'Round').subtract(roofW), deckW = gapsW.offset(-0.8).offset(0.8).add(gapsW.intersect(ears)), outerW = roofW.add(deckW.offset(0.02));   // 0.02 over the roof: a deck that only touches it can come out as its own island
-  // but a crumb with case nearly all round it is a slit or pinhole THROUGH the plate, between tiles that stop just short of each other (a
-  // board's thumb keys half a key off the grid). Those are bridged with skin: the hull of the skin on either side, over the slit only
-  const mends = gapsW.subtract(deckW).decompose().filter(c => {
+  const level0 = tiles.every(k => Math.abs(k.m[14]) < 1e-6 && k.m[10] > 0.999999);
+  const gapsW = innerW.offset(p.wall, 'Round').subtract(roofW), deckW = gapsW.offset(-0.8).offset(0.8).add(gapsW.intersect(ears));
+  // a crumb with case nearly all round it is a slit or pinhole THROUGH the plate, between tiles that stop just short of each other (a
+  // board's thumb keys half a key off the grid). Those are bridged with skin: the hull of the skin on either side, over the slit only,
+  // and included in outerW so outerW.offset(-p.wall) does not grow the pinhole into a solid pillar inside innerW
+  const mendW = gapsW.subtract(deckW).decompose().filter(c => {
     const round = c.offset(0.4).subtract(c);
     return c.area() > 0.02 && round.subtract(roofW).subtract(deckW).area() < 0.25 * round.area();      // skin or deck: either way it is boxed in
-  }).map(c => level0
+  });
+  const mends = mendW.map(c => level0
     ? under(c.offset(0.05), 0).subtract(under(c.offset(0.05), -TOP))                               // every key in one plane: a piece of that plate
     : Manifold.hull([skin.intersect(tall(c.offset(1.2)))]).intersect(tall(c.offset(0.05))));      // ponytail: in a bowl, the hull of the skin either side. Its edges can ramp; patch per tile pair if a bowled board shows it
+  const outerW = CrossSection.union([roofW, deckW.offset(0.02), ...mendW.map(c => c.offset(0.05))]);   // 0.02 over the roof: a deck that only touches it can come out as its own island
   innerW = innerW.intersect(outerW.offset(-p.wall, 'Round'));
   if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
   const low = Math.min(...deckW.toPolygons().flat().map(([x, y]) => (at - TOP - n[0] * x - n[1] * y) / n[2]));
@@ -480,10 +531,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const beside = deckW.offset(p.wall + 0.2, 'Round');
   const crown = Manifold.union([underTop, under(beside, level), ...(p.rim > 0 ? [under(outerW, p.rim)] : [])]);
   const ring = tall(roofW.subtract(windowW)).intersect(crown)
-    .subtract(underSkin.intersect(tall(innerW)).subtract(tall(beside).subtract(under(beside, level - TOP))));   // hollow under the skin inside the outline; beside a deck, only below the deck's underside, so the step between them stays closed
+    .subtract(underSkin.intersect(tall(innerW)).subtract(tall(beside).subtract(under(beside, level - TOP))).add(under(innerW, level - TOP).subtract(underTop)));   // hollow under the skin inside the outline; beside a deck, only below the deck's underside, plus any 0.01 mm overhang where roofW exceeds underTop
 
   // the wrist rest, part of the case: its top set from the lowest cap top over the desk
-  const rested = p.rest ? rest(m, outerW, Math.min(...frames.map(f => pt(f, 0, 0, sw.top)[2])), p.rest, p.restDrop, p.wall) : undefined;
+  const rested = p.rest ? rest(m, outerW, Math.min(...keys.map(k => pt(mul(plate, k.m), 0, 0, sw.top)[2])), p.rest, p.restDrop, p.wall) : undefined;
   const lift = plate[14], fixings = holed ? holed.map(at => ({ at, ...throughPcb(m, at, p.floor, SCREWS[p.screw], [pcbLo + lift, pcbHi + lift, -TOP + lift, lift]) }))
     : spots.map(at => ({ at, ...screw(m, at, p.floor, !!p.insert, SCREWS[p.screw]) }));
   // the key plate stays whole: an opening out of a part's top that would go through the plate under a keycap is not cut, and a part

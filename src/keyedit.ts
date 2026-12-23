@@ -1,21 +1,22 @@
 // Keys moved or removed by hand on the model: pick a cap, nudge or remove it. Moves (S.p.edits) and removals (S.p.gone) live in the design
 // (applied in geom.ts layout()), so they are in the link, in undo and in the print. Both hands change together: the left is the mirror.
 import * as THREE from 'three';
-import { onBuilt, rebuild } from './build';
+import { onBuilt, rebuild, syncLink } from './build';
 import { onPcb } from './geom';
 import { capAt } from './press';
 import { $, S } from './state';
 import { measuring } from './measure';
 import { canvas, caps, draw, gizmo, onHand, paint, themed } from './view';
 
-const btn = $<HTMLButtonElement>('#editKeys'), hint = $('#editHint'), del = $<HTMLButtonElement>('#editRemove'), lit = paint(themed('--accent'));
-let on = false, key: number | undefined, left = false, down = [0, 0];
+const btn = $<HTMLButtonElement>('#editKeys'), hint = $('#editHint'), del = $<HTMLButtonElement>('#editRemove'), note = $('#editNote'), lit = paint(themed('--accent'));
+let on = false, key: number | undefined, tried: number | undefined, left = false, down = [0, 0];
+const say = (msg = '') => { note.textContent = msg; note.hidden = !msg; };
 
 export function editKeys(now = !on) {
-  on = now && !onPcb(S.p); if (!on) key = undefined;
+  on = now && !onPcb(S.p); if (!on) { key = undefined; say(); }
   btn.setAttribute('aria-pressed', String(on)); hint.hidden = !on; draw();
 }
-export function pick(k?: number, isLeft = false) { key = k; left = isLeft; draw(); }
+export function pick(k?: number, isLeft = false) { key = k; left = isLeft; say(); draw(); }
 const canRemove = () => {
   if (key === undefined || !S.last) return false;
   const k = S.last.keys.find(q => q.id === key);
@@ -23,14 +24,27 @@ const canRemove = () => {
 };
 export function remove() {
   if (!canRemove()) return;
+  tried = key; say();
   S.p.gone = [...S.p.gone.filter(i => i !== key), key!];                                               // a new array: S.p.gone starts as DEFAULTS' own
   key = undefined; draw(); rebuild();
 }
 btn.onclick = () => editKeys();
 del.onclick = () => remove();
-$('#editReset').onclick = () => { S.p.edits = []; S.p.gone = []; key = undefined; rebuild(); };
+$('#editReset').onclick = () => { S.p.edits = []; S.p.gone = []; key = undefined; tried = undefined; say(); rebuild(); };
 for (const b of hint.querySelectorAll<HTMLButtonElement>('[data-nudge]')) b.onclick = () => { const [x, y, r] = b.dataset.nudge!.split(',').map(Number); nudge(x, y, r); };   // the same moves as the keys, for a touch screen
-onBuilt.push(() => { btn.disabled = onPcb(S.p); if (on && btn.disabled) editKeys(false); if (key !== undefined && !S.last?.keys.some(k => k.id === key)) key = undefined; });   // on its own PCB the board puts the keys
+onBuilt.push(r => {
+  btn.disabled = onPcb(S.p); if (on && btn.disabled) editKeys(false);                                  // on its own PCB the board puts the keys
+  if (key !== undefined && !r.keys.some(k => k.id === key)) key = undefined;
+  if (document.body.classList.contains('building')) return;                                            // wait for the newest build before dropping skipped removals
+  if (!onPcb(S.p) && S.p.mode === 'kb' && S.p.gone.length) {
+    const kept = new Set(r.keys.map(k => k.id)), next = S.p.gone.filter(i => !kept.has(i));
+    if (next.length !== S.p.gone.length) {
+      if (tried !== undefined && kept.has(tried)) say('That key holds the board together: it stays.');
+      S.p.gone = next; syncLink();                                                                     // drop skipped removals from the link without adding an undo step or rebuilding
+    }
+  }
+  tried = undefined;
+});
 
 canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
 canvas.addEventListener('pointerup', e => {
@@ -42,6 +56,7 @@ canvas.addEventListener('pointerup', e => {
 /** Move the picked key by this much in its own frame (mm, deg). A key back where the layout put it keeps no edit. */
 function nudge(dx: number, dy: number, dr: number) {
   if (key === undefined) return;
+  say();
   const s = left ? -1 : 1, [, x, y, r] = S.p.edits.find(e => e[0] === key) ?? [key, 0, 0, 0], round = (v: number) => Math.round(v * 100) / 100;
   const lim = (v: number, m: number) => Math.max(-m, Math.min(m, round(v)));   // the link keeps a key within 40 mm and 90 degrees (state.ts fromLink): so does the hand, or a reload moves it back
   const next = [key, lim(x + s * dx, 40), lim(y + dy, 40), lim(r + s * dr, 90)];

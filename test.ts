@@ -398,8 +398,84 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   }
   const pcb = { ...BOARD, preset: 'crkbd/rev1', wired: 'pcb' as const };
   assert.equal(layout(m, { ...pcb, gone: [0, 5] }).length, layout(m, pcb).length, 'on its own PCB, gone dropped a key');
-  assert.equal(layout(m, { ...DEFAULTS, gone: Array.from({ length: DEFAULTS.cols * DEFAULTS.rows }, (_, i) => i) }).length, layout(m, DEFAULTS).length, 'removing every finger key was not refused');
-  console.log('ok  keys removed on the model: fitted and Corne build clean, neighbours re-pointed, holes closed');
+  // B1, B2, B3: interior removals keep blank plate tiles (no cavity walls, watertight STL, no switch hole), outer removals shrink cleanly, parts stay seated
+  const FLAT = { ...BOARD, tent: 0, tilt: 0 };
+  const partBox = (x: number, y: number, z: number): Part => ({ id: 1, name: 'mcu', port: -2, points: new Float32Array([-9, 9].flatMap(a => [-16, 16].flatMap(b => [-1.5, 1.5].flatMap(c => [a, b, c])))), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1] });
+  const cases: [string, Params, number[], number[], ((ks: ReturnType<typeof layout>) => Part[])?][] = [
+    ['DEFAULTS [7]', DEFAULTS, [7], [7]],
+    ['DEFAULTS [1,4,7,10,13,16]', DEFAULTS, [1, 4, 7, 10, 13, 16], [1, 4, 7, 10, 13, 16]],
+    ['DEFAULTS [6,7,8]', DEFAULTS, [6, 7, 8], [6, 7, 8]],
+    ['DEFAULTS [0,3,6,9,12,15]', DEFAULTS, [0, 3, 6, 9, 12, 15], []],
+    ['DEFAULTS bowl15/dish5 [7]', { ...DEFAULTS, bowl: 15, dish: 5 }, [7], [7]],
+    ['DEFAULTS bowl15/dish5 [1,4,7,10,13,16]', { ...DEFAULTS, bowl: 15, dish: 5 }, [1, 4, 7, 10, 13, 16], [1, 4, 7, 10, 13, 16]],
+    ['DEFAULTS bowl15/dish5 [6,7,8]', { ...DEFAULTS, bowl: 15, dish: 5 }, [6, 7, 8], [6, 7, 8]],
+    ['crkbd/rev1 [8]', { ...FLAT, preset: 'crkbd/rev1' }, [8], [8]],
+    ['ferris/sweep [0]', { ...FLAT, preset: 'ferris/sweep' }, [0], []],
+    ['ferris/sweep [7]', { ...FLAT, preset: 'ferris/sweep' }, [7], [7]],
+    ['ferris/sweep [15,16]', { ...FLAT, preset: 'ferris/sweep' }, [15, 16], []],
+    ['planck/rev6 [17]', { ...FLAT, preset: 'planck/rev6' }, [17], [17]],
+    ['B2 DEFAULTS part@k0 [0]', DEFAULTS, [0], [], ks => [partBox(ks[0].x, ks[0].y, -14)]],
+    ['B2 crkbd part@k6 [6]', { ...FLAT, preset: 'crkbd/rev1' }, [6], [6], ks => [partBox(ks[6].x, ks[6].y, -14)]],
+    ['B3 planck 3 mid cols', { ...FLAT, preset: 'planck/rev6' }, [4, 16, 28, 40, 5, 17, 29, 41, 6, 18, 30, 42], [4, 16, 28, 40, 5, 17, 29, 41, 6, 18, 30, 42]],
+  ];
+  for (const [name, base, gone, blanks, mkParts] of cases) {
+    const from = mark();
+    const full = layout(m, base), ps = mkParts ? mkParts(full) : [];
+    const fullB = build(m, base, ps), r = build(m, { ...base, gone }, ps);
+    assert.equal(r.solid.decompose().length, 1, `${name}: body in ${r.solid.decompose().length} pieces`);
+    assert.ok(r.base.decompose().length <= fullB.base.decompose().length, `${name}: base in ${r.base.decompose().length} pieces (full ${fullB.base.decompose().length})`);
+    assert.deepEqual(r.warn.filter(w => !fullB.warn.includes(w)), [], `${name}: new warnings: ${r.warn}`);
+    const fullOk = checkFile('full', stl(fullB.body, false)).ok, chk = checkFile(name, stl(r.body, false));
+    if (fullOk) assert.ok(chk.ok, `${name}: body STL failed check: ${chk.issues.join('; ')}`);
+    const deep = base.plate + SWITCHES[base.sw].below, h = SWITCHES[base.sw].hole - 0.2;
+    for (const k of r.keys) assert.ok(m.Manifold.cube([6, 6, deep + 20], true).translate([0, 0, 10 - deep / 2]).transform(k.m as never).transform(r.plate as never).intersect(r.solid).volume() < 1e-3, `${name}: kept key ${k.id} switch hole blocked`);
+    for (const gi of blanks) {
+      const k = full[gi];
+      const cav = (b: typeof r) => m.Manifold.cube([h, h, 1], true).transform(k.m as never).transform(b.plate as never).project().extrude(4).translate([0, 0, 0.5]).intersect(b.solid).volume();
+      assert.ok(cav(r) <= cav(fullB) + 1e-2, `${name}: blank key ${gi} left ${cav(r).toFixed(1)} mm3 in cavity (full ${cav(fullB).toFixed(1)})`);
+      assert.ok(m.Manifold.cube([h, h, base.plate], true).translate([0, 0, -base.plate / 2]).transform(k.m as never).transform(r.plate as never).intersect(r.solid).volume() > 0.9 * h * h * base.plate, `${name}: blank key ${gi} plate is not solid`);
+    }
+    if (name === 'B3 planck 3 mid cols') assert.equal(r.keys.length, full.length - 12, 'planck 3 mid cols: expected 12 fewer keys');
+    release(from);
+  }
+  { // outer column gone: case narrows by about a key
+    const from = mark();
+    const fullB = build(m, DEFAULTS, []), r = build(m, { ...DEFAULTS, gone: [15, 16, 17] }, []);
+    assert.ok(fullB.size[0] - r.size[0] > 14 && fullB.size[0] - r.size[0] < 24, `outer column gone narrowed by ${(fullB.size[0] - r.size[0]).toFixed(1)} mm`);
+    release(from);
+  }
+  { // removal list that would split a board (Redox keeping key 0 + thumbs): applied up to the last key that keeps it whole, one piece
+    const from = mark();
+    const base = { ...FLAT, preset: 'redox/rev1/base' }, full = layout(m, base);
+    const gone = full.map((_, i) => i).filter(i => i !== 0 && !full[i].thumb);
+    const r = build(m, { ...base, gone }, []);
+    assert.ok(r.keys.length > full.filter(k => k.thumb).length + 1 && r.keys.length < full.length, `redox split list kept ${r.keys.length}/${full.length} keys`);
+    assert.ok(r.solid.decompose().length === 1 && r.base.decompose().length === 1, 'redox split list broke into pieces');
+    assert.deepEqual(r.warn, [], `redox split list warnings: ${r.warn}`);
+    release(from);
+  }
+  { // B5: every finger key in gone -> each removal stands or falls alone; exactly one finger key remains when removed toward the thumb (or without thumbs / on Corne)
+    for (const [label, p, gone] of [
+      ['DEFAULTS outer-in', DEFAULTS, Array.from({ length: DEFAULTS.cols * DEFAULTS.rows }, (_, i) => DEFAULTS.cols * DEFAULTS.rows - 1 - i)],
+      ['DEFAULTS no thumbs', { ...DEFAULTS, thumbs: 0 }, Array.from({ length: DEFAULTS.cols * DEFAULTS.rows }, (_, i) => i)],
+      ['crkbd/rev1', { ...FLAT, preset: 'crkbd/rev1' }, Array.from({ length: 18 }, (_, i) => i)],
+    ] as [string, Params, number[]][]) {
+      const ks = layout(m, { ...p, gone });
+      assert.equal(ks.filter(k => !k.thumb).length, 1, `${label}: expected 1 finger key left, got ${ks.filter(k => !k.thumb).length}`);
+    }
+    const allF = Array.from({ length: DEFAULTS.cols * DEFAULTS.rows }, (_, i) => i);
+    assert.ok(!layout(m, { ...DEFAULTS, gone: [...allF, 20] }).some(k => k.id === 20), 'B5: thumb removal after all finger keys was refused');
+  }
+  { // B4: zmkShield reads legends by k.id, not pruned position
+    const ks = layout(m, { ...DEFAULTS, gone: [0] });
+    const right = Array.from({ length: 21 }, (_, i) => String.fromCharCode(65 + i)), left = Array.from({ length: 21 }, (_, i) => String.fromCharCode(65 + i));
+    const km = zmkShield(ks, [right, left]).find(f => f.name.endsWith('.keymap'))!.text;
+    const binds = km.split('bindings = <')[1].split('>;')[0].match(/&\w+( [A-Z0-9]+)?/g)!;
+    assert.equal(binds.length, 40, `zmkShield gone:[0]: expected 40 bindings, got ${binds.length}`);
+    assert.ok(!binds.includes('&kp A'), 'zmkShield gone:[0]: removed key 0 legend A still bound');
+    assert.ok(binds.includes('&kp U'), 'zmkShield gone:[0]: last key 20 legend U shifted off');
+  }
+  console.log('ok  keys removed on the model: blank tiles, no islands, outer shrink, parts, B5 and ZMK legends');
 }
 { // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
   const near = (id: string) => nearest({ ...DEFAULTS, preset: id });
