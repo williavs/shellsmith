@@ -1,7 +1,7 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
 import * as THREE from 'three';
-import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, nearest, onPcb, settle, type Mesh, type Params } from './geom';
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, applyHand, nearest, onPcb, settle, type Mesh, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
@@ -123,8 +123,7 @@ if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // a link
 $('#relock').onclick = () => choose(S.p.from);
 $('#handOpen').onclick = () => measureHand(S.p, (f, thumb) => {
   if (lockable()) unlock();
-  const r = (v: number) => Math.round(v * 10) / 10 + 0;
-  Object.assign(S.p, fromLink({ ...S.p, ...f, ...(thumb ? { thumb: [r(thumb.at[0]), r(thumb.at[1]), r(thumb.turn)], thumbX: 0, thumbY: 0, thumbRot: 0 } : {}) }));
+  Object.assign(S.p, applyHand(S.p, f, thumb, fromLink));
   sync.forEach(g => g()); rebuild();
 });
 $('#thumbForget').onclick = () => { const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS; Object.assign(S.p, { thumb, thumbX, thumbY, thumbRot }); sync.forEach(f => f()); rebuild(); };

@@ -190,6 +190,12 @@ export function nearest(p: Params): Partial<Params> {
   const len = (f: 'index' | 'ring' | 'pinky') => { const dy = top.flatMap((y, c) => FINGERS[c] === f ? [y - top[mid]] : []); return dy.length ? Math.round(p.middle + dy.reduce((a, b) => a + b) / dy.length / STAGGER_K) : p[f]; };
   return { cols: cols.length, rows: most, thumbs: keys.length - fingers.length, index: len('index'), ring: len('ring'), pinky: len('pinky') };
 }
+/** Apply a hand measurement through `sanitize` (state.ts fromLink), zeroing thumbX/Y/Rot only when the thumb measure survived. */
+export function applyHand(now: Params, f: Partial<Params>, thumb: { at: [number, number]; turn: number } | undefined, sanitize: (o: Record<string, unknown>) => Params): Params {
+  const r = (v: number) => Math.round(v * 10) / 10 + 0;
+  const next = sanitize({ ...now, ...f, ...(thumb ? { thumb: [r(thumb.at[0]), r(thumb.at[1]), r(thumb.turn)] } : {}) });
+  return thumb && next.thumb.length ? { ...next, thumbX: 0, thumbY: 0, thumbRot: 0 } : next;
+}
 // an arc from under the inner column (or from a measured thumb, its resting key at home + at), stepping toward the other hand on its own plane
 function thumbArc(a: Key, home: Key, p: Params, down: number): Key[] {
   if (!p.thumbs) return [];
@@ -417,9 +423,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const pieces = tiles.map((_, i) => [corner(i, -1, -1), corner(i, 1, -1), corner(i, 1, 1), corner(i, -1, 1)]);
   tiles.forEach((k, i) => {
     const { up, side } = k, far = side === undefined ? undefined : tiles[side].up;
-    // webs anchor 0.5 inside their tiles so they overlap cleanly instead of meeting face-to-face on coplanar vertices (and flat up / 4-corner webs stay 0.96 thick, not slivers)
-    if (up !== undefined) pieces.push([corner(i, -1, 1, 0, 0.5), corner(i, 1, 1, 0, 0.5), corner(up, 1, -1, 0, 0.5), corner(up, -1, -1, 0, 0.5)]);
-    if (side !== undefined) pieces.push([corner(i, 1, -1, 0.5, 0), corner(i, 1, 1, 0.5, 0), corner(side, -1, 1, 0.5, 0), corner(side, -1, -1, 0.5, 0)]);
+    // webs anchor 0.5 inside their tiles on interior edges so they overlap cleanly instead of forming 0.04 coplanar slivers or meeting
+    // face-to-face, while keeping exact outer corners on free edges so staggered/splayed perimeters get no V-notch or bulge
+    if (up !== undefined) pieces.push([corner(i, -1, 1, free[i][0] ? 0 : 0.5, 0.5), corner(i, 1, 1, free[i][1] ? 0 : 0.5, 0.5), corner(up, 1, -1, free[up][1] ? 0 : 0.5, 0.5), corner(up, -1, -1, free[up][0] ? 0 : 0.5, 0.5)]);
+    if (side !== undefined) pieces.push([corner(i, 1, -1, free[i][2] ? 0 : 0.5, 0), corner(i, 1, 1, free[i][3] ? 0 : 0.5, 0), corner(side, -1, 1, free[side][3] ? 0 : 0.5, 0), corner(side, -1, -1, free[side][2] ? 0 : 0.5, 0)]);
     if (up !== undefined && side !== undefined && far !== undefined && tiles[up].side === far) pieces.push([corner(i, 1, 1, 0.5, 0.5), corner(up, 1, -1, 0.5, 0.5), corner(far, -1, -1, 0.5, 0.5), corner(side, -1, 1, 0.5, 0.5)]);
   });
   const drop = (v: V3): V3 => [v[0], v[1], v[2] - BIG], rise = (v: V3): V3 => [v[0], v[1], v[2] + BIG];
@@ -434,7 +441,9 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const step = tiles.some(k => k.thumb) ? [col(false, tops, -BIG).intersect(col(true, bots, BIG)), col(true, tops, -BIG).intersect(col(false, bots, BIG))] : [];
     const skin = Manifold.union([...pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i]])), ...step]);
     const underTop = Manifold.union(pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i], ...tops[i].map(drop), ...bots[i].map(drop)])));   // everything below the skin's top
-    const overBot = Manifold.union(pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i], ...tops[i].map(rise), ...bots[i].map(rise)])));    // skin and everything above its underside
+    const wide = (z: number) => pieces.map(c => c.map(([i, x, y]) => pt(frames[i], x + Math.sign(x) * (free[i][x < 0 ? 0 : 1] ? 0.02 : 0), y + Math.sign(y) * (free[i][y < 0 ? 2 : 3] ? 0.02 : 0), z)));
+    const topsW = wide(0), botsW = wide(-TOP);
+    const overBot = Manifold.union(pieces.map((_, i) => Manifold.hull([...topsW[i], ...botsW[i], ...topsW[i].map(rise), ...botsW[i].map(rise)])));    // skin and everything above its underside, 0.02 past free edges so it clears roofW's project() overhang
     shell = { key: shellKey, skin, underTop, underSkin: underTop.subtract(skin), overBot };                                                        // and below its underside
     for (const s of [skin, underTop, shell.underSkin, overBot]) kept.add(s);
   }
@@ -505,15 +514,12 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
   const low = Math.min(...deckW.toPolygons().flat().map(([x, y]) => (at - TOP - n[0] * x - n[1] * y) / n[2]));
   const level = Math.max(p.rim, (p.lip + 1.5 - low) * n[2]);
-  // into the wall beside it by 0.4 (the wall stands that high there anyway): a deck cut off at the wall's face only touches it, and whether
-  // a touch joins is the arithmetic's luck (a light's pod behind the keys came off when an ear 15 mm away moved the numbers)
-  const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(roofM.subtract(deckW.offset(0.4, 'Round'))));
-  // the wall under the skin's edge. Its top FOLLOWS THE SKIN; it only rises to the deck beside a deck, or to the rim when one is asked for
+  // the wall under the skin's edge and the deck round parts / across notches as one solid (no coplanar deck/ring overlap seam).
+  // Its top follows the skin, rising to deck level beside a deck, or to the rim when one is asked for; hollowed under skin (and below deck) inside innerW
   const beside = deckW.offset(p.wall + 0.2, 'Round');
   const crown = Manifold.union([underTop, under(beside, level), ...(p.rim > 0 ? [under(outerW, p.rim)] : [])]);
-  // hollow inside innerW is everything outside overBot (strictly below skin under it, and continuously across skin's boundary into roofW's
-  // ~1e-9 mm project() overhang, so no vertical paper curtain is left and step walls above skin stay whole); beside a deck, only below level - TOP
-  const ring = (deckW.isEmpty() && p.rim === 0 ? underTop.subtract(tall(roofM.offset(-p.wall, 'Round'))) : tall(roofW.subtract(roofM.offset(-p.wall, 'Round'))).intersect(crown))
+  const shellW = (deckW.isEmpty() ? roofW : outerW).subtract(roofM.offset(-p.wall, 'Round'));
+  const ring = tall(shellW).intersect(crown)
     .subtract(tall(innerW).subtract(overBot).subtract(tall(beside).subtract(under(beside, level - TOP))));
 
   // the wrist rest, part of the case: its top set from the lowest cap top over the desk
@@ -538,13 +544,13 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     if (top <= 0 || faceUp(q.port) || q.stem !== undefined || grownW[i].subtract(underSkin).volume() < 0.05 * grownW[i].volume()) return [];
     return [{ shell: W(plan.offset(p.wall, 'Round').extrude(top + p.wall + TOP).translate([0, 0, -TOP])), room: W(plan.extrude(top + BIG).translate([0, 0, -BIG])) }];
   });
-  const walls = Manifold.union([deck, skin, ring, ...mends, ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
+  const walls = Manifold.union([skin, ring, ...mends, ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
   const cut = Manifold.union([walls, ...fixings.map(f => f.boss)]).subtract(Manifold.union([
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
     W(Manifold.union(keys.flatMap(k => [
       box(k, [sw.hole, sw.hole], -TOP - 1, 1), box(k, [sw.hole + 2, sw.hole + 2], -TOP - sw.below, -sw.lip),   // the hole, and the pocket under the lip the clips catch
       ...stabs(k).flatMap(x => [stab(k, x, 0, -TOP - 1, 1), stab(k, x, 2, -TOP - sw.below, -sw.lip)]),          // a stabilizer's hole and pocket, the same way
-      box(k, cap(k, 1), 0.01, 40),                                                               // nothing stands where the cap travels
+      box(k, cap(k, 1.04), 0.01, 40),                                                            // nothing stands where the cap travels (+0.02/side so 19 mm pitch PCBs overlap, not touch face-to-face)
     ]))),
     ...grownW, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(n => n.plan.extrude(n.top)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
   ])).trimByPlane([0, 0, 1], 0);

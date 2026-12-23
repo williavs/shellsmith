@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { build, DEFAULTS, keycaps, layout, nearest, settle, SWITCHES, type Params, type Part } from './src/geom.ts';
+import { applyHand, build, DEFAULTS, keycaps, layout, nearest, settle, SWITCHES, type Params, type Part } from './src/geom.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -630,6 +630,50 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     release(from);
   }
   console.log('ok  deep-well step walls intact, open bay stays open, and partial-region / bowled removals pass check()');
+}
+{ // F1: tented rim=0 builds export the solid's volume (no z=0 cavity-mouth double sheet); F2/F3: free-edge webs, unified deck+ring,
+  // overBot overhang margin and 19 mm cap clearance keep check() clean; F4: out-of-range hand thumb keeps default cluster sliders
+  for (const [name, p] of [
+    ['F1 ergotravel/rev1 rim 0 tent 14 wall 2.4', { ...DEFAULTS, preset: 'ergotravel/rev1', wired: 'hand', rim: 0, tent: 14, wall: 2.4 }],
+    ['F1 ergotravel/rev1 rim 0 tent 14 wall 2', { ...DEFAULTS, preset: 'ergotravel/rev1', wired: 'hand', rim: 0, tent: 14, wall: 2 }],
+    ['F1 redox/rev1/base rim 0 tent 14 wall 2', { ...DEFAULTS, preset: 'redox/rev1/base', wired: 'hand', rim: 0, tent: 14, wall: 2 }],
+  ] as [string, Params][]) {
+    const from = mark();
+    const r = build(m, p, []), chk = checkFile(name, stl(r.body, false)), diff = Math.abs(chk.volume - r.solid.volume());
+    assert.ok(diff < 1, `${name}: STL volume ${chk.volume} vs solid ${r.solid.volume().toFixed(2)} (diff ${diff.toFixed(2)} mm³)`);
+    assert.ok(chk.ok, `${name}: body STL failed check: ${chk.issues.join('; ')}`);
+    release(from);
+  }
+  for (const [name, p] of [
+    ['F2a shallow bowl splayed rim 4 wall 2.4', { ...DEFAULTS, cols: 6, rows: 3, thumbs: 3, bowl: 9, dish: 3, splay: 4, tilt: 0, thumbDrop: 3, thumbTilt: 5, thumbRoll: 8, rim: 4, tent: 0, wall: 2.4 }],
+    ['F2b DEFAULTS rim 0 tent 0 wall 2', { ...DEFAULTS, rim: 0, tent: 0, wall: 2 }],
+    ['F2c DEFAULTS tent 0 thumb [-25,-55,0]', { ...DEFAULTS, tent: 0, thumb: [-25, -55, 0], thumbX: 0, thumbY: 0, thumbRot: 0 }],
+    ['F3a lily58/rev1 hand rim 4 tent 14 wall 2.4', { ...DEFAULTS, preset: 'lily58/rev1', wired: 'hand', rim: 4, tent: 14, wall: 2.4 }],
+    ['F3b hillside/46/0_1 pcb rim 4 tent 0 wall 2', { ...DEFAULTS, preset: 'hillside/46/0_1', wired: 'pcb', rim: 4, tent: 0, wall: 2 }],
+    ['F3c glove80 bowl 15 dish 5 rim 4 gone [5,11,17,26]', { ...DEFAULTS, preset: 'zmk/glove80', bowl: 15, dish: 5, rim: 4, tent: 0, gone: [5, 11, 17, 26] }],
+    ['lily58/rev1 pcb rim 4 wall 2.4', { ...DEFAULTS, preset: 'lily58/rev1', wired: 'pcb', rim: 4, tent: 0, wall: 2.4 }],
+  ] as [string, Params][]) {
+    const from = mark();
+    const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
+    assert.ok(chk.ok, `${name}: body STL failed check: ${chk.issues.join('; ')}`);
+    release(from);
+  }
+  // F4: state.ts fromLink drops an out-of-range thumb to []; applyHand must zero thumbX/Y/Rot only when thumb survived
+  const sanitize = (o: Record<string, unknown>): Params => {
+    const p = { ...DEFAULTS, ...(o as Partial<Params>), thumb: [] as number[] };
+    const t = o.thumb;
+    if (!p.preset && Array.isArray(t) && t.length === 3 && t.every(Number.isFinite) && t[0] >= -110 && t[0] <= 30 && t[1] >= -110 && t[1] <= 20 && t[2] >= -40 && t[2] <= 110) p.thumb = [...t];
+    return p;
+  };
+  const keptThumb = applyHand(DEFAULTS, { middle: 82 }, { at: [-30.14, -58.26], turn: 35.04 }, sanitize);
+  assert.deepEqual(keptThumb.thumb, [-30.1, -58.3, 35]);
+  assert.deepEqual([keptThumb.thumbX, keptThumb.thumbY, keptThumb.thumbRot], [0, 0, 0], 'F4: in-range thumb did not zero thumb sliders');
+  const droppedThumb = applyHand(DEFAULTS, { middle: 82 }, { at: [-150, -58], turn: 35 }, sanitize);
+  assert.deepEqual(droppedThumb.thumb, []);
+  assert.deepEqual([droppedThumb.thumbX, droppedThumb.thumbY, droppedThumb.thumbRot], [DEFAULTS.thumbX, DEFAULTS.thumbY, DEFAULTS.thumbRot], 'F4: out-of-range thumb zeroed default thumb sliders');
+  const noThumb = applyHand({ ...DEFAULTS, thumb: [-30, -58, 35], thumbX: 3, thumbY: -2, thumbRot: 5 }, { middle: 82 }, undefined, sanitize);
+  assert.deepEqual([noThumb.thumbX, noThumb.thumbY, noThumb.thumbRot], [3, -2, 5], 'F4: finger-only measure disturbed thumb nudges');
+  console.log('ok  F1 volume match, F2/F3 clean meshes, and F4 hand-measure thumb slider guard');
 }
 { // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
   const near = (id: string) => nearest({ ...DEFAULTS, preset: id });
