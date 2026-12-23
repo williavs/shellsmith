@@ -180,6 +180,13 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
       assert.ok(Math.abs(open - cut) < 0.1, `${name} under slide lid (tol ${tol}): opening cut ${open.toFixed(3)} mm3, expected ${cut}`);
     }
   }
+  // loose fit does not lift hanging bodies above a shell's roof: a short plunger that cleared the lid at 3999470 still clears it
+  for (const [tol, top] of [[0.2, 3.75], [0.3, 3.85]]) {
+    const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', lid: 'slide', tol }, [{ id: 1, name: `short switch ${top}`, points: new Float32Array([...cube(-3, 3, -3, 3, 0, 3.6), ...cube(-1.75, 1.75, -1.75, 1.75, 3.6, top)]), stem: 3.6, under: 0, matrix: at0(0, 0, 3) }]);
+    const hit = hullOf(m, r.parts[0]).transform(r.parts[0].matrix as never).intersect(r.base).volume();
+    assert.ok(hit <= 1e-3, `short switch (${top}) under slide lid (tol ${tol}): hull intersects lid by ${hit.toFixed(3)} mm3`);
+    assert.ok(!r.warn.some(w => /stands up through the sliding lid/.test(w)), `short switch (${top}) under slide lid (tol ${tol}) warned: ${r.warn}`);
+  }
   const shelfGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(tact6(4.3), 3));
   shelfGeo.center().rotateX(Math.PI / 2).computeBoundingBox();
   const swShelf = wants('Button Switch THT: SW_PUSH_6mm_H4.3mm', shelfGeo);

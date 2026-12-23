@@ -39,7 +39,7 @@ export function ceiling(m: ManifoldToplevel, parts: Part[], headroom: number, ca
 }
 
 /** The parts as they sit in a case `H` tall inside: each hanging one moved up so its body's top sits at `roof` (in a shell's pocket,
- *  GAP short of its roof; under a sliding lid, GAP short of the lid's underside — or lower for a capped button, so its cap's flange fits). */
+ *  GAP short of its roof; under a sliding lid, at least GAP under the lid's underside and no higher than in a shell — or lower for a capped button, so its cap's flange fits). */
 export const hang = (m: ManifoldToplevel, parts: Part[], H: number, caps = new Map<number, Cap>(), roof = H + CLEAR - GAP) =>
   parts.map((q, i) => {
     if (!hangs(q)) return q;

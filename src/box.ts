@@ -26,7 +26,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const { Manifold: M, CrossSection: CS } = m, warn: string[] = [], slide = p.lid === 'slide';
   // a knob or button stands up through the top. A fingertip (8 mm round) dips w²/64 into a hole w wide: 0.25 mm into a 4 mm plunger's, 2 mm into
   // a 12 mm cap's. When a plunger ends further under the outside top than that, the button sits lower and gets a printed cap — unless its flange has no room
-  const f = fit('snug', p.tol), over = slide ? fit('slide', p.tol) + LID : p.wall, roof = slide ? fit('slide', p.tol) - GAP : CLEAR - GAP, fClear = CLEAR + f, rRim = fClear + RIM.wide, capH = FLANGE + FLANGE_AIR + CAP_PIN;
+  const f = fit('snug', p.tol), over = slide ? fit('slide', p.tol) + LID : p.wall, roof = (slide ? Math.min(fit('slide', p.tol), CLEAR) : CLEAR) - GAP, fClear = CLEAR + f, rRim = fClear + RIM.wide, capH = FLANGE + FLANGE_AIR + CAP_PIN;
   const lipH = slide ? 0 : p.lid === 'press' ? Math.max(p.lip, 4) : p.lid === 'snap' ? Math.max(p.lip, 4.5) : p.lip;
   const tooDeep = (name: string, under: number, w: number) => `${label(name)} ends ${under.toFixed(1)} mm under the top, too deep for a finger in a ${w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`;
   const capped = new Map<number, Cap>();
@@ -180,7 +180,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   })]);
   body = body.subtract(M.union([none, ...grown, ...ports, ...(slide ? [] : [dress])]));
   if (slide) {
-    // a lid that slides cannot pass a part standing up into it (hanging bodies already sit GAP under the lid, so anything hitting it is a stem or plunger)
+    // a lid that slides cannot pass a part standing up into it (hanging bodies already sit at least GAP under the lid and no higher than in a shell, so anything hitting it is a stem or plunger)
     parts.forEach((q, i) => { if (hulls[i].intersect(lid).volume() > 0.01) warn.push(`${label(q.name)} stands up through the sliding lid, which cannot slide past it: use a lid that lifts off, or a part that ends under the lid.`); });
   }
   if (slide) lid = lid.subtract(dress);
