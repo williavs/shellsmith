@@ -151,6 +151,29 @@ export function nearest(p: Params): Partial<Params> {
   const len = (f: 'index' | 'ring' | 'pinky') => { const dy = top.flatMap((y, c) => FINGERS[c] === f ? [y - top[mid]] : []); return dy.length ? Math.round(p.middle + dy.reduce((a, b) => a + b) / dy.length / STAGGER_K) : p[f]; };
   return { cols: cols.length, rows: most, thumbs: keys.length - fingers.length, index: len('index'), ring: len('ring'), pinky: len('pinky') };
 }
+/** Across / Up-down / Turn that place the fitted thumb cluster's resting key at `at` from the index home key, turned to `turn` (deg CCW from +y). */
+export function thumbFit(keys: Key[], p: Params, at: [number, number], turn: number): { thumbX: number; thumbY: number; thumbRot: number } {
+  if (!p.thumbs) return { thumbX: p.thumbX, thumbY: p.thumbY, thumbRot: p.thumbRot };
+  const snap = (k: Num, v: number) => {
+    const [, , min, max, step] = SLIDERS.find((s): s is [Num, string, number, number, number] => Array.isArray(s) && s[0] === k)!;
+    return Math.round(Math.min(max, Math.max(min, v)) / step) * step + 0;
+  };
+  const a = keys[0], home = keys[Math.min(1, p.cols - 1) * p.rows + Math.min(1, p.rows - 1)], thumbRot = snap('thumbRot', turn - a.r);
+  const rest = thumbArc(a, { ...p, thumbX: 0, thumbY: 0, thumbRot }, 0)[Math.floor((p.thumbs - 1) / 2)];
+  return { thumbX: snap('thumbX', home.x + at[0] - rest.x), thumbY: snap('thumbY', home.y + at[1] - rest.y), thumbRot };
+}
+// an arc from under the inner column, stepping toward the other hand, on its own plane: dropped and leaned about the first key
+function thumbArc(a: Key, p: Params, down: number): Key[] {
+  const [cw] = SWITCHES[p.sw].keycap, step = p.pitch + cw * Math.tan(rad(p.thumbFan) / 2), out: Key[] = [];
+  let t = { x: a.x + p.thumbX, y: a.y - p.pitch + p.thumbY - down, r: a.r + p.thumbRot };
+  const own = chain(move(t.x, t.y, a.m[14] - p.thumbDrop), rz(t.r), rx(p.thumbTilt), ry(-p.thumbRoll), rz(-t.r), move(-t.x, -t.y, 0));
+  for (let i = 0; i < p.thumbs; i++) {
+    out.push(framed(chain(own, move(t.x, t.y, 0), rz(t.r)), t.r, { thumb: true }));
+    const r = t.r + p.thumbFan, d = rad((t.r + r) / 2);
+    t = { x: t.x - Math.cos(d) * step, y: t.y - Math.sin(d) * step, r };
+  }
+  return out;
+}
 function laid(m: ManifoldToplevel, given: Params): Key[] {
   const p = settle(given);
   const capTop = SWITCHES[p.sw].top;
@@ -221,18 +244,7 @@ function laid(m: ManifoldToplevel, given: Params): Key[] {
     while (!caps(col(i, x), 1).intersect(caps(cols[i - dir], 1)).isEmpty()) x += dir * 0.25;
     cols[i] = col(i, xs[i] = x);
   }
-  const keys = cols.flat(), a = keys[0], step = p.pitch + cw * Math.tan(rad(p.thumbFan) / 2);
-  const thumbs = (down: number) => {                                 // an arc from under the inner column, stepping toward the other hand, on its own plane: dropped and leaned about the first key
-    const out: Key[] = [];
-    let t = { x: a.x + p.thumbX, y: a.y - p.pitch + p.thumbY - down, r: a.r + p.thumbRot };
-    const own = chain(move(t.x, t.y, a.m[14] - p.thumbDrop), rz(t.r), rx(p.thumbTilt), ry(-p.thumbRoll), rz(-t.r), move(-t.x, -t.y, 0));
-    for (let i = 0; i < p.thumbs; i++) {
-      out.push(framed(chain(own, move(t.x, t.y, 0), rz(t.r)), t.r, { thumb: true }));
-      const r = t.r + p.thumbFan, d = rad((t.r + r) / 2);
-      t = { x: t.x - Math.cos(d) * step, y: t.y - Math.sin(d) * step, r };
-    }
-    return out;
-  };
+  const keys = cols.flat(), a = keys[0], thumbs = (down: number) => thumbArc(a, p, down);
   let down = 0;
   while (p.thumbs && !caps(thumbs(down), 1).intersect(caps(keys, 1)).isEmpty()) down += 0.25;
   return [...keys, ...thumbs(down)];

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { build, DEFAULTS, keycaps, layout, nearest, settle, SWITCHES, type Part } from './src/geom.ts';
+import { build, DEFAULTS, keycaps, layout, nearest, settle, SWITCHES, thumbFit, type Part } from './src/geom.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -380,6 +380,17 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   assert.equal(near('lily58/rev1').cols, 6, "Lily58: its stray inner key is not a column");
   assert.ok(Math.abs(near('redox/rev1/base').index! - DEFAULTS.middle) < 15, `Redox: a short inner column skews the index finger to ${near('redox/rev1/base').index}`);
   console.log('ok  a board unlocks to the fitted layout nearest it');
+}
+{ // thumbFit round-trip: fitted against the same fingers laid out at thumbX / Y / Rot 0, it recovers the cluster's three sliders
+  for (const p of [DEFAULTS, { ...DEFAULTS, cols: 5, rows: 4, thumbs: 1, thumbX: 4, thumbY: -8, thumbRot: 25 }, { ...DEFAULTS, cols: 6, thumbs: 5, splay: 8, thumbFan: 20, thumbRot: -10 }]) {
+    const ks = layout(m, p), a = ks[0], t0 = ks[p.cols * p.rows], home = ks[p.rows + Math.min(1, p.rows - 1)];
+    assert.ok(Math.abs(t0.y - (a.y - p.pitch + p.thumbY)) < 1e-9, 'cluster was pushed down');
+    const rest = ks[p.cols * p.rows + Math.floor((p.thumbs - 1) / 2)], zero = { ...p, thumbX: 0, thumbY: 0, thumbRot: 0 };
+    assert.deepEqual(thumbFit(layout(m, zero), zero, [rest.x - home.x, rest.y - home.y], a.r + p.thumbRot), { thumbX: p.thumbX, thumbY: p.thumbY, thumbRot: p.thumbRot });
+  }
+  const none = { ...DEFAULTS, thumbs: 0 };
+  assert.deepEqual(thumbFit(layout(m, none), none, [-40, -40], 25), { thumbX: none.thumbX, thumbY: none.thumbY, thumbRot: none.thumbRot });
+  console.log('ok  thumbFit round-trips the thumb cluster sliders');
 }
 assert.ok(Math.max(...xs(15)) > Math.max(...xs(0)) + 5, 'splay did not push the columns apart');
 

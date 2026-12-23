@@ -1,12 +1,12 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
 import * as THREE from 'three';
-import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, nearest, onPcb, settle, type Mesh, type Params } from './geom';
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, nearest, onPcb, settle, thumbFit, type Mesh, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
 import { PRESETS } from './boards';
-import { ask, onBuilt, onCoupon, rebuild, undo } from './build';
+import { ask, onBuilt, onCoupon, rebuild, settled, undo } from './build';
 import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
@@ -119,7 +119,14 @@ function unlock() {
 }
 if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // a link from before the counts followed the board
 $('#relock').onclick = () => choose(S.p.from);
-$('#handOpen').onclick = () => measureHand(S.p, f => { if (lockable()) unlock(); Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild(); });
+$('#handOpen').onclick = () => measureHand(S.p, async (f, thumb) => {
+  if (lockable()) unlock();
+  Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild();
+  if (!thumb) return;
+  await settled();   // finger lengths shift column stagger; thumbFit needs the fitted keys from the worker's rebuild
+  if (!S.last) return;
+  Object.assign(S.p, thumbFit(S.last.keys, S.p, thumb.at, thumb.turn)); sync.forEach(g => g()); rebuild();
+});
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
 
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
