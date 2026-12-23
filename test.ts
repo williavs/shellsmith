@@ -146,6 +146,23 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
   assert.ok(beside.solid.intersect(beside.base).volume() < 1e-3, `a post stands ${beside.solid.intersect(beside.base).volume().toFixed(2)} mm3 in the collar of the button beside it`);
   const sheet = box(m, { ...DEFAULTS, mode: 'box' }, [sw(5), { id: 8, name: 'sheet', points: new Float32Array(cube(-6, 6, -6, 6, 1, 1.2)), matrix: at0(0, 0, 0) }, { id: 9, name: 'tall board', points: new Float32Array(cube(-5, 5, -5, 5, 0, 10)), matrix: at0(15, 0, 0) }]);
   assert.ok(sheet.warn.some(w => /no room for a post/.test(w)), 'a post cut through by a thin sheet is not said');
+  // sixth review: a display's corner pillars keep off a neighbour's collar; a post cut off the floor warns; a sliding lid clears a button's
+  // plunger; and a short tactile switch laid on its side by toGeo is stood back up by wants() and capped like the picker's
+  const cornerCollar = box(m, { ...DEFAULTS, mode: 'box' }, [{ ...sw35(4.3), matrix: at0(14.5, 8, 3) }, { id: 2, name: 'disp', port: -1, points: new Float32Array(cube(-10, 10, -10, 10, -2, 2)), matrix: at0(0, 0, 4) }]);
+  assert.ok(cornerCollar.solid.intersect(cornerCollar.base).volume() < 1e-3, `a display corner pillar stands ${cornerCollar.solid.intersect(cornerCollar.base).volume().toFixed(2)} mm3 in a button collar`);
+  const cutFoot = box(m, { ...DEFAULTS, mode: 'box' }, [{ ...sw(7.3) }, { id: 2, name: 'slot board', port: -3, points: new Float32Array([...cube(-10, 10, -8, 8, 0, 1.6), ...cube(-11, -9, -4, 4, 0, 0.1)]), matrix: at0(20, 0, 0) }, { id: 3, name: 'tower', points: new Float32Array(cube(-5, 5, -5, 5, 0, 95)), matrix: at0(0, 20, 0) }]);
+  assert.ok(cutFoot.warn.some(w => /no room for a post/.test(w)), 'a button post cut off the floor did not warn');
+  for (const h of [7.3, 13]) {
+    const sl = box(m, { ...DEFAULTS, mode: 'box', lid: 'slide' }, [sw(h)]), hb = hullOf(m, sl.parts[0]).transform(sl.parts[0].matrix as never);
+    assert.ok(sl.base.intersect(hb).volume() < 1e-3, `slide lid intersects sw(${h}) by ${sl.base.intersect(hb).volume().toFixed(2)} mm3`);
+    const over = m.Manifold.cube([3.5, 3.5, 20], true).translate([0, 0, hb.boundingBox().max[2] + 10]);
+    assert.ok(hb.boundingBox().max[2] >= sl.base.boundingBox().max[2] - 1e-3 || over.intersect(sl.base).volume() < 1e-3, `sw(${h}) plunger not reachable through slide lid`);
+  }
+  const shelfGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(tact6(4.3), 3));
+  shelfGeo.center().rotateX(Math.PI / 2).computeBoundingBox();
+  const swShelf = wants('Button Switch THT: SW_PUSH_6mm_H4.3mm', shelfGeo);
+  const shelfCap = box(m, { ...DEFAULTS, mode: 'box' }, [{ id: 1, name: 'Button Switch THT: SW_PUSH_6mm_H4.3mm', points: shelfGeo.attributes.position.array as Float32Array, stem: swShelf.stem, under: -0.4, matrix: at0(0, 0, 3) }]);
+  assert.ok(shelfCap.caps && !shelfCap.warn.some(w => /too deep/.test(w)), `shelf 4.3 mm tactile switch not capped: stem=${swShelf.stem}, warn=${shelfCap.warn}`);
   // a box too narrow for its screws' wall line has no corner to put one in: it is built, where it threw
   box(m, { ...DEFAULTS, mode: 'box', shape: 'box', screw: 'm3', wall: 1.6 }, [{ id: 1, name: 'tact6x35', points: new Float32Array([...cube(-3, 3, -1.75, 1.75, 0, 3.6), ...cube(-1.5, 1.5, -0.75, 0.75, 3.6, 8)]), stem: 3.6, under: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 3, 1] }]);
   assert.ok(m.Manifold.cube([1, 1, 1], true).translate([0, 0, r.parts[0].matrix[14] - 0.6]).intersect(r.base).volume() > 0.9, 'lowered button lost its post');

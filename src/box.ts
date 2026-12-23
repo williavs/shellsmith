@@ -179,8 +179,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     return [];
   })]);
   body = body.subtract(M.union([none, ...grown, ...ports, ...(slide ? [] : [dress])]));
-  if (slide) lid = lid.subtract(dress);
-  if (slide) lid = lid.subtract(M.union([none, ...ports]));                   // a display or a grill opens through the lid
+  if (slide) lid = lid.subtract(M.union([none, ...grown, ...ports, dress])); // a display, grill or button stem opens through the lid
 
   // a seat under every held part, and wire clips on the open floor
   const seats = p.cradle ? parts.flatMap((q, i) => q.loose || hangs(q) || held.held.has(i) ? [] : seat(m, q.hull!.boundingBox(), q.matrix, room, M.union([none, ...fixed, ...grown.filter((_, j) => j !== i)]))) : [];

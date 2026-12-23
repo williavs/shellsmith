@@ -53,7 +53,7 @@ export const hang = (m: ManifoldToplevel, parts: Part[], H: number, caps = new M
 export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: number, rims: boolean, room: Manifold, off: Manifold, held = new Set<number>(), caps = new Map<number, Cap>(), rimRoom = room, rimOff = off, postOff = off) {
   const { Manifold: M, CrossSection: CS } = m, out: { rims: Manifold[]; pillars: Manifold[]; warn: string[] } = { rims: [], pillars: [], warn: [] };
   const hulls = parts.map(q => hullOf(m, q).transform(q.matrix as never));
-  const posts: { name: string; post?: Manifold; others: Manifold[] }[] = [];
+  const posts: { name: string; post?: Manifold; others: Manifold[] }[] = [], corners: { pillar: Manifold; block: Manifold }[] = [];
   for (const [i, q] of parts.entries()) {
     if (!hangs(q)) continue;
     const hull = hulls[i], f = fit('snug', tol), cap = caps.get(i);
@@ -62,7 +62,6 @@ export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: numb
     const button = q.stem !== undefined && q.under !== undefined, b = button ? bounds(q.points, q.under!) : hullOf(m, q).boundingBox();
     const others = [...hulls.filter((_, j) => j !== i), ...(button ? [] : [hull])];
     const block = M.union([off, ...others]), rBlock = rimOff === off ? block : M.union([rimOff, ...others]);
-    const whole = (s: Manifold) => { const kept = s.intersect(room).subtract(block); return kept.volume() > 0.97 * s.volume() ? [kept] : []; };
     const deep = button ? Math.min(3, q.stem! - q.under!) : RIM.deep;
     if (rims) {
       const foot = CS.square([b.max[0] - b.min[0] + 2 * (CLEAR + f), b.max[1] - b.min[1] + 2 * (CLEAR + f)], true).translate([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]);
@@ -103,14 +102,18 @@ export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: numb
       const at = hull.intersect(M.cube([0.5, 0.5, 400], true).translate([w[0], w[1], 0]));
       if (at.isEmpty()) continue;
       const tall = at.boundingBox().min[2] - GAP;
-      if (tall > 1) out.pillars.push(...whole(M.cylinder(tall + 0.5, PILLAR, PILLAR, 24).translate([w[0], w[1], -0.5])));   // 0.5 into the floor: a pillar only touching it would stand apart
+      if (tall > 1) corners.push({ pillar: M.cylinder(tall + 0.5, PILLAR, PILLAR, 24).translate([w[0], w[1], -0.5]), block });   // 0.5 into the floor: a pillar only touching it would stand apart
     }
   }
-  // the buttons' posts, once every rim is known: whole (0.97 of it, in one piece: a thin sheet across it leaves a stub and a loose end),
-  // clear of the other parts, the screws, the openings and the collars round its neighbours
+  // every pillar, once every rim is known: a display's corner pillars keep out of neighbours' rims too (silent if one gives way: its rim holds it);
+  // a button's post must stay whole (0.97, one piece, reaching the floor: a cut at the foot is dropped later by box.ts) or say so
+  for (const { pillar, block } of corners) {
+    const kept = pillar.intersect(room).subtract(M.union([block, ...out.rims]));
+    if (kept.volume() > 0.97 * pillar.volume()) out.pillars.push(kept);
+  }
   for (const { name, post, others } of posts) {
     const kept = post?.intersect(room).subtract(M.union([postOff, ...others, ...out.rims]));
-    if (kept && kept.volume() > 0.97 * post!.volume() && kept.decompose().length === 1) out.pillars.push(kept);
+    if (kept && kept.volume() > 0.97 * post!.volume() && kept.decompose().length === 1 && kept.boundingBox().min[2] < 0.5) out.pillars.push(kept);
     else out.warn.push(`${label(name)} has no room for a post under it, so a press would push it in: move it clear of what is below it.`);
   }
   return out;

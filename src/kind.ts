@@ -469,12 +469,24 @@ export function run(geo: THREE.BufferGeometry, axis: number, sign: number, narro
   return 0;
 }
 /** Turn a knob or stick stem up, and say where its stem starts (in its own frame). The stem is the end that stays narrow longest:
- *  under a third of the footprint (pins and lugs are spread out, so they do not count). Under 3 mm of it is no stem: it stays as it lies. */
+ *  under a third of the footprint (pins and lugs are spread out, so they do not count). A shorter plunger (under 3 mm, as on a short
+ *  tactile switch laid flat by toGeo) still stands up when only its own end of the axis is narrow (legs stick out both ways) and that
+ *  end is compact, not a ridge or housing edge (aspect at most 2:1: a knob's pointer line is 3.3:1, a roller encoder's side rib 2.7:1). */
 function stand(geo: THREE.BufferGeometry) {
-  const [long, axis, sign] = [0, 1, 2].flatMap(axis => [1, -1].map(sign => [run(geo, axis, sign, ([u, w]) => u * w < 1 / 3), axis, sign])).sort((a, b) => b[0] - a[0])[0];
-  // a short stem (a tactile switch's plunger: 1 to 3 mm) is still what gets pressed: the narrow run up from the end that lies on top, at
-  // least the top half mm. Buried under the plate, a button cannot be pushed
-  if (long < 3) { const up = run(geo, 2, 1, ([u, w]) => u * w < 1 / 3); return geo.boundingBox!.max.z - Math.max(up, 0.5); }
+  const runs = [0, 1, 2].map(a => [1, -1].map(s => run(geo, a, s, ([u, w]) => u * w < 1 / 3)));
+  let [long, axis, sign] = [0, 1, 2].flatMap(a => [[runs[a][0], a, 1], [runs[a][1], a, -1]]).sort((a, b) => b[0] - a[0])[0];
+  if (long < 3) {
+    const p = geo.attributes.position, b = geo.boundingBox!;
+    const compact = (a: number, s: number, v: number) => {
+      const edge = (s > 0 ? b.max : b.min).getComponent(a), sides = [0, 1, 2].filter(k => k !== a), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+      for (let i = 0; i < p.count; i++) if (s * (edge - p.getComponent(i, a)) < v - 0.01) sides.forEach((k, n) => { lo[n] = Math.min(lo[n], p.getComponent(i, k)); hi[n] = Math.max(hi[n], p.getComponent(i, k)); });
+      const [u, w] = [hi[0] - lo[0], hi[1] - lo[1]];
+      return u > 0 && w > 0 && u <= 2 * w && w <= 2 * u;
+    };
+    const one = [0, 1, 2].flatMap(a => [[runs[a][0], runs[a][1], a, 1], [runs[a][1], runs[a][0], a, -1]]).filter(([v, o, a, s]) => v > 0.1 && o < 0.05 && compact(a, s, v)).sort((a, b) => b[0] - a[0])[0];
+    if (!one) return b.max.z - Math.max(runs[2][0], 0.5);
+    [long, , axis, sign] = one;
+  }
   if (axis === 0) geo.rotateY(-sign * Math.PI / 2); else if (axis === 1) geo.rotateX(sign * Math.PI / 2); else if (sign < 0) geo.rotateX(Math.PI);
   return geo.boundingBox!.max.z - long;
 }
