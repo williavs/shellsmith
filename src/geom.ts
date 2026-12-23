@@ -337,30 +337,147 @@ export function broken(keys: Key[], p: Params): string | undefined {
   }
 }
 
-/** A solid's triangles, read back as a slicer or CAD reads them: what that read splits off as a fin (booleans leave them where faces meet
- *  in one plane, a wall sliver with faces back to back, which CAD rejects in a STEP: four faces on one edge) is dropped. */
+/** Collapse exact-equal float32 vertices and flip collinear needles only where 2-manifold topology (2 faces per edge) holds. */
+function cleanF32(pos: Float32Array, idx: Uint32Array): Mesh {
+  const nVert = pos.length / 3, keyToId = new Map<string, number>(), groups = new Map<string, number[]>(), remap = new Uint32Array(nVert);
+  let hasDup = false;
+  for (let v = 0; v < nVert; v++) {
+    const key = `${pos[v * 3]},${pos[v * 3 + 1]},${pos[v * 3 + 2]}`;
+    let id = keyToId.get(key);
+    if (id === undefined) { id = v; keyToId.set(key, id); }
+    else { hasDup = true; let g = groups.get(key); if (!g) groups.set(key, g = [id]); g.push(v); }
+    remap[v] = id;
+  }
+  const dist2 = (a: number, b: number) => (pos[a * 3] - pos[b * 3]) ** 2 + (pos[a * 3 + 1] - pos[b * 3 + 1]) ** 2 + (pos[a * 3 + 2] - pos[b * 3 + 2]) ** 2;
+  const crossLen = (a: number, b: number, c: number) => {
+    const ux = pos[b * 3] - pos[a * 3], uy = pos[b * 3 + 1] - pos[a * 3 + 1], uz = pos[b * 3 + 2] - pos[a * 3 + 2];
+    const vx = pos[c * 3] - pos[a * 3], vy = pos[c * 3 + 1] - pos[a * 3 + 1], vz = pos[c * 3 + 2] - pos[a * 3 + 2];
+    return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  };
+  let hasFlat = false;
+  for (let t = 0; t < idx.length && !hasFlat; t += 3) if (crossLen(idx[t], idx[t + 1], idx[t + 2]) < 1e-9) hasFlat = true;
+  if (!hasDup && !hasFlat) return { pos: pos.slice(), idx: idx.slice() };
+  let tris: [number, number, number][] = [];
+  for (let t = 0; t < idx.length; t += 3) tris.push([idx[t], idx[t + 1], idx[t + 2]]);
+  const turn = ([a, b, c]: [number, number, number]) => a < b && a < c ? `${a},${b},${c}` : b < c ? `${b},${c},${a}` : `${c},${a},${b}`;
+  const cancelTwins = (ts: [number, number, number][]) => {
+    const at = new Map<string, number[]>(), gone = new Set<number>();
+    ts.forEach((tri, i) => {
+      const list = at.get(turn([tri[0], tri[2], tri[1]]));
+      if (list?.length) { gone.add(list.pop()!); gone.add(i); }
+      else { const k = turn(tri); let l = at.get(k); if (!l) at.set(k, l = []); l.push(i); }
+    });
+    return gone.size ? ts.filter((_, i) => !gone.has(i)) : ts;
+  };
+  const whole = (ts: [number, number, number][]) => {
+    const of = new Map<string, number>();
+    for (let t = 0; t < ts.length; t++) for (let k = 0; k < 3; k++) {
+      const e = `${ts[t][k]},${ts[t][(k + 1) % 3]}`;
+      if (of.has(e)) return;
+      of.set(e, t);
+    }
+    return [...of.keys()].every(e => of.has(e.split(',').reverse().join())) ? of : undefined;
+  };
+  const applyMap = (ts: [number, number, number][], fn: (v: number) => number) =>
+    cancelTwins(ts.map(c => [fn(c[0]), fn(c[1]), fn(c[2])] as [number, number, number]).filter(c => c[0] !== c[1] && c[1] !== c[2] && c[0] !== c[2]));
+  if (hasDup) {
+    const allWelded = applyMap(tris, v => remap[v]);
+    if (whole(allWelded)) {
+      tris = allWelded;
+    } else {
+      for (let pass = 0; pass < 12; pass++) {
+        const round = new Map<number, Set<number>>(), moved = new Map<number, number>(), stale = new Set<number>();
+        for (const c of tris) for (let k = 0; k < 3; k++) { let s = round.get(c[k]); if (!s) round.set(c[k], s = new Set()); s.add(c[(k + 1) % 3]); }
+        for (const c of tris) for (let k = 0; k < 3; k++) {
+          const a = c[k], b = c[(k + 1) % 3];
+          if (stale.has(a) || stale.has(b) || dist2(a, b) > 0 || [...round.get(a)!].filter(v => round.get(b)!.has(v)).length !== 2) continue;
+          moved.set(a, b);
+          for (const v of [a, b, ...round.get(a)!, ...round.get(b)!]) stale.add(v);
+        }
+        if (!moved.size) break;
+        const cand = applyMap(tris, v => moved.get(v) ?? v);
+        if (!whole(cand)) break;
+        tris = cand;
+      }
+      for (const vs of groups.values()) {
+        const live = vs.filter(v => tris.some(c => c[0] === v || c[1] === v || c[2] === v));
+        for (let i = 1; i < live.length; i++) {
+          const a = live[i], b = live[0], cand = applyMap(tris, v => v === a ? b : v);
+          if (whole(cand)) tris = cand;
+        }
+      }
+    }
+  }
+  for (let pass = 0; pass < 12; pass++) {
+    const of = whole(tris);
+    if (!of) break;
+    const gone = new Set<number>(), added: [number, number, number][] = [];
+    for (let t = 0; t < tris.length; t++) {
+      if (gone.has(t)) continue;
+      const c = tris[t];
+      if (crossLen(c[0], c[1], c[2]) >= 1e-9) continue;
+      const ds = [dist2(c[0], c[1]), dist2(c[1], c[2]), dist2(c[2], c[0])], k = ds[0] >= ds[1] && ds[0] >= ds[2] ? 0 : ds[1] >= ds[2] ? 1 : 2;
+      const a = c[k], b = c[(k + 1) % 3], p = c[(k + 2) % 3], u = of.get(`${b},${a}`);
+      if (u === undefined || u === t || gone.has(u)) continue;
+      const q = tris[u].find(v => v !== a && v !== b);
+      if (q === undefined || q === p || dist2(p, q) <= 1e-12 || of.has(`${p},${q}`) || of.has(`${q},${p}`)) continue;
+      gone.add(t); gone.add(u); added.push([a, q, p], [q, b, p]);
+      of.set(`${p},${q}`, -1); of.set(`${q},${p}`, -1);
+    }
+    if (!gone.size) break;
+    tris = [...tris.filter((_, i) => !gone.has(i)), ...added];
+  }
+  const outIdx = new Uint32Array(tris.length * 3);
+  for (let i = 0; i < tris.length; i++) { outIdx[i * 3] = tris[i][0]; outIdx[i * 3 + 1] = tris[i][1]; outIdx[i * 3 + 2] = tris[i][2]; }
+  return { pos: pos.slice(), idx: outIdx };
+}
+
+/** A solid's triangles, read back as a slicer or CAD reads them: sub-float32 slivers are collapsed in float64 first, loose fins
+ *  (under 0.05 mm average thickness) are dropped, every kernel simplification/rebuild is guarded against volume corruption, and
+ *  float32-collapsed edges/needles are cleaned without re-introducing a lossy rebuild. */
 export const mesh = (s: Manifold, warn?: string[]): Mesh => {
   const C = s.constructor as new (m: unknown) => Manifold, junk: Manifold[] = [];
-  let g = s.getMesh();
-  // a fin, a paper sheet or a needle is a piece under 0.05 mm thick on average (2 x volume over area): nothing that thin prints. The
-  // first pass sends the cut through manifold (a STEP wants its tidy triangles); each next one reads what would be handed out, with no
-  // merge list as any reader does, and hands it out when that read finds no such piece. A re-read is not always a no-op (it can split a
-  // needle off what the last read kept whole), so the read that counts is the one of the very triangles handed out. 4 passes at most
+  const v0 = s.volume(), maxDV = 0.5;
+  const bb = s.boundingBox(), scale = Math.max(...bb.min.map(Math.abs), ...bb.max.map(Math.abs), 1);
+  const tol = Math.max(1e-4, scale * 1e-6);                                  // ~8.4 x float32 ULP (scale * 2^-23), floor 0.1 µm
+  const orig = s.asOriginal();
+  junk.push(orig);
+  let pre = s;
+  const tols = tol > 1e-4 ? [tol, 1e-4] : [1e-4];
+  for (const [base, e] of [...tols.map(e => [orig, e] as const), ...tols.map(e => [s, e] as const), [orig, 1e-5] as const, [orig, 0] as const]) {
+    const c = e ? base.setTolerance(e) : base.simplify(0);
+    junk.push(c);
+    if (Math.abs(c.volume() - v0) <= maxDV) { pre = c; break; }
+  }
+  let g = pre.getMesh(), targetVol = pre.volume();
   const Mesh = g.constructor as new (o: object) => typeof g;
-  let clean = false;
+  let clean = false, lastMan = pre;
   for (let pass = 0; pass < 4 && !clean; pass++) {
-    const read = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts })), pieces = read.decompose();
-    junk.push(read, ...pieces);
+    const read = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts, tolerance: tol }));
+    junk.push(read);
+    if (Math.abs(read.volume() - targetVol) > maxDV) { clean = true; break; }
+    const pieces = read.decompose();
+    junk.push(...pieces);
     const keep = pieces.filter(p => 2 * p.volume() > 0.05 * p.surfaceArea());
-    if (pass && keep.length === pieces.length) { clean = true; break; }
-    g = (keep.length === pieces.length ? read : keep.reduce((a, b) => { const c = a.add(b); junk.push(c); return c; })).getMesh();
+    if (keep.length === pieces.length) {
+      lastMan = read; g = read.getMesh();
+      if (pass) { clean = true; break; }
+    } else if (keep.length) {
+      const keptVol = keep.reduce((a, p) => a + p.volume(), 0);
+      const next = keep.reduce((a, b) => { const c = a.add(b); junk.push(c); return c; });
+      if (Math.abs(next.volume() - keptVol) > maxDV) { clean = true; break; }
+      lastMan = next; targetVol = next.volume(); g = next.getMesh();
+    } else {
+      clean = true; break;
+    }
   }
   if (!clean) warn?.push('The case has a sliver no read could drop: a slicer may see it as a part of its own.');
-  // needles manifold leaves (three points on a line: a face of no area) collapsed, within 0.1 µm: a renderer or a strict slicer counts them as faults
-  const tidy = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts })).simplify(1e-4);
-  junk.push(tidy); g = tidy.getMesh();
+  const tidy = lastMan.simplify(tol);
+  junk.push(tidy);
+  if (Math.abs(tidy.volume() - targetVol) <= maxDV) g = tidy.getMesh();
+  const out = cleanF32(g.vertProperties, g.triVerts);
   for (const p of new Set(junk)) p.delete();
-  return { pos: g.vertProperties.slice(), idx: g.triVerts.slice() };
+  return out;
 };
 
 /** The case. Where the screws go is decided before the walls exist: a spot whose boss turns out to have no wall to hold on to (under a

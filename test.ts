@@ -21,6 +21,7 @@ import { matrix, qmkInfo } from './src/wiring.ts';
 import { zmkShield, zmkTransform } from './src/zmk.ts';
 import { zip } from './src/zip.ts';
 import { stl } from './src/stl.ts';
+import { step as toStep } from './src/step.ts';
 import { bom, check as checkFile, csv, flat, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
 import { CLEAR, hullOf, openings } from './src/openings.ts';
@@ -668,6 +669,55 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   const noThumb = applyHand({ ...DEFAULTS, thumb: [-30, -58, 35], thumbX: 3, thumbY: -2, thumbRot: 5 }, { middle: 82 }, undefined, sanitize);
   assert.deepEqual([noThumb.thumbX, noThumb.thumbY, noThumb.thumbRot], [3, -2, 5], 'F4: finger-only measure disturbed thumb nudges');
   console.log('ok  F1 volume match, F2/F3 clean meshes, and F4 hand-measure thumb slider guard');
+}
+{ // mesh() float64 tolerance + volume-guarded rebuild + float32 cleanup: STL matches solid volume within 1 mm³ and passes check()
+  // on builds that lost/gained volume or doubled edges at 06d66fb, plus all 9 key removals and bottom-plate micro-segment cases
+  for (const [name, p] of [
+    ['gboards/gergo hand rim 0 tent 0 wall 2', { ...DEFAULTS, preset: 'gboards/gergo', wired: 'hand', rim: 0, tent: 0, wall: 2 }],
+    ['redox/rev1/base pcb rim 0 tent 0 wall 2.4', { ...DEFAULTS, preset: 'redox/rev1/base', wired: 'pcb', rim: 0, tent: 0, wall: 2.4 }],
+    ['lily58/rev1 pcb rim 0 tent 0 wall 2.4', { ...DEFAULTS, preset: 'lily58/rev1', wired: 'pcb', rim: 0, tent: 0, wall: 2.4 }],
+    ['lily58/rev1 pcb rim 4 tent 0 wall 2', { ...DEFAULTS, preset: 'lily58/rev1', wired: 'pcb', rim: 4, tent: 0, wall: 2 }],
+    ['DEFAULTS gone [11,14]', { ...DEFAULTS, gone: [11, 14] }],
+    ['DEFAULTS pinky 52 gone [11,14]', { ...DEFAULTS, pinky: 52, gone: [11, 14] }],
+    ['DEFAULTS pinky 64 gone [11,14]', { ...DEFAULTS, pinky: 64, gone: [11, 14] }],
+    ['DEFAULTS m95/r70/p55 gone [8]', { ...DEFAULTS, middle: 95, ring: 70, pinky: 55, gone: [8] }],
+    ['DEFAULTS gone [18]', { ...DEFAULTS, gone: [18] }],
+    ['DEFAULTS gone [18] rim 4', { ...DEFAULTS, gone: [18], rim: 4 }],
+    ['DEFAULTS gone [0,18]', { ...DEFAULTS, gone: [0, 18] }],
+    ['DEFAULTS gone [18,19]', { ...DEFAULTS, gone: [18, 19] }],
+    ['DEFAULTS bowl 15 dish 5 gone [3,6,9,12,15]', { ...DEFAULTS, bowl: 15, dish: 5, gone: [3, 6, 9, 12, 15] }],
+  ] as [string, Params][]) {
+    const from = mark();
+    const r = build(m, p, []), chk = checkFile(name, stl(r.body, false)), diff = Math.abs(chk.volume - r.solid.volume());
+    assert.ok(diff < 1, `${name}: STL volume ${chk.volume} vs solid ${r.solid.volume().toFixed(2)} (diff ${diff.toFixed(2)} mm³)`);
+    assert.ok(chk.ok, `${name}: body STL failed check: ${chk.issues.join('; ')}`);
+    release(from);
+  }
+  for (const [name, p] of [
+    ['kyria bottom plate micro-seg', { ...DEFAULTS, preset: 'splitkb/kyria/rev3', wired: 'hand', rim: 0, tent: 0, wall: 2.4 }],
+    ['corner edit bottom plate micro-seg', { ...DEFAULTS, tent: 0, wall: 3.6, gap: 0.5, edits: [[0, -8, -18, 60] as [number, number, number, number]] }],
+  ] as [string, Params][]) {
+    const from = mark();
+    const r = build(m, p, []), chk = checkFile(name, stl(r.bottom, false)), diff = Math.abs(chk.volume - r.base.volume());
+    assert.ok(diff < 1, `${name}: base STL volume ${chk.volume} vs solid ${r.base.volume().toFixed(2)} (diff ${diff.toFixed(2)} mm³)`);
+    assert.ok(chk.ok, `${name}: base STL failed check: ${chk.issues.join('; ')}`);
+    release(from);
+  }
+  for (const [name, p] of [
+    ['hinged', { ...DEFAULTS, hinge: 1 }],
+    ['hinged6', { ...DEFAULTS, hinge: 1, screws: 6 }],
+    ['hinged7', { ...DEFAULTS, hinge: 1, screws: 7 }],
+    ['mx_flat', { ...DEFAULTS, sw: 'mx', tent: 0 }],
+  ] as [string, Params][]) {
+    const from = mark();
+    const r = build(m, p, []), tris = r.body.idx.length / 3;
+    for (const left of [false, true]) {
+      const made = new TextDecoder().decode(toStep(r.body, left, name)).match(/ADVANCED_FACE/g)!.length;
+      assert.ok(made < tris, `${name} (${left ? 'left' : 'right'}): STEP fell back to plain triangles (${made} faces for ${tris} triangles)`);
+    }
+    release(from);
+  }
+  console.log('ok  mesh export matches solid volume within 1 mm³ and passes check() across 6 off-volume builds, 9 key removals, bottom-plate micro-segments, and STEP face merging');
 }
 { // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
   const near = (id: string) => nearest({ ...DEFAULTS, preset: id });
