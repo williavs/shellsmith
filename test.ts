@@ -528,6 +528,38 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   }
   console.log('ok  keys removed on the model: blank tiles, no islands, outer shrink, parts, B5 and ZMK legends');
 }
+{ // removed keys inside a column keep the column as one matrix column, zmkShield never throws when wires exceed pins, and legends stay by id
+  const dims = (at: [number, number][]) => [Math.max(...at.map(a => a[0])) + 1, Math.max(...at.map(a => a[1])) + 1] as const;
+  // (a) Glove80 hand-wired with finger rows 1 and 3 removed: export does not throw and cols <= full board's cols
+  const glove = { ...BOARD, preset: 'zmk/glove80', wired: 'hand' as const }, gFull = layout(m, glove), gAtFull = matrix(gFull), [, gColsFull] = dims(gAtFull);
+  const gGone = gFull.flatMap((k, i) => !k.thumb && (gAtFull[i][0] === 1 || gAtFull[i][0] === 3) ? [k.id] : []);
+  const gPruned = layout(m, { ...glove, gone: gGone }), [, gCols] = dims(matrix(gPruned));
+  assert.ok(gCols <= gColsFull, `glove80 rows 1 & 3 gone: expected <= ${gColsFull} cols, got ${gCols}`);
+  assert.ok(zmkShield(gPruned).some(f => f.name.endsWith('shellsmith.dtsi')), 'glove80 rows 1 & 3 gone: zmkShield missing dtsi');
+  assert.ok(zmkShield(layout(m, { ...BOARD, preset: 'dz60' })).find(f => f.name.endsWith('shellsmith.dtsi'))!.text.includes('more wires than the controller has free pins'), 'zmkShield did not fall back when rows + cols > pins');
+  // (b) Corne hand-wired with one middle key of a column removed: cols and rows match full board, every kept key has a distinct (row, col)
+  const corne = { ...BOARD, preset: 'crkbd/rev1', wired: 'hand' as const }, cFull = layout(m, corne), cAtFull = matrix(cFull), [cRowsFull, cColsFull] = dims(cAtFull);
+  const mid = cFull.find(k => !k.thumb && k.up !== undefined && cFull.some(q => q.up === k.id))!.id;
+  const cPruned = layout(m, { ...corne, gone: [mid] }), cAt = matrix(cPruned), [cRows, cCols] = dims(cAt);
+  assert.equal(cCols, cColsFull, `crkbd middle key ${mid} gone: expected ${cColsFull} cols, got ${cCols}`);
+  assert.equal(cRows, cRowsFull, `crkbd middle key ${mid} gone: expected ${cRowsFull} rows, got ${cRows}`);
+  assert.equal(new Set(cAt.map(a => a.join())).size, cPruned.length, `crkbd middle key ${mid} gone: duplicate (row, col)`);
+  // (c) legends still go by id: every kept key's binding matches the full board's on both halves
+  const right = Array.from({ length: cFull.length }, (_, i) => String.fromCharCode(65 + i));
+  const left = Array.from({ length: cFull.length }, (_, i) => i < 10 ? String(i) : String.fromCharCode(65 + i));
+  const bindByRC = (files: ReturnType<typeof zmkShield>) => {
+    const rcs = files.find(f => f.name.endsWith('shellsmith.dtsi'))!.text.match(/RC\(\d+,\d+\)/g)!;
+    const binds = files.find(f => f.name.endsWith('.keymap'))!.text.split('bindings = <')[1].split('>;')[0].match(/&\w+( [A-Z0-9]+)?/g)!;
+    return new Map(rcs.map((rc, i) => [rc, binds[i]]));
+  };
+  const fullMap = bindByRC(zmkShield(cFull, [right, left])), prunedMap = bindByRC(zmkShield(cPruned, [right, left]));
+  const fullById = new Map(cFull.map((k, i) => [k.id, [fullMap.get(`RC(${cAtFull[i][0]},${cColsFull - 1 - cAtFull[i][1]})`), fullMap.get(`RC(${cAtFull[i][0]},${cColsFull + cAtFull[i][1]})`)]]));
+  cPruned.forEach((k, i) => {
+    const got = [prunedMap.get(`RC(${cAt[i][0]},${cCols - 1 - cAt[i][1]})`), prunedMap.get(`RC(${cAt[i][0]},${cCols + cAt[i][1]})`)];
+    assert.deepEqual(got, fullById.get(k.id), `crkbd middle key ${mid} gone: key id ${k.id} binding shifted`);
+  });
+  console.log(`ok  gapped columns stay one matrix column (glove80: ${gCols} cols, crkbd: ${cRows}x${cCols}), zmkShield handles pin overflow, legends stay by id`);
+}
 { // interior pinholes in roof + deck are closed without catching perimeter notches (sofle/rev1, gergo tent 14, corner L removal), and
   // closing them leaves no cavity pillar where 949c3c3 stood one (gergoplex, draculad, microdox)
   const FLAT = { ...BOARD, tent: 0, tilt: 0 };

@@ -48,7 +48,7 @@ ${lines.map(l => '            ' + l.map(k => `RC(${k.row},${k.col})`).join(' '))
 export function zmkShield(keys: Key[], legends: [string[], string[]] = [[], []], on: keyof typeof ZMK_BOARDS = 'feather'): { name: string; text: string }[] {
   const { board, name, pins: PINS } = ZMK_BOARDS[on], { rows, cols, lines } = order(keys), fits = rows + cols <= PINS.length, pin = (n: number, flags: string) => `<${PINS[n][1]} ${flags}>`;
   const list = (pins: string[]) => fits ? `\n        = ${pins.join('\n        , ')}\n        ;` : ' = < >; /* more wires than the controller has free pins: fill these in */';
-  const colPins = Array.from({ length: cols }, (_, c) => pin(c, 'GPIO_ACTIVE_HIGH')), rowPins = Array.from({ length: rows }, (_, r) => pin(cols + r, '(GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)'));
+  const colPins = fits ? Array.from({ length: cols }, (_, c) => pin(c, 'GPIO_ACTIVE_HIGH')) : [], rowPins = fits ? Array.from({ length: rows }, (_, r) => pin(cols + r, '(GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)')) : [];
   const bind = (k: { id: number; left: boolean }) => {
     const t = (legends[k.left ? 1 : 0][k.id] ?? '').trim().split(/\s+/)[0] ?? '';
     return /^[a-z]$/i.test(t) ? `&kp ${t.toUpperCase()}` : /^\d$/.test(t) ? `&kp N${t}` : CODES[t] ? `&kp ${CODES[t]}` : '&none';

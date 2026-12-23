@@ -168,11 +168,12 @@ function prune(m: ManifoldToplevel | undefined, all: Key[], given: Params): { ke
     }
     if (reg) for (const i of drop) if (sq[i].intersect(reg).area() >= 0.5 * sq[i].area()) blanks.add(i);
   } finally { release(from); }
-  const relink = (pick: (i: number) => boolean) => {
+  const relink = (pick: (i: number) => boolean, bridge = false) => {
     const list = all.filter((_, i) => pick(i)), to = new Map(list.map((k, j) => [k.id, j]));
-    return list.map(k => ({ ...k, up: k.up === undefined ? undefined : to.get(k.up), side: k.side === undefined ? undefined : to.get(k.side) }));
+    const up = (i?: number) => { while (i !== undefined && !to.has(i)) i = all[i].up; return i === undefined ? undefined : to.get(i); };
+    return list.map(k => ({ ...k, up: bridge ? up(k.up) : k.up === undefined ? undefined : to.get(k.up), side: k.side === undefined ? undefined : to.get(k.side) }));
   };
-  return { keys: relink(i => !drop.has(i)), tiles: relink(i => !drop.has(i) || blanks.has(i)) };
+  return { keys: relink(i => !drop.has(i), true), tiles: relink(i => !drop.has(i) || blanks.has(i)) };
 }
 /** Right hand, x toward the pinky. Columns fan about their home key and are pushed apart until the caps clear by 1 mm. With bowl / dish
  *  the rows and columns sit on arcs whose centres are above the caps, so the cap tops stay a key apart (the Dactyl construction). */

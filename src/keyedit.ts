@@ -36,6 +36,7 @@ onBuilt.push(r => {
   btn.disabled = onPcb(S.p); if (on && btn.disabled) editKeys(false);                                  // on its own PCB the board puts the keys
   if (key !== undefined && !r.keys.some(k => k.id === key)) key = undefined;
   if (document.body.classList.contains('building')) return;                                            // wait for the newest build before dropping skipped removals
+  say();
   if (!onPcb(S.p) && S.p.mode === 'kb' && S.p.gone.length) {
     const kept = new Set(r.keys.map(k => k.id)), next = S.p.gone.filter(i => !kept.has(i));
     if (next.length !== S.p.gone.length) {
