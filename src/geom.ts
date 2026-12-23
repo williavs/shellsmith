@@ -50,6 +50,7 @@ export const DEFAULTS = {
   wall: 2.4, floor: 2, lip: 2, fit: 0.25, cradle: 1, screws: 7, insert: 0, grill: 2, clips: 3,               // the bottom plate, the lip that locates it, the lip's slack per side
   rest: 0, restDrop: 3,                                 // wrist rest: how far it runs in front of the lowest key (0 = none), its top under the lowest cap top
   edits: [] as number[][],                              // keys moved by hand on the model: [key, across, up (mm, in the key's own frame), turn (deg)]
+  gone: [] as number[],                                 // keys removed on the model: indices in the layout before removal (same numbering as edits)
   from: '',                                             // the board a fitted layout was started from (main.ts unlock), for its way back
   hinge: 0, tentLo: 14, tentHi: 22, tentSteps: 3,       // the hinged tenting base and its stand's steps, degrees (under ~14 the stand lies too flat for three seats: hinge.ts)
 };
@@ -94,8 +95,8 @@ export function settle(p: Params): Params {
 
 /** Where a key's two stabilizer housings sit, along its width from its centre (mm); none for a key that takes none. */
 export const stabsOf = (k: Key, sw: string) => sw !== 'mx' || k.thumb || (k.w ?? 1) < 2 ? [] : [-1, 1].map(s => s * (k.w! >= 7 ? 57.15 : k.w! >= 6 ? 50 : 11.938));
-/** m: the key's own frame in the plate frame (column-major 4x4; z out of the plate). x / y / r: its flat footprint. up / side: the index of the key above it / beside it toward the pinky, when one is close enough to bridge to. */
-export type Key = { x: number; y: number; r: number; m: number[]; thumb?: boolean; w?: number; h?: number; up?: number; side?: number; knob?: boolean };
+/** id: index in the layout before any key is removed (what edits and gone use). m: the key's own frame in the plate frame (column-major 4x4; z out of the plate). x / y / r: its flat footprint. up / side: the index of the key above it / beside it toward the pinky, when one is close enough to bridge to. */
+export type Key = { id: number; x: number; y: number; r: number; m: number[]; thumb?: boolean; w?: number; h?: number; up?: number; side?: number; knob?: boolean };
 /** The sliders a preset replaces. */
 /** The sliders that shape the fitted layout only: a board preset has its own key positions (its thumb cluster still takes Across / Up-down / Turn). */
 export const HAND: string[] = ['index', 'middle', 'ring', 'pinky', 'cols', 'rows', 'thumbs', 'splay', 'thumbFan', 'thumbDrop', 'thumbTilt', 'thumbRoll'];
@@ -125,13 +126,12 @@ const ry = (d: number): M4 => [Math.cos(rad(d)), 0, -Math.sin(rad(d)), 0, 0, 1, 
 const rz = (d: number): M4 => [Math.cos(rad(d)), Math.sin(rad(d)), 0, 0, -Math.sin(rad(d)), Math.cos(rad(d)), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const move = (x: number, y: number, z: number): M4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 const pt = (m: M4, x: number, y: number, z: number): V3 => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
-const framed = (m: M4, r: number, more: Partial<Key> = {}): Key => ({ x: m[12], y: m[13], r, m, ...more });
+const framed = (m: M4, r: number, more: Partial<Key> = {}): Key => ({ id: 0, x: m[12], y: m[13], r, m, ...more });
 
-/** Right hand, x toward the pinky. Columns fan about their home key and are pushed apart until the caps clear by 1 mm. With bowl / dish
- *  the rows and columns sit on arcs whose centres are above the caps, so the cap tops stay a key apart (the Dactyl construction). */
-export function layout(m: ManifoldToplevel, given: Params): Key[] {
+function laidAll(m: ManifoldToplevel, given: Params): Key[] {
   const keys = laid(m, given);
-  if (onPcb(given)) return keys;                                     // on its own PCB the board puts every key; the hand moves wait for hand-wiring
+  keys.forEach((k, i) => { k.id = i; });
+  if (onPcb(given)) return keys;                                     // on its own PCB the board puts every key; hand moves and removals wait for hand-wiring
   for (const [i, dx, dy, dr] of given.edits) {                       // a key moved by hand: along its own rows and columns, so up stays up in a bowl
     const k = keys[i];
     if (!k) continue;                                                // an edit left from a bigger layout
@@ -139,12 +139,23 @@ export function layout(m: ManifoldToplevel, given: Params): Key[] {
   }
   return keys;
 }
+/** Drop removed keys and re-point up / side to the new numbering; refuses any removal that would leave no finger key. */
+function prune(keys: Key[], given: Params): Key[] {
+  if (onPcb(given) || !given.gone.length) return keys;
+  const drop = new Set(given.gone), keep = keys.filter((_, i) => !drop.has(i));
+  if (!keep.some(k => !k.thumb)) return keys;
+  const to = new Map(keep.map((k, j) => [k.id, j]));
+  return keep.map(k => ({ ...k, up: k.up === undefined ? undefined : to.get(k.up), side: k.side === undefined ? undefined : to.get(k.side) }));
+}
+/** Right hand, x toward the pinky. Columns fan about their home key and are pushed apart until the caps clear by 1 mm. With bowl / dish
+ *  the rows and columns sit on arcs whose centres are above the caps, so the cap tops stay a key apart (the Dactyl construction). */
+export function layout(m: ManifoldToplevel, given: Params): Key[] { return prune(laidAll(m, given), given); }
 /** The fitted layout nearest a board's keys, what "Fitted to my hand" starts from when it leaves the board: its full columns inner to outer
  *  (a stray key beside them is not a column; past 6, the outer 6: a board's extra inner columns are more index keys), its tallest column's
  *  rows, its thumbs, and each finger's length worked back from its column's stagger (top key to top key). A split board's only: the fitted layout is two hands.
  *  A board's keys need no manifold (only the fitted layout packs caps), so this runs on the page. */
 export function nearest(p: Params): Partial<Params> {
-  const keys = layout(undefined as never, { ...p, edits: [] }), fingers = keys.filter(k => !k.thumb).sort((a, b) => a.x - b.x), all: Key[][] = [];
+  const keys = layout(undefined as never, { ...p, edits: [], gone: [] }), fingers = keys.filter(k => !k.thumb).sort((a, b) => a.x - b.x), all: Key[][] = [];
   for (const k of fingers) { const c = all.at(-1); if (c && k.x - c.at(-1)!.x < p.pitch / 2) c.push(k); else all.push([k]); }
   const most = Math.max(...all.map(c => c.length)), cols = all.filter(c => c.length >= most - 1).slice(-6);
   const top = cols.map(c => Math.max(...c.map(k => k.y))), mid = Math.min(2, cols.length - 1);   // from the top key: a short column is short at the bottom (Redox)
@@ -158,7 +169,8 @@ export function thumbFit(keys: Key[], p: Params, at: [number, number], turn: num
     const [, , min, max, step] = SLIDERS.find((s): s is [Num, string, number, number, number] => Array.isArray(s) && s[0] === k)!;
     return Math.round(Math.min(max, Math.max(min, v)) / step) * step + 0;
   };
-  const a = keys[0], home = keys[Math.min(1, p.cols - 1) * p.rows + Math.min(1, p.rows - 1)], thumbRot = snap('thumbRot', turn - a.r);
+  const by = (i: number) => keys.find(k => k.id === i) ?? keys[i];
+  const a = by(0) ?? keys[0], home = by(Math.min(1, p.cols - 1) * p.rows + Math.min(1, p.rows - 1)) ?? a, thumbRot = snap('thumbRot', turn - a.r);
   const rest = thumbArc(a, { ...p, thumbX: 0, thumbY: 0, thumbRot }, 0)[Math.floor((p.thumbs - 1) / 2)];
   return { thumbX: snap('thumbX', home.x + at[0] - rest.x), thumbY: snap('thumbY', home.y + at[1] - rest.y), thumbRot };
 }
@@ -330,7 +342,7 @@ export function build(m: ManifoldToplevel, given: Params, parts: Part[]) {
 let shell: { key: string; skin: Manifold; underTop: Manifold; underSkin: Manifold } | undefined;
 function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, number][]) {
   const { Manifold, CrossSection } = m, sw = SWITCHES[p.sw], warn: string[] = [], TOP = p.plate;
-  const keys = layout(m, p);
+  const all = laidAll(m, p), keys = prune(all, p);
   const size = (k: Key, one: number): [number, number] => [((k.w ?? 1) - 1) * p.pitch + one, ((k.h ?? 1) - 1) * p.pitch + one];
   const cap = (k: Key, grow = 0): [number, number] => k.knob ? [KNOB + grow, KNOB + grow] : size(k, 0).map((v, i) => v + sw.keycap[i] + grow) as [number, number];   // the key's cap footprint
   const box = (k: Key, wide: [number, number], lo: number, hi: number) => Manifold.cube([...wide, hi - lo], true).translate([0, 0, (lo + hi) / 2]).transform(k.m as never);
@@ -580,7 +592,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (hinged) { bottom = bottom.add(hinged.plate).subtract(hinged.cuts); warn.push(...hinged.warn); }
   const bb = body.boundingBox();
   // (no simplify() here: on this mesh manifold 3.5.5's simplify moved faces and lost 270 mm3 of a Microdox case)
-  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body, warn), bottom: mesh(bottom, warn), plate, keys, warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
+  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body, warn), bottom: mesh(bottom, warn), plate, keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
     ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
 }
 

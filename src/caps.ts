@@ -90,9 +90,9 @@ export function dress() {
     if (real) {
       const w = fit(k);
       Object.assign(c, { geometry: top(w).geo, material: solid });
-      if (font) [inkRight, inkLeft].forEach((ink, hand) => { for (const l of legend(lines[hand][i] ?? '', w, hand === 1)) { const mark = new THREE.Mesh(l.geo, ink); if (turned(k)) mark.rotation.z = -Math.PI / 2; c.add(mark); } });   // the cap turns, its legend stays upright
+      if (font) [inkRight, inkLeft].forEach((ink, hand) => { for (const l of legend(lines[hand][k.id] ?? '', w, hand === 1)) { const mark = new THREE.Mesh(l.geo, ink); if (turned(k)) mark.rotation.z = -Math.PI / 2; c.add(mark); } });   // the cap turns, its legend stays upright
     }
-    c.userData.key = i;                                                                                // which key: a click on the model edits it (keyedit.ts)
+    c.userData.key = k.id;                                                                             // which key (pre-removal index): a click on the model edits or removes it (keyedit.ts)
     c.matrixAutoUpdate = false;                                                                        // each cap rides its key's own frame, so it follows a bowl
     c.matrix.fromArray(k.m).multiply(new THREE.Matrix4().makeTranslation(0, 0, real ? seat : 3 + tall / 2)).multiply(new THREE.Matrix4().makeRotationZ(real && turned(k) ? Math.PI / 2 : 0))
       .scale(real ? new THREE.Vector3(1, 1, 1) : new THREE.Vector3(cw - 0.5 + ((k.w ?? 1) - 1) * S.p.pitch, ch - 0.5 + ((k.h ?? 1) - 1) * S.p.pitch, tall));   // a stand-in is the key's own size, 0.5 shy of its cap: the switch's 1u cap plus a pitch per extra key width
@@ -189,5 +189,5 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-caps]')) b.o
   if (!on.checked) { on.checked = true; await load(); }
   const left = 'left' in b.dataset, lines = words[+left].value.split('\n');
   wanted = { ink: b.dataset.caps === 'ink', hand: left ? 'left' : 'right' };
-  ask({ blanks: blanks![profile.value], caps: S.last.keys.map((k, i) => { const w = fit(k), polys = font ? legend(lines[i] ?? '', w).flatMap(l => l.polys) : []; return { w, polys: turned(k) ? polys.map(ring => ring.map(([x, y]) => [y, -x])) : polys }; }).filter((_, i) => !S.last!.keys[i].knob) });
+  ask({ blanks: blanks![profile.value], caps: S.last.keys.map(k => { const w = fit(k), polys = font ? legend(lines[k.id] ?? '', w).flatMap(l => l.polys) : []; return { w, polys: turned(k) ? polys.map(ring => ring.map(([x, y]) => [y, -x])) : polys }; }).filter((_, i) => !S.last!.keys[i].knob) });
 };

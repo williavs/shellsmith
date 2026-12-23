@@ -83,7 +83,7 @@ async function put(name: string) {
   note.textContent = kit.note + (id ? { pcb: ' The controller and jack sit where this board\u2019s own PCB has them.', usual: ' This board has no open PCB file to measure, so the controller and jack sit in the commonest arrangement: beside the top of the inner column, both out the back.', under: ' This board\u2019s keys sit in wells, so the parts go under them.', one: ' A one-piece board has no inner edge to put it beside: the controller goes behind the top row (under it, where the case is tall enough), USB out the back.' }[seated(id)] : '');
   try { for (const [i, [shelf, port, role, behind]] of kit.parts.entries()) {      // one at a time: each finds its spot beside the last
     loading(`Putting in ${name}`, i, kit.parts.length, shelf);
-    const to = id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.keys, S.p.pitch, role), role) : undefined;
+    const to = id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.all ?? S.last!.keys, S.p.pitch, role), role) : undefined;
     // on its own PCB the jack is the board's: the panel-mount one is 27.6 long, reaches under the inner keys and would hang below the board
     if (role === 'jack' && to && onPcb(S.p)) await pcbJack({ port, to }); else await fromShelf(shelf, { ...(port === undefined ? {} : { port }), behind, to });
   } } finally { loaded(); seatedAt = keysAt(); }

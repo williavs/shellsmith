@@ -45,14 +45,15 @@
       <p class="locked" hidden><span></span></p>
       <button id="relock" hidden></button>
       <div class="field" data-only="kb">
-        <button id="editKeys" aria-pressed="false" title="Pick a key on the model and move it (E)">Edit keys on the model</button>
+        <button id="editKeys" aria-pressed="false" title="Pick a key on the model to move or remove it (E)">Edit keys on the model</button>
         <div id="editHint" class="field" hidden>
-          <p>Pick a key on the model, then move it 0.5 mm or turn it 1° at a time (keyboard: arrows, Shift for 5 mm, [ and ] to turn). Both halves move together.</p>
+          <p>Pick a key on the model, then move it 0.5 mm, turn it 1° or remove it (keyboard: arrows, Shift for 5 mm, [ and ] to turn, Delete to remove). Both halves change together.</p>
           <div class="pad" role="group" aria-label="Move the picked key">
             <button data-nudge="0,0,1" aria-label="Turn left 1°">⟲</button><button data-nudge="0,0.5,0" aria-label="Up 0.5 mm">↑</button><button data-nudge="0,0,-1" aria-label="Turn right 1°">⟳</button>
             <button data-nudge="-0.5,0,0" aria-label="Left 0.5 mm">←</button><button data-nudge="0,-0.5,0" aria-label="Down 0.5 mm">↓</button><button data-nudge="0.5,0,0" aria-label="Right 0.5 mm">→</button>
           </div>
-          <button id="editReset">Put every key back</button>
+          <button id="editRemove" disabled>Remove key</button>
+          <button id="editReset">Reset moves and removed keys</button>
         </div>
       </div>
       <div id="sl-layout" class="field"></div>

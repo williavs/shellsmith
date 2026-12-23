@@ -101,7 +101,7 @@ function choose(v: string, seat = true) {
   const mine = (({ tent, tilt, thumbX, thumbY, thumbRot }) => ({ tent, tilt, thumbX, thumbY, thumbRot }))(DEFAULTS);
   // what the last board's body set (the typedeck's wrist rest, hinge and floor) goes back to the default first: it was that board's, not yours
   Object.assign(S.p, Object.fromEntries(Object.keys(BODY[S.p.preset] ?? {}).map(k => [k, DEFAULTS[k as keyof Params]])));
-  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [] });   // keys moved by hand belong to the old keys
+  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [] });   // keys moved or removed by hand belong to the old keys
   if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // the count controls show the board's own
   S.reframe = true;
   sync.forEach(f => f()); rebuild();
@@ -115,7 +115,7 @@ const lockable = () => !!S.p.preset && !PRESETS[S.p.preset].one;
 const counts = ({ cols, rows, thumbs }: Partial<Params>) => ({ cols, rows, thumbs });
 function unlock() {
   const { thumbX, thumbY, thumbRot } = DEFAULTS;
-  S.p = fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], splay: 0, thumbX, thumbY, thumbRot });
+  S.p = fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], gone: [], splay: 0, thumbX, thumbY, thumbRot });
 }
 if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // a link from before the counts followed the board
 $('#relock').onclick = () => choose(S.p.from);
@@ -125,14 +125,14 @@ $('#handOpen').onclick = () => measureHand(S.p, async (f, thumb) => {
   if (!thumb) return;
   await settled();   // finger lengths shift column stagger; thumbFit needs the fitted keys from the worker's rebuild
   if (!S.last) return;
-  Object.assign(S.p, thumbFit(S.last.keys, S.p, thumb.at, thumb.turn)); sync.forEach(g => g()); rebuild();
+  Object.assign(S.p, thumbFit(S.last.all ?? S.last.keys, S.p, thumb.at, thumb.turn)); sync.forEach(g => g()); rebuild();
 });
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
 
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
-const set = (k: keyof Params, v: number) => { if (lockable() && HAND.includes(k)) unlock(); if (k === 'cols' || k === 'rows' || k === 'thumbs') S.p.edits = [];   // the keys are counted anew: a hand move would land on another key
+const set = (k: keyof Params, v: number) => { if (lockable() && HAND.includes(k)) unlock(); if (k === 'cols' || k === 'rows' || k === 'thumbs') { S.p.edits = []; S.p.gone = []; }   // the keys are counted anew: a hand move or removal would land on another key
   (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };

@@ -374,6 +374,33 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   const pcb = { ...BOARD, preset: 'crkbd/rev1', wired: 'pcb' as const };
   assert.deepEqual(layout(m, { ...pcb, edits: [[0, 5, 0, 0]] }).map(k => k.m), layout(m, pcb).map(k => k.m), 'a hand move shifts a key off its PCB footprint');
 }
+{ // keys removed on the model (gone): fitted layout and Corne hand-wired, removing outer-column top, two inner-column keys, and a thumb
+  for (const [name, base, gone] of [['fitted', DEFAULTS, [17, 1, 2, 20]], ['crkbd/rev1', { ...BOARD, preset: 'crkbd/rev1' }, [5, 0, 6, 20]]] as [string, typeof DEFAULTS, number[]][]) {
+    const full = layout(m, base), pruned = layout(m, { ...base, gone }), kept = full.filter((_, i) => !gone.includes(i));
+    assert.equal(pruned.length, full.length - gone.length, `${name}: key count after removal`);
+    pruned.forEach((k, i) => {
+      const was = kept[i];
+      assert.ok(k.x === was.x && k.y === was.y && k.r === was.r && k.m.every((v, j) => v === was.m[j]), `${name}: remaining key ${i} moved`);
+      for (const dir of ['up', 'side'] as const) {
+        const oldNb = was[dir] === undefined ? undefined : full[was[dir]!];
+        if (was[dir] !== undefined && !gone.includes(was[dir]!)) assert.notEqual(k[dir], undefined, `${name}: key ${i}.${dir} lost surviving neighbour`);
+        if (k[dir] !== undefined) { const nb = pruned[k[dir]!]; assert.ok(nb && oldNb && nb.x === oldNb.x && nb.y === oldNb.y, `${name}: key ${i}.${dir} points to wrong neighbour`); }
+      }
+    });
+    const from = mark();
+    const fullB = build(m, base, []), r = build(m, { ...base, gone }, []);
+    assert.deepEqual(r.warn.filter(w => !fullB.warn.includes(w)), [], `${name}: new warnings: ${r.warn}`);
+    assert.ok(r.solid.decompose().length === 1 && r.base.decompose().length === 1, `${name}: case or bottom came out in pieces`);
+    const deep = base.plate + SWITCHES[base.sw].below, h = SWITCHES[base.sw].hole - 0.2;
+    for (const k of r.keys) assert.ok(m.Manifold.cube([6, 6, deep + 20], true).translate([0, 0, 10 - deep / 2]).transform(k.m as never).transform(r.plate as never).intersect(r.solid).volume() < 1e-3, `${name}: remaining key ${k.id} hole blocked`);
+    for (const gi of gone) assert.ok(m.Manifold.cube([h, h, base.plate], true).translate([0, 0, -base.plate / 2]).transform(full[gi].m as never).transform(r.plate as never).intersect(r.solid).volume() > 1, `${name}: removed key ${gi} still has a switch hole`);
+    release(from);
+  }
+  const pcb = { ...BOARD, preset: 'crkbd/rev1', wired: 'pcb' as const };
+  assert.equal(layout(m, { ...pcb, gone: [0, 5] }).length, layout(m, pcb).length, 'on its own PCB, gone dropped a key');
+  assert.equal(layout(m, { ...DEFAULTS, gone: Array.from({ length: DEFAULTS.cols * DEFAULTS.rows }, (_, i) => i) }).length, layout(m, DEFAULTS).length, 'removing every finger key was not refused');
+  console.log('ok  keys removed on the model: fitted and Corne build clean, neighbours re-pointed, holes closed');
+}
 { // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
   const near = (id: string) => nearest({ ...DEFAULTS, preset: id });
   assert.deepEqual(near('crkbd/rev1'), { cols: 6, rows: 3, thumbs: 3, index: 74, ring: 76, pinky: 68 });
