@@ -38,12 +38,12 @@ export function ceiling(m: ManifoldToplevel, parts: Part[], headroom: number, ca
   }));
 }
 
-/** The parts as they sit in a case `H` tall inside: each hanging one moved up so its body's top is in its pocket, GAP short of the roof
- *  (or lower for a capped button, so its cap's flange fits between its plunger tip and the ceiling). */
-export const hang = (m: ManifoldToplevel, parts: Part[], H: number, caps = new Map<number, Cap>()) =>
+/** The parts as they sit in a case `H` tall inside: each hanging one moved up so its body's top sits at `roof` (in a shell's pocket,
+ *  GAP short of its roof; under a sliding lid, GAP short of the lid's underside — or lower for a capped button, so its cap's flange fits). */
+export const hang = (m: ManifoldToplevel, parts: Part[], H: number, caps = new Map<number, Cap>(), roof = H + CLEAR - GAP) =>
   parts.map((q, i) => {
     if (!hangs(q)) return q;
-    const c = caps.get(i), z = c ? H - FLANGE - FLANGE_AIR - CAP_PIN - c.tip : H + CLEAR - GAP - body(m, q).hi;
+    const c = caps.get(i), z = c ? H - FLANGE - FLANGE_AIR - CAP_PIN - c.tip : roof - body(m, q).hi;
     return { ...q, matrix: q.matrix.map((v, k) => k === 14 ? z : v) };
   });
 

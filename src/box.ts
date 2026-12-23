@@ -26,7 +26,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const { Manifold: M, CrossSection: CS } = m, warn: string[] = [], slide = p.lid === 'slide';
   // a knob or button stands up through the top. A fingertip (8 mm round) dips w²/64 into a hole w wide: 0.25 mm into a 4 mm plunger's, 2 mm into
   // a 12 mm cap's. When a plunger ends further under the outside top than that, the button sits lower and gets a printed cap — unless its flange has no room
-  const f = fit('snug', p.tol), over = slide ? fit('slide', p.tol) + LID : p.wall, fClear = CLEAR + f, rRim = fClear + RIM.wide, capH = FLANGE + FLANGE_AIR + CAP_PIN;
+  const f = fit('snug', p.tol), over = slide ? fit('slide', p.tol) + LID : p.wall, roof = slide ? fit('slide', p.tol) - GAP : CLEAR - GAP, fClear = CLEAR + f, rRim = fClear + RIM.wide, capH = FLANGE + FLANGE_AIR + CAP_PIN;
   const lipH = slide ? 0 : p.lid === 'press' ? Math.max(p.lip, 4) : p.lid === 'snap' ? Math.max(p.lip, 4.5) : p.lip;
   const tooDeep = (name: string, under: number, w: number) => `${label(name)} ends ${under.toFixed(1)} mm under the top, too deep for a finger in a ${w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`;
   const capped = new Map<number, Cap>();
@@ -34,7 +34,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     if (q.stem === undefined || !hangs(q)) return;
     const s = bounds(q.points, q.stem + 0.1), w = Math.min(s.max[0] - s.min[0], s.max[1] - s.min[1]);
     if (!Number.isFinite(w) || w <= 0) return;
-    const tip = hullOf(m, q).boundingBox().max[2], under = over - (CLEAR - GAP + tip - q.stem);
+    const tip = hullOf(m, q).boundingBox().max[2], under = over - (roof + tip - q.stem);
     if (under <= w * w / 64) return;
     // a cap is pushed: what is turned, tilted or slid keeps the warning; a sliding lid would hit a cap
     if (NO_CAP.test(q.name)) { warn.push(`${label(q.name)} ends ${under.toFixed(1)} mm under the top, too deep to reach. Use a taller one, or make the wall thinner.`); return; }
@@ -48,7 +48,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   });
   // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
   const plan = () => {
-    const H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2], parts = hang(m, given, H, capped);
+    const H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2], parts = hang(m, given, H, capped, H + roof);
     const op = openings(m, parts, p);
     const flanges = [...capped.values()].map(c => CS.circle(c.df / 2 + fClear, 48).translate([c.cx, c.cy]));
     // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
@@ -180,9 +180,8 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   })]);
   body = body.subtract(M.union([none, ...grown, ...ports, ...(slide ? [] : [dress])]));
   if (slide) {
-    // a lid that slides cannot pass a part standing up into it; hanging parts sit at H + CLEAR - GAP (a shell's pocket), so only what rises past that enters the lid
-    const above = lid.trimByPlane([0, 0, 1], H + CLEAR - GAP);
-    parts.forEach((q, i) => { if (hulls[i].intersect(above).volume() > 0.01) warn.push(`${label(q.name)} stands up through the sliding lid, which cannot slide past it: use a lid that lifts off, or a part that ends under the lid.`); });
+    // a lid that slides cannot pass a part standing up into it (hanging bodies already sit GAP under the lid, so anything hitting it is a stem or plunger)
+    parts.forEach((q, i) => { if (hulls[i].intersect(lid).volume() > 0.01) warn.push(`${label(q.name)} stands up through the sliding lid, which cannot slide past it: use a lid that lifts off, or a part that ends under the lid.`); });
   }
   if (slide) lid = lid.subtract(dress);
   if (slide) lid = lid.subtract(M.union([none, ...ports]));                   // a display or a grill opens through the lid

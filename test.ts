@@ -163,6 +163,23 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
   const slideDisp = box(m, { ...DEFAULTS, mode: 'box', lid: 'slide' }, [{ id: 1, name: 'disp', port: -1, points: new Float32Array(cube(-12.5, 12.5, -10, 10, -1.5, 1.5)), matrix: at0(0, 0, 4) }]);
   assert.ok(!slideDisp.warn.some(w => /stands up through the sliding lid/.test(w)), `slide lid warned on a display: ${slideDisp.warn}`);
   assert.ok(Math.abs(slideDisp.base.volume() - 442.918) < 0.5, `slide lid over display volume ${slideDisp.base.volume().toFixed(3)} mm3, expected 442.918 (f2f5136)`);
+  // hanging parts under a sliding lid sit clear of the lid's underside at every tol (and while it slides out), while keeping their opening through it
+  for (const [name, port, pts, cut] of [
+    ['display', -1, cube(-10, 10, -8, 8, -0.6, 0.6), 570],
+    ['grill', -4, cube(-10, 10, -7, 7, -0.6, 0.6), 192],
+    ['mic', 2, cube(-5, 5, -5, 5, -1.5, 1.5), 6.265],
+  ] as [string, number, number[], number][]) {
+    for (const tol of [-0.2, 0, 0.3]) {
+      const r = box(m, { ...DEFAULTS, mode: 'box', lid: 'slide', tol }, [{ id: 1, name, port, points: new Float32Array(pts), matrix: at0(0, 0, 4) }]);
+      const h = hullOf(m, r.parts[0]).transform(r.parts[0].matrix as never);
+      for (const dx of [0, 1, 5, 20]) {
+        const hit = h.intersect(r.base.translate([dx, 0, 0])).volume();
+        assert.ok(hit <= 1e-3, `${name} under slide lid (tol ${tol}, dx ${dx}): hull intersects lid by ${hit.toFixed(3)} mm3`);
+      }
+      const open = r.base.hull().volume() - r.base.volume();
+      assert.ok(Math.abs(open - cut) < 0.1, `${name} under slide lid (tol ${tol}): opening cut ${open.toFixed(3)} mm3, expected ${cut}`);
+    }
+  }
   const shelfGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(tact6(4.3), 3));
   shelfGeo.center().rotateX(Math.PI / 2).computeBoundingBox();
   const swShelf = wants('Button Switch THT: SW_PUSH_6mm_H4.3mm', shelfGeo);
