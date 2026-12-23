@@ -140,55 +140,33 @@ function laidAll(m: ManifoldToplevel, given: Params): Key[] {
   }
   return keys;
 }
-/** Drop removed keys in order, skipping any that would leave no finger key or split the case's closed outline into more pieces.
- *  A removed key with kept keys on both sides along its column, its row, or its thumb cluster stays in `tiles` as a blank piece of plate
- *  (no switch hole, no cap, no wiring), so holes and notches between kept keys cannot exist. */
+/** Drop removed keys, keeping a blank tile of plate for any removed key at least half inside the kept keys' closed region so the case has
+ *  no hole or notch. If removing the whole set leaves no finger key or splits the kept keys' region into more pieces than the full board,
+ *  put back keys from the end of `gone` until it holds together. */
 function prune(m: ManifoldToplevel | undefined, all: Key[], given: Params): { keys: Key[]; tiles: Key[] } {
   if (onPcb(given) || !given.gone.length || !m) return { keys: all, tiles: all };
-  const p = settle(given), n = all.length;
-  const down: number[][] = Array.from({ length: n }, () => []), left: number[][] = Array.from({ length: n }, () => []);
-  const thumbs: number[] = [];
-  all.forEach((k, i) => {
-    if (k.thumb) thumbs.push(i);
-    if (k.up !== undefined) down[k.up].push(i);
-    if (k.side !== undefined) left[k.side].push(i);
-  });
-  const reach = (start: number, step: (i: number) => number[], kept: (i: number) => boolean) => {
-    const stack = [...step(start)], seen = new Set<number>();
-    while (stack.length) {
-      const j = stack.pop()!;
-      if (seen.has(j)) continue;
-      seen.add(j);
-      if (kept(j)) return true;
-      stack.push(...step(j));
-    }
-    return false;
-  };
-  const blanksOf = (drop: Set<number>) => {
-    const kept = (i: number) => !drop.has(i), out = new Set<number>();
-    for (const i of drop) {
-      if (all[i].thumb) {
-        const at = thumbs.indexOf(i);
-        if (thumbs.slice(0, at).some(kept) && thumbs.slice(at + 1).some(kept)) out.add(i);
-      } else if ((reach(i, j => all[j].up === undefined ? [] : [all[j].up!], kept) && reach(i, j => down[j], kept))
-        || (reach(i, j => all[j].side === undefined ? [] : [all[j].side!], kept) && reach(i, j => left[j], kept))) out.add(i);
-    }
-    return out;
-  };
-  const from = mark(), drop = new Set<number>();
-  let blanks = new Set<number>(), prev = n;
+  const p = settle(given), n = all.length, order = [...new Set(given.gone)].filter(i => Number.isInteger(i) && i >= 0 && i < n);
+  if (!order.length) return { keys: all, tiles: all };
+  const from = mark(), drop = new Set(order), blanks = new Set<number>(), allIds = all.map((_, i) => i);
   try {
     const sq = all.map(k => m.CrossSection.square([(k.w ?? 1) * p.pitch, (k.h ?? 1) * p.pitch], true).rotate(k.r).translate([k.x, k.y]));
-    const pieces = (ids: number[]) => m.CrossSection.union(ids.map(i => sq[i])).offset(24, 'Round').offset(-24, 'Round').decompose().length;
-    const base = pieces(all.map((_, i) => i));
-    for (const gi of given.gone) {
-      if (gi < 0 || gi >= n || drop.has(gi)) continue;
-      drop.add(gi);
-      if (!all.some((k, i) => !k.thumb && !drop.has(i))) { drop.delete(gi); continue; }
-      const b = blanksOf(drop), ids = all.map((_, i) => i).filter(i => !drop.has(i) || b.has(i));
-      if (ids.length < prev && pieces(ids) > base) { drop.delete(gi); continue; }
-      blanks = b; prev = ids.length;
+    const sa = (r: [number, number][]) => r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0);
+    const region = (ids: number[]) => {
+      // outer contours have positive signed area (CCW in manifold); unioning only those fills every hole inside the 24 mm closing
+      const outer = (m.CrossSection.union(ids.map(i => sq[i])).offset(24, 'Round').offset(-24, 'Round').toPolygons() as [number, number][][]).filter(r => sa(r) > 0);
+      return m.CrossSection.union(outer.map(r => new m.CrossSection([r], 'Positive')));
+    };
+    const base = region(allIds).decompose().length;
+    let reg: CrossSection | undefined;
+    while (order.length) {
+      const kept = allIds.filter(i => !drop.has(i));
+      if (kept.some(i => !all[i].thumb)) {
+        reg = region(kept);
+        if (reg.decompose().length <= base) break;
+      }
+      drop.delete(order.pop()!); reg = undefined;
     }
+    if (reg) for (const i of drop) if (sq[i].intersect(reg).area() >= 0.5 * sq[i].area()) blanks.add(i);
   } finally { release(from); }
   const relink = (pick: (i: number) => boolean) => {
     const list = all.filter((_, i) => pick(i)), to = new Map(list.map((k, j) => [k.id, j]));
@@ -227,10 +205,10 @@ function thumbArc(a: Key, home: Key, p: Params, down: number): Key[] {
     return out;
   };
   let bx = a.x, by = a.y - p.pitch, br = a.r;
-  if (p.thumb?.length === 3) {                                       // derive the first key from the arc itself so stepping stays in one place
+  if (p.thumb?.length === 3) {                                       // derive the first key from the turned arc so Turn pivots about the resting key
     const rest = Math.floor((p.thumbs - 1) / 2);
     br = p.thumb[2] - rest * p.thumbFan;
-    const off = arc(0, 0, br)[rest];
+    const off = arc(0, 0, br + p.thumbRot)[rest];
     bx = home.x + p.thumb[0] - off.x; by = home.y + p.thumb[1] - off.y;
   }
   return arc(bx + p.thumbX, by + p.thumbY - down, br + p.thumbRot);
@@ -537,9 +515,9 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const rested = p.rest ? rest(m, outerW, Math.min(...keys.map(k => pt(mul(plate, k.m), 0, 0, sw.top)[2])), p.rest, p.restDrop, p.wall) : undefined;
   const lift = plate[14], fixings = holed ? holed.map(at => ({ at, ...throughPcb(m, at, p.floor, SCREWS[p.screw], [pcbLo + lift, pcbHi + lift, -TOP + lift, lift]) }))
     : spots.map(at => ({ at, ...screw(m, at, p.floor, !!p.insert, SCREWS[p.screw]) }));
-  // the key plate stays whole: an opening out of a part's top that would go through the plate under a keycap is not cut, and a part
+  // the key plate stays whole: an opening out of a part's top that would go through the plate under a key or blank tile is not cut, and a part
   // sitting in that plate is said (the strip round the keys that carries the wall is fair game: lights live there)
-  const keyPlate = W(Manifold.union(keys.map(k => box(k, cap(k), -TOP, 0)))), opening = parts.filter(q => q.port), plateSafe = ports.filter((port, i) => {
+  const keyPlate = W(Manifold.union(tiles.map(k => box(k, cap(k), -TOP, 0)))), opening = parts.filter(q => q.port), plateSafe = ports.filter((port, i) => {
     const through = faceUp(opening[i].port) && W(port).intersect(keyPlate).volume() > 0.5;
     if (through) warn.push(`${opening[i].name}: its opening would go through the key plate, so it is not cut. Move it clear of the keys.`);
     return !through;

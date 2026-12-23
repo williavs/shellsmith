@@ -403,9 +403,11 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   const partBox = (x: number, y: number, z: number): Part => ({ id: 1, name: 'mcu', port: -2, points: new Float32Array([-9, 9].flatMap(a => [-16, 16].flatMap(b => [-1.5, 1.5].flatMap(c => [a, b, c])))), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1] });
   const cases: [string, Params, number[], number[], ((ks: ReturnType<typeof layout>) => Part[])?][] = [
     ['DEFAULTS [7]', DEFAULTS, [7], [7]],
+    ['DEFAULTS [0]', DEFAULTS, [0], [0]],
     ['DEFAULTS [1,4,7,10,13,16]', DEFAULTS, [1, 4, 7, 10, 13, 16], [1, 4, 7, 10, 13, 16]],
     ['DEFAULTS [6,7,8]', DEFAULTS, [6, 7, 8], [6, 7, 8]],
-    ['DEFAULTS [0,3,6,9,12,15]', DEFAULTS, [0, 3, 6, 9, 12, 15], []],
+    ['DEFAULTS [0,3,6,9,12,15]', DEFAULTS, [0, 3, 6, 9, 12, 15], [0]],
+    ['DEFAULTS checkerboard', DEFAULTS, [0, 2, 4, 6, 8, 10, 12, 14, 16], [0, 4, 6, 8, 10, 12, 14, 16]],
     ['DEFAULTS bowl15/dish5 [7]', { ...DEFAULTS, bowl: 15, dish: 5 }, [7], [7]],
     ['DEFAULTS bowl15/dish5 [1,4,7,10,13,16]', { ...DEFAULTS, bowl: 15, dish: 5 }, [1, 4, 7, 10, 13, 16], [1, 4, 7, 10, 13, 16]],
     ['DEFAULTS bowl15/dish5 [6,7,8]', { ...DEFAULTS, bowl: 15, dish: 5 }, [6, 7, 8], [6, 7, 8]],
@@ -414,9 +416,16 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     ['ferris/sweep [7]', { ...FLAT, preset: 'ferris/sweep' }, [7], [7]],
     ['ferris/sweep [15,16]', { ...FLAT, preset: 'ferris/sweep' }, [15, 16], []],
     ['planck/rev6 [17]', { ...FLAT, preset: 'planck/rev6' }, [17], [17]],
-    ['B2 DEFAULTS part@k0 [0]', DEFAULTS, [0], [], ks => [partBox(ks[0].x, ks[0].y, -14)]],
+    ['dz60 rim0 [20]', { ...FLAT, preset: 'dz60', sw: 'mx', rim: 0 }, [20], [20]],
+    ['dz60 rim4 [20]', { ...FLAT, preset: 'dz60', sw: 'mx', rim: 4 }, [20], [20]],
+    ['dz60 4 mid cols', { ...FLAT, preset: 'dz60', sw: 'mx' }, [4, 5, 6, 7, 8, 18, 19, 20, 21, 22, 32, 33, 34, 35, 36, 44, 45, 46, 47, 48, 56], [44]],
+    ['splitkb/kyria/rev3 [20]', { ...FLAT, preset: 'splitkb/kyria/rev3' }, [20], []],
+    ['zmk/glove80 [32]', { ...FLAT, preset: 'zmk/glove80' }, [32], []],
+    ['ergodox_ez/base [37]', { ...FLAT, preset: 'ergodox_ez/base' }, [37], []],
+    ['ergodox_ez/base [32]', { ...FLAT, preset: 'ergodox_ez/base' }, [32], [32]],
+    ['B2 DEFAULTS part@k0 [0]', DEFAULTS, [0], [0], ks => [partBox(ks[0].x, ks[0].y, -14)]],
     ['B2 crkbd part@k6 [6]', { ...FLAT, preset: 'crkbd/rev1' }, [6], [6], ks => [partBox(ks[6].x, ks[6].y, -14)]],
-    ['B3 planck 3 mid cols', { ...FLAT, preset: 'planck/rev6' }, [4, 16, 28, 40, 5, 17, 29, 41, 6, 18, 30, 42], [4, 16, 28, 40, 5, 17, 29, 41, 6, 18, 30, 42]],
+    ['B3 planck 3 mid cols', { ...FLAT, preset: 'planck/rev6' }, [4, 16, 28, 40, 5, 17, 29, 41, 6, 18, 30, 42], [40]],
   ];
   for (const [name, base, gone, blanks, mkParts] of cases) {
     const from = mark();
@@ -425,8 +434,9 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     assert.equal(r.solid.decompose().length, 1, `${name}: body in ${r.solid.decompose().length} pieces`);
     assert.ok(r.base.decompose().length <= fullB.base.decompose().length, `${name}: base in ${r.base.decompose().length} pieces (full ${fullB.base.decompose().length})`);
     assert.deepEqual(r.warn.filter(w => !fullB.warn.includes(w)), [], `${name}: new warnings: ${r.warn}`);
-    const fullOk = checkFile('full', stl(fullB.body, false)).ok, chk = checkFile(name, stl(r.body, false));
-    if (fullOk) assert.ok(chk.ok, `${name}: body STL failed check: ${chk.issues.join('; ')}`);
+    const fullChk = checkFile('full', stl(fullB.body, false)), chk = checkFile(name, stl(r.body, false));
+    const worse = chk.issues.filter(i => !fullChk.issues.some(f => i === f || i.includes('does not fit') && f.includes('does not fit')));
+    assert.deepEqual(worse, [], `${name}: body STL worse than full: ${worse.join('; ')}`);
     const deep = base.plate + SWITCHES[base.sw].below, h = SWITCHES[base.sw].hole - 0.2;
     for (const k of r.keys) assert.ok(m.Manifold.cube([6, 6, deep + 20], true).translate([0, 0, 10 - deep / 2]).transform(k.m as never).transform(r.plate as never).intersect(r.solid).volume() < 1e-3, `${name}: kept key ${k.id} switch hole blocked`);
     for (const gi of blanks) {
@@ -435,8 +445,48 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
       assert.ok(cav(r) <= cav(fullB) + 1e-2, `${name}: blank key ${gi} left ${cav(r).toFixed(1)} mm3 in cavity (full ${cav(fullB).toFixed(1)})`);
       assert.ok(m.Manifold.cube([h, h, base.plate], true).translate([0, 0, -base.plate / 2]).transform(k.m as never).transform(r.plate as never).intersect(r.solid).volume() > 0.9 * h * h * base.plate, `${name}: blank key ${gi} plate is not solid`);
     }
-    if (name === 'B3 planck 3 mid cols') assert.equal(r.keys.length, full.length - 12, 'planck 3 mid cols: expected 12 fewer keys');
+    if (name === 'B3 planck 3 mid cols') assert.equal(r.keys.length, full.length - 11, 'planck 3 mid cols: expected 11 fewer keys (key 42 put back across >48 mm gap)');
+    if (name === 'dz60 4 mid cols') assert.ok(r.base.project().offset(-6, 'Round').extrude(4).translate([0, 0, 2]).intersect(r.solid).volume() < 1e-2, 'dz60 4 mid cols: walls left in cavity');
+    if (name === 'splitkb/kyria/rev3 [20]') assert.ok(r.size[1] < fullB.size[1] - 5, `kyria [20] did not shrink in Y (${r.size[1].toFixed(1)} vs ${fullB.size[1].toFixed(1)})`);
+    if (name === 'zmk/glove80 [32]') assert.ok(r.size[1] < fullB.size[1] - 5, `glove80 [32] did not shrink (${r.size[1].toFixed(1)} vs ${fullB.size[1].toFixed(1)})`);
+    if (name === 'ergodox_ez/base [37]') assert.ok(r.base.project().area() < fullB.base.project().area() - 100, 'ergodox [37] did not shrink');
     release(from);
+  }
+  { // part inside a blank tile's plate warns (keyPlate counts blank tiles too)
+    const from = mark(), base = { ...DEFAULTS, tent: 0 }, k7 = layout(m, base)[7];
+    const p7: Part = { id: 1, name: 'testpart', points: new Float32Array([-5, 5].flatMap(a => [-5, 5].flatMap(b => [-1.5, 1.5].flatMap(c => [a, b, c])))), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, k7.x, k7.y, -1.5, 1] };
+    const r = build(m, { ...base, gone: [7] }, [p7]);
+    assert.ok(r.warn.some(w => w.includes('key plate')), `part in blank tile plate gave no warning: ${r.warn}`);
+    release(from);
+  }
+  { // all three thumbs removed in any order: same 18 keys and same case
+    const from = mark();
+    const builds = [[18, 19, 20], [19, 18, 20], [20, 19, 18]].map(g => build(m, { ...DEFAULTS, gone: g }, []));
+    for (const r of builds) {
+      assert.equal(r.keys.length, 18, 'all three thumbs removed did not leave 18 keys');
+      assert.ok(r.solid.decompose().length === 1 && r.base.decompose().length === 1, 'thumbs removed came out in pieces');
+      assert.deepEqual(r.warn, [], `thumbs removed warnings: ${r.warn}`);
+      assert.ok(checkFile('thumbs', stl(r.body, false)).ok, 'thumbs removed body STL failed check');
+      assert.deepEqual(r.keys, builds[0].keys);
+      assert.deepEqual(r.size, builds[0].size);
+      assert.equal(r.solid.volume(), builds[0].solid.volume());
+    }
+    release(from);
+  }
+  { // order independence: 5 seeded random sets of 6 removals on DEFAULTS and planck/rev6, 6 permutations each
+    let seed = 20261222;
+    const rand = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+    const shuf = (a: number[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+    for (const [label, base] of [['DEFAULTS', DEFAULTS], ['planck/rev6', { ...FLAT, preset: 'planck/rev6' }]] as [string, Params][]) {
+      const n = layout(m, base).length;
+      for (let s = 0; s < 5; s++) {
+        const set = shuf(Array.from({ length: n }, (_, i) => i)).slice(0, 6);
+        const perms = [set, ...Array.from({ length: 5 }, () => shuf(set))];
+        const kepts = perms.map(g => layout(m, { ...base, gone: g }).map(k => k.id));
+        const noBack = perms.every((g, i) => g.every(id => !kepts[i].includes(id)));
+        if (noBack) for (const k of kepts) assert.deepEqual(k, kepts[0], `${label} set [${set}] differed across permutations`);
+      }
+    }
   }
   { // outer column gone: case narrows by about a key
     const from = mark();
@@ -454,17 +504,18 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     assert.deepEqual(r.warn, [], `redox split list warnings: ${r.warn}`);
     release(from);
   }
-  { // B5: every finger key in gone -> each removal stands or falls alone; exactly one finger key remains when removed toward the thumb (or without thumbs / on Corne)
+  { // B5: every finger key in gone -> keys put back from the end until a finger key remains and the board holds together
     for (const [label, p, gone] of [
       ['DEFAULTS outer-in', DEFAULTS, Array.from({ length: DEFAULTS.cols * DEFAULTS.rows }, (_, i) => DEFAULTS.cols * DEFAULTS.rows - 1 - i)],
       ['DEFAULTS no thumbs', { ...DEFAULTS, thumbs: 0 }, Array.from({ length: DEFAULTS.cols * DEFAULTS.rows }, (_, i) => i)],
-      ['crkbd/rev1', { ...FLAT, preset: 'crkbd/rev1' }, Array.from({ length: 18 }, (_, i) => i)],
+      ['crkbd/rev1 outer-in', { ...FLAT, preset: 'crkbd/rev1' }, [5, 11, 17, 4, 10, 16, 3, 9, 15, 2, 8, 14, 1, 7, 13, 0, 6, 12]],
     ] as [string, Params, number[]][]) {
       const ks = layout(m, { ...p, gone });
       assert.equal(ks.filter(k => !k.thumb).length, 1, `${label}: expected 1 finger key left, got ${ks.filter(k => !k.thumb).length}`);
     }
     const allF = Array.from({ length: DEFAULTS.cols * DEFAULTS.rows }, (_, i) => i);
-    assert.ok(!layout(m, { ...DEFAULTS, gone: [...allF, 20] }).some(k => k.id === 20), 'B5: thumb removal after all finger keys was refused');
+    assert.ok(!layout(m, { ...DEFAULTS, gone: [20, ...allF] }).some(k => k.id === 20), 'B5: thumb removal before all finger keys was refused');
+    assert.ok(layout(m, { ...DEFAULTS, gone: [...allF, 20] }).filter(k => !k.thumb).length >= 1, 'B5: left no finger key');
   }
   { // B4: zmkShield reads legends by k.id, not pruned position
     const ks = layout(m, { ...DEFAULTS, gone: [0] });
@@ -493,14 +544,20 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     assert.ok(Math.abs(rest.r - thumb[2]) < 1e-6, `resting key turned ${rest.r}, expected ${thumb[2]}`);
     const nt = layout(m, { ...zero, thumbX: 3, thumbY: -2, thumbRot: 5 }).filter(k => k.thumb);
     bt.forEach((k, i) => {
-      const dx = k.x - bt[0].x, dy = k.y - bt[0].y;
-      assert.ok(Math.abs(nt[i].x - (bt[0].x + 3 + dx * c5 - dy * s5)) < 1e-6 && Math.abs(nt[i].y - (bt[0].y - 2 + dx * s5 + dy * c5)) < 1e-6 && Math.abs(nt[i].r - (k.r + 5)) < 1e-6, 'sliders did not nudge and turn the measured cluster as today');
+      const dx = k.x - rest.x, dy = k.y - rest.y;
+      assert.ok(Math.abs(nt[i].x - (rest.x + 3 + dx * c5 - dy * s5)) < 1e-6 && Math.abs(nt[i].y - (rest.y - 2 + dx * s5 + dy * c5)) < 1e-6 && Math.abs(nt[i].r - (k.r + 5)) < 1e-6, 'sliders did not nudge and pivot the measured cluster about the resting key');
     });
     const pose = (ks: typeof bt) => ks.map(k => [k.x, k.y, k.r, k.m]);
     for (const mod of [{ edits: [[0, 6, -5, 15]] }, { gone: [0] }, { gone: [4] }])
       assert.deepEqual(pose(layout(m, { ...zero, ...mod }).filter(k => k.thumb)), pose(bt), 'edits / gone shifted the measured thumb cluster');
     const bare = { ...p }; delete (bare as Partial<Params>).thumb;
     assert.deepEqual(layout(m, { ...p, thumb: [] }), layout(m, bare), 'empty thumb changed the default layout');
+  }
+  { // Turn pivots about the resting key even at 20 deg with 5 thumbs
+    const t5 = [-30, -75, 35], p5 = { ...DEFAULTS, thumbs: 5, thumb: t5, thumbX: 0, thumbY: 0, thumbRot: 20 };
+    const ks5 = layout(m, p5), home5 = ks5[p5.rows + 1], rest5 = ks5.filter(k => k.thumb)[2];
+    assert.ok(Math.abs(rest5.x - (home5.x + t5[0])) < 1e-6 && Math.abs(rest5.y - (home5.y + t5[1])) < 1e-6, 'thumbRot 20 / thumbs 5 moved the resting key');
+    assert.ok(Math.abs(rest5.r - (t5[2] + 20)) < 1e-6, `thumbRot 20 / thumbs 5 turned ${rest5.r}, expected ${t5[2] + 20}`);
   }
   const from = mark(), r = build(m, { ...DEFAULTS, thumb, thumbX: 0, thumbY: 0, thumbRot: 0 }, []);
   assert.ok(r.solid.decompose().length === 1 && r.base.decompose().length === 1, 'measured thumb case came out in pieces');

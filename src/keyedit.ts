@@ -8,8 +8,8 @@ import { $, S } from './state';
 import { measuring } from './measure';
 import { canvas, caps, draw, gizmo, onHand, paint, themed } from './view';
 
-const btn = $<HTMLButtonElement>('#editKeys'), hint = $('#editHint'), del = $<HTMLButtonElement>('#editRemove'), note = $('#editNote'), lit = paint(themed('--accent'));
-let on = false, key: number | undefined, tried: number | undefined, left = false, down = [0, 0];
+const btn = $<HTMLButtonElement>('#editKeys'), hint = $('#editHint'), del = $<HTMLButtonElement>('#editRemove'), note = $('#editNote'), lit = paint(themed('--accent')), tried = new Set<number>();
+let on = false, key: number | undefined, left = false, down = [0, 0];
 const say = (msg = '') => { note.textContent = msg; note.hidden = !msg; };
 
 export function editKeys(now = !on) {
@@ -24,13 +24,13 @@ const canRemove = () => {
 };
 export function remove() {
   if (!canRemove()) return;
-  tried = key; say();
+  tried.add(key!); say();
   S.p.gone = [...S.p.gone.filter(i => i !== key), key!];                                               // a new array: S.p.gone starts as DEFAULTS' own
   key = undefined; draw(); rebuild();
 }
 btn.onclick = () => editKeys();
 del.onclick = () => remove();
-$('#editReset').onclick = () => { S.p.edits = []; S.p.gone = []; key = undefined; tried = undefined; say(); rebuild(); };
+$('#editReset').onclick = () => { S.p.edits = []; S.p.gone = []; key = undefined; tried.clear(); say(); rebuild(); };
 for (const b of hint.querySelectorAll<HTMLButtonElement>('[data-nudge]')) b.onclick = () => { const [x, y, r] = b.dataset.nudge!.split(',').map(Number); nudge(x, y, r); };   // the same moves as the keys, for a touch screen
 onBuilt.push(r => {
   btn.disabled = onPcb(S.p); if (on && btn.disabled) editKeys(false);                                  // on its own PCB the board puts the keys
@@ -39,11 +39,11 @@ onBuilt.push(r => {
   if (!onPcb(S.p) && S.p.mode === 'kb' && S.p.gone.length) {
     const kept = new Set(r.keys.map(k => k.id)), next = S.p.gone.filter(i => !kept.has(i));
     if (next.length !== S.p.gone.length) {
-      if (tried !== undefined && kept.has(tried)) say('That key holds the board together: it stays.');
+      if ([...tried].some(i => kept.has(i))) say('That key holds the board together: it stays.');
       S.p.gone = next; syncLink();                                                                     // drop skipped removals from the link without adding an undo step or rebuilding
     }
   }
-  tried = undefined;
+  tried.clear();
 });
 
 canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });

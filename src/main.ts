@@ -202,9 +202,11 @@ sync.push(() => {
   const name = (k: string) => PRESETS[k]?.name.replace(' (flattened)', ''), on = name(S.p.preset), was = !S.p.preset && name(S.p.from);
   for (const el of document.querySelectorAll<HTMLElement>('.locked')) { el.hidden = !on && !was; el.querySelector('span')!.textContent = on ? lockable() ? `Keys follow the ${on}. Change any hand or key setting and the layout becomes your own, starting from the ${on}.` : `The ${on} is one piece, so its keys stay where it has them; the fitted layout is two halves.` : `Your own layout, started from the ${was}.`; }
   $<HTMLButtonElement>('#handOpen').disabled = !!S.p.preset && !lockable();
-  $('#thumbNote').hidden = S.p.thumb.length !== 3 || !!S.p.preset;
+  thumbNote();
   $('#relock').hidden = !was; $('#relock').textContent = `Back to the ${was}`;
 });
+const thumbNote = () => { $('#thumbNote').hidden = S.p.thumb.length !== 3 || !!S.p.preset || !S.p.thumbs || !!S.last && !S.last.keys.some(k => k.thumb); };
+onBuilt.push(thumbNote);
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs
 sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw'].map(id => segment($<HTMLSelectElement>(id)))));
 // every other select: its own soft chrome over it, the same way

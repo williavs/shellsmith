@@ -64,14 +64,18 @@ $('#handCardOk').onclick = () => {
   if (!placed) {
     const M = 24, gap = 22 * pxmm, x0 = innerWidth / 2 - 1.5 * gap, y0 = innerHeight * 0.8;
     [start.index, start.middle, start.ring, start.pinky].forEach((len, i) => { const y = y0 + (i === 3 ? 12 * pxmm : 0); dots[2 * i] = [x0 + i * gap, y]; dots[2 * i + 1] = [x0 + i * gap, y - len * pxmm]; });
-    if (start.thumb?.length === 3) {                                 // reopen where the design's thumb measure puts it, so reopening does not drift
+    let hasThumb = false;
+    if (start.thumb?.length === 3) {                                 // reopen where the design's thumb measure puts it, unless it cannot fit on screen with 20 mm between dots
       const [atX, atY, turn] = start.thumb, a = turn * Math.PI / 180, dx = -Math.sin(a), dy = -Math.cos(a);
       const padX = dots[0][0] + atX * pxmm, padY = dots[0][1] - (STAGGER_K * start.index + atY) * pxmm;
       const tx = padX + dx * 10 * pxmm, ty = padY + dy * 10 * pxmm;
       const fit = (v: number, d: number, hi: number) => d > 1e-6 ? (v - M) / d : d < -1e-6 ? (hi - M - v) / -d : Infinity;
-      const tl = Math.max(0, Math.min(58 * pxmm, fit(tx, dx, innerWidth), fit(ty, dy, innerHeight)));
-      dots[8] = [tx - dx * tl, ty - dy * tl]; dots[9] = [tx, ty];
-    } else {
+      const tl = Math.min(58 * pxmm, fit(tx, dx, innerWidth), fit(ty, dy, innerHeight));
+      if (tx >= M && tx <= innerWidth - M && ty >= M && ty <= innerHeight - M && tl >= 20 * pxmm) {
+        dots[8] = [tx - dx * tl, ty - dy * tl]; dots[9] = [tx, ty]; hasThumb = true;
+      }
+    }
+    if (!hasThumb) {
       let bx = x0 - 26 * pxmm, by = Math.min(innerHeight - 48, y0 + 28 * pxmm), tl = 58 * pxmm, a = 40 * Math.PI / 180;
       const room = Math.min(innerWidth - M, Math.max(x0, M + 40));   // narrow screen: shift and shorten the thumb default so its dots start on screen
       bx = Math.min(room, bx + Math.max(0, M - (bx - Math.sin(a) * tl)));
