@@ -146,18 +146,23 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
   assert.ok(beside.solid.intersect(beside.base).volume() < 1e-3, `a post stands ${beside.solid.intersect(beside.base).volume().toFixed(2)} mm3 in the collar of the button beside it`);
   const sheet = box(m, { ...DEFAULTS, mode: 'box' }, [sw(5), { id: 8, name: 'sheet', points: new Float32Array(cube(-6, 6, -6, 6, 1, 1.2)), matrix: at0(0, 0, 0) }, { id: 9, name: 'tall board', points: new Float32Array(cube(-5, 5, -5, 5, 0, 10)), matrix: at0(15, 0, 0) }]);
   assert.ok(sheet.warn.some(w => /no room for a post/.test(w)), 'a post cut through by a thin sheet is not said');
-  // sixth review: a display's corner pillars keep off a neighbour's collar; a post cut off the floor warns; a sliding lid clears a button's
-  // plunger; and a short tactile switch laid on its side by toGeo is stood back up by wants() and capped like the picker's
+  // sixth review: a display's corner pillars keep off a neighbour's collar (without dropping the pillar when a rim grazes its top); a post cut off
+  // the floor warns; a sliding lid warns on a button's plunger instead of carving the lid; and a short tactile switch laid on its side by toGeo is stood back up by wants() and capped like the picker's
   const cornerCollar = box(m, { ...DEFAULTS, mode: 'box' }, [{ ...sw35(4.3), matrix: at0(14.5, 8, 3) }, { id: 2, name: 'disp', port: -1, points: new Float32Array(cube(-10, 10, -10, 10, -2, 2)), matrix: at0(0, 0, 4) }]);
   assert.ok(cornerCollar.solid.intersect(cornerCollar.base).volume() < 1e-3, `a display corner pillar stands ${cornerCollar.solid.intersect(cornerCollar.base).volume().toFixed(2)} mm3 in a button collar`);
+  const d = (id: number, w: number, h: number, t: number, x: number, y: number): Part => ({ id, name: `disp${id}`, port: -1, points: new Float32Array(cube(-w / 2, w / 2, -h / 2, h / 2, -t / 2, t / 2)), matrix: at0(x, y, 4) });
+  const closeDisp = box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [d(1, 12, 12, 1.2, 0, 0), d(2, 12, 12, 1.2, 12.5, 0)]);
+  assert.ok(closeDisp.solid.intersect(closeDisp.base).volume() < 1e-3, `close displays: pillar stands ${closeDisp.solid.intersect(closeDisp.base).volume().toFixed(2)} mm3 in a rim`);
+  for (const x of [0, 12.5]) for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    const k = (Math.hypot(6, 6) - 2) / Math.hypot(6, 6), px = x + sx * 6 * k, py = sy * 6 * k;
+    assert.ok(m.Manifold.cube([1, 1, 1], true).translate([px, py, 1.5]).intersect(closeDisp.base).volume() > 0.5, `close displays lost corner pillar at (${px.toFixed(2)}, ${py.toFixed(2)})`);
+  }
   const cutFoot = box(m, { ...DEFAULTS, mode: 'box' }, [{ ...sw(7.3) }, { id: 2, name: 'slot board', port: -3, points: new Float32Array([...cube(-10, 10, -8, 8, 0, 1.6), ...cube(-11, -9, -4, 4, 0, 0.1)]), matrix: at0(20, 0, 0) }, { id: 3, name: 'tower', points: new Float32Array(cube(-5, 5, -5, 5, 0, 95)), matrix: at0(0, 20, 0) }]);
   assert.ok(cutFoot.warn.some(w => /no room for a post/.test(w)), 'a button post cut off the floor did not warn');
-  for (const h of [7.3, 13]) {
-    const sl = box(m, { ...DEFAULTS, mode: 'box', lid: 'slide' }, [sw(h)]), hb = hullOf(m, sl.parts[0]).transform(sl.parts[0].matrix as never);
-    assert.ok(sl.base.intersect(hb).volume() < 1e-3, `slide lid intersects sw(${h}) by ${sl.base.intersect(hb).volume().toFixed(2)} mm3`);
-    const over = m.Manifold.cube([3.5, 3.5, 20], true).translate([0, 0, hb.boundingBox().max[2] + 10]);
-    assert.ok(hb.boundingBox().max[2] >= sl.base.boundingBox().max[2] - 1e-3 || over.intersect(sl.base).volume() < 1e-3, `sw(${h}) plunger not reachable through slide lid`);
-  }
+  for (const h of [7.3, 13]) assert.ok(box(m, { ...DEFAULTS, mode: 'box', lid: 'slide' }, [sw(h)]).warn.some(w => /stands up through the sliding lid/.test(w)), `slide lid did not warn on sw(${h})`);
+  const slideDisp = box(m, { ...DEFAULTS, mode: 'box', lid: 'slide' }, [{ id: 1, name: 'disp', port: -1, points: new Float32Array(cube(-12.5, 12.5, -10, 10, -1.5, 1.5)), matrix: at0(0, 0, 4) }]);
+  assert.ok(!slideDisp.warn.some(w => /stands up through the sliding lid/.test(w)), `slide lid warned on a display: ${slideDisp.warn}`);
+  assert.ok(Math.abs(slideDisp.base.volume() - 442.918) < 0.5, `slide lid over display volume ${slideDisp.base.volume().toFixed(3)} mm3, expected 442.918 (f2f5136)`);
   const shelfGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(tact6(4.3), 3));
   shelfGeo.center().rotateX(Math.PI / 2).computeBoundingBox();
   const swShelf = wants('Button Switch THT: SW_PUSH_6mm_H4.3mm', shelfGeo);

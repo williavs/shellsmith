@@ -179,7 +179,13 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     return [];
   })]);
   body = body.subtract(M.union([none, ...grown, ...ports, ...(slide ? [] : [dress])]));
-  if (slide) lid = lid.subtract(M.union([none, ...grown, ...ports, dress])); // a display, grill or button stem opens through the lid
+  if (slide) {
+    // a lid that slides cannot pass a part standing up into it; hanging parts sit at H + CLEAR - GAP (a shell's pocket), so only what rises past that enters the lid
+    const above = lid.trimByPlane([0, 0, 1], H + CLEAR - GAP);
+    parts.forEach((q, i) => { if (hulls[i].intersect(above).volume() > 0.01) warn.push(`${label(q.name)} stands up through the sliding lid, which cannot slide past it: use a lid that lifts off, or a part that ends under the lid.`); });
+  }
+  if (slide) lid = lid.subtract(dress);
+  if (slide) lid = lid.subtract(M.union([none, ...ports]));                   // a display or a grill opens through the lid
 
   // a seat under every held part, and wire clips on the open floor
   const seats = p.cradle ? parts.flatMap((q, i) => q.loose || hangs(q) || held.held.has(i) ? [] : seat(m, q.hull!.boundingBox(), q.matrix, room, M.union([none, ...fixed, ...grown.filter((_, j) => j !== i)]))) : [];

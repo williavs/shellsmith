@@ -105,11 +105,13 @@ export function holders(m: ManifoldToplevel, parts: Part[], H: number, tol: numb
       if (tall > 1) corners.push({ pillar: M.cylinder(tall + 0.5, PILLAR, PILLAR, 24).translate([w[0], w[1], -0.5]), block });   // 0.5 into the floor: a pillar only touching it would stand apart
     }
   }
-  // every pillar, once every rim is known: a display's corner pillars keep out of neighbours' rims too (silent if one gives way: its rim holds it);
+  // every pillar, once every rim is known: a display's corner pillar is kept by the 0.97 rule against block alone (a neighbour's rim grazing a
+  // thin display's top must not drop the whole pillar), then trimmed clear of the rims (box.ts keeps only pieces that still stand on the floor);
   // a button's post must stay whole (0.97, one piece, reaching the floor: a cut at the foot is dropped later by box.ts) or say so
+  const allRims = out.rims.length ? M.union(out.rims) : undefined;
   for (const { pillar, block } of corners) {
-    const kept = pillar.intersect(room).subtract(M.union([block, ...out.rims]));
-    if (kept.volume() > 0.97 * pillar.volume()) out.pillars.push(kept);
+    const kept = pillar.intersect(room).subtract(block);
+    if (kept.volume() > 0.97 * pillar.volume()) out.pillars.push(allRims ? kept.subtract(allRims) : kept);
   }
   for (const { name, post, others } of posts) {
     const kept = post?.intersect(room).subtract(M.union([postOff, ...others, ...out.rims]));
