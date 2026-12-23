@@ -10,10 +10,11 @@ see FITS. Sizes are OCC bounding boxes of the file as drawn (a little generous o
 The cache dir keeps the downloads between runs. ponytail: sizes only. What a part IS (a display wants a window, a battery wants none)
 is guessed from its name in src/kind.ts.
 """
-import json, os, re, subprocess, sys, time, zipfile, urllib.error, urllib.parse, urllib.request
+import json, os, re, socket, subprocess, sys, time, zipfile, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
+socket.setdefaulttimeout(60)   # a stalled connection ends the build, where it used to hang it
 OUT = Path(__file__).parent.parent / 'public'
 KICAD = 'https://gitlab.com/api/v4/projects/kicad%2Flibraries%2Fkicad-packages3D/repository/'
 # the KiCad families a case is built round: power, sockets, controls, displays, modules. Not the bare chips, passives or pin headers
