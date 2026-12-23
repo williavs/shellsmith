@@ -9,7 +9,7 @@ export type Thumb = { at: [number, number]; turn: number };
 const dlg = $<HTMLDialogElement>('#handDlg'), svg = $('#handSvg'), scale = $<HTMLInputElement>('#handScale'), card = $('#handCard');
 const el = (tag: string, at: Record<string, string | number> = {}) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) e.setAttribute(k, String(at[k])); return e; };
 const saved = () => +(localStorage.getItem(KEY) ?? 0) || 96 / 25.4;   // CSS pixels per mm: this browser's card, else CSS's own 96 to the inch
-let pxmm = saved(), placed = false, moved = false, start: Fingers, use: (f: Fingers, thumb?: Thumb) => void;
+let pxmm = saved(), placed = false, moved = false, start: Fingers & { thumb?: number[] }, use: (f: Fingers, thumb?: Thumb) => void;
 const dots: number[][] = [], length = (i: number) => Math.round(Math.hypot(dots[2 * i][0] - dots[2 * i + 1][0], dots[2 * i][1] - dots[2 * i + 1][1]) / pxmm);
 
 // per finger a line, its length, a crease dot and a tip dot, made once; moving a dot only moves what it touches
@@ -53,7 +53,7 @@ function thumb(): Thumb {
 }
 
 /** Open the measure, its dots at the lengths the design has now; `then` gets the measured fingers (and thumb if moved) when the person keeps them. */
-export function measureHand(now: Fingers, then: (f: Fingers, thumb?: Thumb) => void) {
+export function measureHand(now: Fingers & { thumb?: number[] }, then: (f: Fingers, thumb?: Thumb) => void) {
   start = now; use = then; placed = moved = false; pxmm = saved(); phase('card'); scale.value = String(pxmm); sizeCard();
   dlg.showModal();
 }
@@ -62,10 +62,24 @@ $('#handCardOk').onclick = () => {
   // a right hand palm down on the glass: index on the left, the pinky's crease a little lower, a finger apart; thumb further left and lower, up-left ~40 deg.
   // Sized again, the dots stay where they were put: they mark the hand on the glass, only the millimetres they read change
   if (!placed) {
-    const gap = 22 * pxmm, x0 = innerWidth / 2 - 1.5 * gap, y0 = innerHeight * 0.8;
+    const M = 24, gap = 22 * pxmm, x0 = innerWidth / 2 - 1.5 * gap, y0 = innerHeight * 0.8;
     [start.index, start.middle, start.ring, start.pinky].forEach((len, i) => { const y = y0 + (i === 3 ? 12 * pxmm : 0); dots[2 * i] = [x0 + i * gap, y]; dots[2 * i + 1] = [x0 + i * gap, y - len * pxmm]; });
-    const bx = x0 - 26 * pxmm, by = Math.min(innerHeight - 48, y0 + 28 * pxmm), tl = 58 * pxmm, a = 40 * Math.PI / 180;
-    dots[8] = [bx, by]; dots[9] = [bx - Math.sin(a) * tl, by - Math.cos(a) * tl];
+    if (start.thumb?.length === 3) {                                 // reopen where the design's thumb measure puts it, so reopening does not drift
+      const [atX, atY, turn] = start.thumb, a = turn * Math.PI / 180, dx = -Math.sin(a), dy = -Math.cos(a);
+      const padX = dots[0][0] + atX * pxmm, padY = dots[0][1] - (STAGGER_K * start.index + atY) * pxmm;
+      const tx = padX + dx * 10 * pxmm, ty = padY + dy * 10 * pxmm;
+      const fit = (v: number, d: number, hi: number) => d > 1e-6 ? (v - M) / d : d < -1e-6 ? (hi - M - v) / -d : Infinity;
+      const tl = Math.max(0, Math.min(58 * pxmm, fit(tx, dx, innerWidth), fit(ty, dy, innerHeight)));
+      dots[8] = [tx - dx * tl, ty - dy * tl]; dots[9] = [tx, ty];
+    } else {
+      let bx = x0 - 26 * pxmm, by = Math.min(innerHeight - 48, y0 + 28 * pxmm), tl = 58 * pxmm, a = 40 * Math.PI / 180;
+      const room = Math.min(innerWidth - M, Math.max(x0, M + 40));   // narrow screen: shift and shorten the thumb default so its dots start on screen
+      bx = Math.min(room, bx + Math.max(0, M - (bx - Math.sin(a) * tl)));
+      tl = Math.max(0, Math.min(tl, (bx - M) / Math.sin(a), (by - M) / Math.cos(a)));
+      dots[8] = [bx, by]; dots[9] = [bx - Math.sin(a) * tl, by - Math.cos(a) * tl];
+    }
+    const clamp = (v: number, hi: number) => Math.max(M, Math.min(Math.max(M, hi - M), v));
+    for (const d of dots) { d[0] = clamp(d[0], innerWidth); d[1] = clamp(d[1], innerHeight); }
     placed = true; moved = false;
   }
   phase('fingers'); fingers.forEach(f => f());

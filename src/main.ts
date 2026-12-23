@@ -1,12 +1,12 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
 import * as THREE from 'three';
-import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, nearest, onPcb, settle, thumbFit, type Mesh, type Params } from './geom';
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, nearest, onPcb, settle, type Mesh, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
 import { PRESETS } from './boards';
-import { ask, onBuilt, onCoupon, rebuild, settled, undo } from './build';
+import { ask, onBuilt, onCoupon, rebuild, undo } from './build';
 import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
@@ -97,11 +97,13 @@ const WELL = { bowl: 15, dish: 5 };
 const BODY: Record<string, Partial<Params>> = { 'bastardkb/charybdis/3x5/elitec': { ...WELL, tent: 15 }, 'kinesis/kint41': WELL, 'zmk/glove80': WELL, 'willyv3/typedeck': { rest: 60, hinge: 1, floor: 3 }, dz60: { sw: 'mx' }, 'shellsmith/deck': { sw: 'mx' } };   // typedeck as printed: a wrist rest, tented on its hinge
 function choose(v: string, seat = true) {
   const shape = SHAPES[v.slice(6)];
-  // a board comes up as built: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. The fitted layout gets its own tent and thumb placing back
-  const mine = (({ tent, tilt, thumbX, thumbY, thumbRot }) => ({ tent, tilt, thumbX, thumbY, thumbRot }))(DEFAULTS);
+  // a board comes up as built: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. A shape keeps a fitted layout's measured thumb (with its nudge zeroed); leaving a board gets the default thumb placing back
+  const keep = !!shape && !S.p.preset && S.p.thumb.length === 3;
+  const mine = keep ? { tent: DEFAULTS.tent, tilt: DEFAULTS.tilt, thumbX: 0, thumbY: 0, thumbRot: 0 }
+    : (({ tent, tilt, thumbX, thumbY, thumbRot, thumb }) => ({ tent, tilt, thumbX, thumbY, thumbRot, thumb }))(DEFAULTS);
   // what the last board's body set (the typedeck's wrist rest, hinge and floor) goes back to the default first: it was that board's, not yours
   Object.assign(S.p, Object.fromEntries(Object.keys(BODY[S.p.preset] ?? {}).map(k => [k, DEFAULTS[k as keyof Params]])));
-  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [] });   // keys moved or removed by hand belong to the old keys
+  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [] });   // keys moved or removed by hand belong to the old keys
   if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // the count controls show the board's own
   S.reframe = true;
   sync.forEach(f => f()); rebuild();
@@ -114,19 +116,18 @@ preset.onchange = () => { if (!preset.value && lockable()) { unlock(); sync.forE
 const lockable = () => !!S.p.preset && !PRESETS[S.p.preset].one;
 const counts = ({ cols, rows, thumbs }: Partial<Params>) => ({ cols, rows, thumbs });
 function unlock() {
-  const { thumbX, thumbY, thumbRot } = DEFAULTS;
-  S.p = fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], gone: [], splay: 0, thumbX, thumbY, thumbRot });
+  const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS;
+  S.p = fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], gone: [], splay: 0, thumb, thumbX, thumbY, thumbRot });
 }
 if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // a link from before the counts followed the board
 $('#relock').onclick = () => choose(S.p.from);
-$('#handOpen').onclick = () => measureHand(S.p, async (f, thumb) => {
+$('#handOpen').onclick = () => measureHand(S.p, (f, thumb) => {
   if (lockable()) unlock();
-  Object.assign(S.p, fromLink({ ...S.p, ...f })); sync.forEach(g => g()); rebuild();
-  if (!thumb) return;
-  await settled();   // finger lengths shift column stagger; thumbFit needs the fitted keys from the worker's rebuild
-  if (!S.last) return;
-  Object.assign(S.p, thumbFit(S.last.all ?? S.last.keys, S.p, thumb.at, thumb.turn)); sync.forEach(g => g()); rebuild();
+  const r = (v: number) => Math.round(v * 10) / 10 + 0;
+  Object.assign(S.p, fromLink({ ...S.p, ...f, ...(thumb ? { thumb: [r(thumb.at[0]), r(thumb.at[1]), r(thumb.turn)], thumbX: 0, thumbY: 0, thumbRot: 0 } : {}) }));
+  sync.forEach(g => g()); rebuild();
 });
+$('#thumbForget').onclick = () => { const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS; Object.assign(S.p, { thumb, thumbX, thumbY, thumbRot }); sync.forEach(f => f()); rebuild(); };
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
 
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
@@ -201,6 +202,7 @@ sync.push(() => {
   const name = (k: string) => PRESETS[k]?.name.replace(' (flattened)', ''), on = name(S.p.preset), was = !S.p.preset && name(S.p.from);
   for (const el of document.querySelectorAll<HTMLElement>('.locked')) { el.hidden = !on && !was; el.querySelector('span')!.textContent = on ? lockable() ? `Keys follow the ${on}. Change any hand or key setting and the layout becomes your own, starting from the ${on}.` : `The ${on} is one piece, so its keys stay where it has them; the fitted layout is two halves.` : `Your own layout, started from the ${was}.`; }
   $<HTMLButtonElement>('#handOpen').disabled = !!S.p.preset && !lockable();
+  $('#thumbNote').hidden = S.p.thumb.length !== 3 || !!S.p.preset;
   $('#relock').hidden = !was; $('#relock').textContent = `Back to the ${was}`;
 });
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs

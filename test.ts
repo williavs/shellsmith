@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { build, DEFAULTS, keycaps, layout, nearest, settle, SWITCHES, thumbFit, type Part } from './src/geom.ts';
+import { build, DEFAULTS, keycaps, layout, nearest, settle, SWITCHES, type Params, type Part } from './src/geom.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -408,16 +408,29 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   assert.ok(Math.abs(near('redox/rev1/base').index! - DEFAULTS.middle) < 15, `Redox: a short inner column skews the index finger to ${near('redox/rev1/base').index}`);
   console.log('ok  a board unlocks to the fitted layout nearest it');
 }
-{ // thumbFit round-trip: fitted against the same fingers laid out at thumbX / Y / Rot 0, it recovers the cluster's three sliders
-  for (const p of [DEFAULTS, { ...DEFAULTS, cols: 5, rows: 4, thumbs: 1, thumbX: 4, thumbY: -8, thumbRot: 25 }, { ...DEFAULTS, cols: 6, thumbs: 5, splay: 8, thumbFan: 20, thumbRot: -10 }]) {
-    const ks = layout(m, p), a = ks[0], t0 = ks[p.cols * p.rows], home = ks[p.rows + Math.min(1, p.rows - 1)];
-    assert.ok(Math.abs(t0.y - (a.y - p.pitch + p.thumbY)) < 1e-9, 'cluster was pushed down');
-    const rest = ks[p.cols * p.rows + Math.floor((p.thumbs - 1) / 2)], zero = { ...p, thumbX: 0, thumbY: 0, thumbRot: 0 };
-    assert.deepEqual(thumbFit(layout(m, zero), zero, [rest.x - home.x, rest.y - home.y], a.r + p.thumbRot), { thumbX: p.thumbX, thumbY: p.thumbY, thumbRot: p.thumbRot });
+{ // measured thumb: the layout places the resting key at home + at turned to turn, sliders nudge on top, edits / gone do not move it, empty matches today
+  const thumb = [-30, -58, 35], c5 = Math.cos(5 * Math.PI / 180), s5 = Math.sin(5 * Math.PI / 180);   // -58 clears the finger rows across all four cases (no push-down)
+  for (const p of [DEFAULTS, { ...DEFAULTS, thumbs: 1, thumbFan: 20 }, { ...DEFAULTS, thumbs: 5, thumbFan: 20 }, { ...DEFAULTS, bowl: 15, dish: 5 }]) {
+    const zero = { ...p, thumb, thumbX: 0, thumbY: 0, thumbRot: 0 }, ks = layout(m, zero), bt = ks.filter(k => k.thumb);
+    const home = ks[Math.min(1, p.cols - 1) * p.rows + Math.min(1, p.rows - 1)], rest = bt[Math.floor((p.thumbs - 1) / 2)];
+    assert.ok(Math.abs(rest.x - (home.x + thumb[0])) < 1e-6 && Math.abs(rest.y - (home.y + thumb[1])) < 1e-6, 'resting key not at home + at (or cluster pushed down)');
+    assert.ok(Math.abs(rest.r - thumb[2]) < 1e-6, `resting key turned ${rest.r}, expected ${thumb[2]}`);
+    const nt = layout(m, { ...zero, thumbX: 3, thumbY: -2, thumbRot: 5 }).filter(k => k.thumb);
+    bt.forEach((k, i) => {
+      const dx = k.x - bt[0].x, dy = k.y - bt[0].y;
+      assert.ok(Math.abs(nt[i].x - (bt[0].x + 3 + dx * c5 - dy * s5)) < 1e-6 && Math.abs(nt[i].y - (bt[0].y - 2 + dx * s5 + dy * c5)) < 1e-6 && Math.abs(nt[i].r - (k.r + 5)) < 1e-6, 'sliders did not nudge and turn the measured cluster as today');
+    });
+    const pose = (ks: typeof bt) => ks.map(k => [k.x, k.y, k.r, k.m]);
+    for (const mod of [{ edits: [[0, 6, -5, 15]] }, { gone: [0] }, { gone: [4] }])
+      assert.deepEqual(pose(layout(m, { ...zero, ...mod }).filter(k => k.thumb)), pose(bt), 'edits / gone shifted the measured thumb cluster');
+    const bare = { ...p }; delete (bare as Partial<Params>).thumb;
+    assert.deepEqual(layout(m, { ...p, thumb: [] }), layout(m, bare), 'empty thumb changed the default layout');
   }
-  const none = { ...DEFAULTS, thumbs: 0 };
-  assert.deepEqual(thumbFit(layout(m, none), none, [-40, -40], 25), { thumbX: none.thumbX, thumbY: none.thumbY, thumbRot: none.thumbRot });
-  console.log('ok  thumbFit round-trips the thumb cluster sliders');
+  const from = mark(), r = build(m, { ...DEFAULTS, thumb, thumbX: 0, thumbY: 0, thumbRot: 0 }, []);
+  assert.ok(r.solid.decompose().length === 1 && r.base.decompose().length === 1, 'measured thumb case came out in pieces');
+  assert.deepEqual(r.warn.filter(w => !low.warn.includes(w)), [], `measured thumb warnings: ${r.warn}`);
+  release(from);
+  console.log('ok  measured thumb places the resting key, takes slider nudges, ignores edits / gone and builds clean');
 }
 assert.ok(Math.max(...xs(15)) > Math.max(...xs(0)) + 5, 'splay did not push the columns apart');
 

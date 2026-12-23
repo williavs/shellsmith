@@ -37,6 +37,7 @@ export function fromLink(o: Record<string, unknown> = link): Params {
   if (Array.isArray(o.edits)) p.edits = o.edits.filter((e): e is number[] => Array.isArray(e) && e.length === 4 && e.every(Number.isFinite) && Number.isInteger(e[0]) && e[0] >= 0 && e[0] < 200).slice(0, 200)
     .map(([i, dx, dy, dr]) => [i, Math.max(-40, Math.min(40, dx)), Math.max(-40, Math.min(40, dy)), Math.max(-90, Math.min(90, dr))]);
   if (Array.isArray(o.gone)) p.gone = [...new Set(o.gone.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 200))].slice(0, 200);
+  if (Array.isArray(o.thumb) && o.thumb.length === 3 && o.thumb.every(Number.isFinite) && Math.abs(o.thumb[0]) <= 150 && Math.abs(o.thumb[1]) <= 150 && Math.abs(o.thumb[2]) <= 180) p.thumb = [...o.thumb];
   return p;
 }
 /** p: the shape. last: the newest build. picked: the part in hand. reframe: aim the camera at the next build (first load, new layout). */
