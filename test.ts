@@ -550,6 +550,55 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   }
   console.log('ok  pinhole closing keeps perimeter notches clean and cavity pillars out');
 }
+{ // P1: deep wells keep the step wall between key plate and deck (without leaving a curtain under roofW's overhang); P2: pinhole closing
+  // leaves an open bay outside caseW open; P3: partial-region removals and bowled web joins pass check()
+  const FLAT = { ...BOARD, tent: 0, tilt: 0 };
+  for (const [name, p, minSlab, probe] of [
+    ['crkbd/rev1 rim 4', { ...FLAT, preset: 'crkbd/rev1', rim: 4 }, 1120],
+    ['crkbd/rev1 pcb rim 4', { ...FLAT, preset: 'crkbd/rev1', wired: 'pcb', rim: 4 }, 1320, true],
+    ['redox/rev1/base rim 4', { ...FLAT, preset: 'redox/rev1/base', rim: 4 }, 1400],
+    ['DEFAULTS tent 0 rim 6', { ...DEFAULTS, tent: 0, rim: 6 }, 4080],
+  ] as [string, Params, number, boolean?][]) {
+    const from = mark();
+    const r = build(m, p, []), ps = settle(p), n = [r.plate[8], r.plate[9], r.plate[10]], at = n[0] * r.plate[12] + n[1] * r.plate[13] + n[2] * r.plate[14];
+    const slab = r.solid.trimByPlane(n as [number, number, number], at).trimByPlane([-n[0], -n[1], -n[2]], -(at + ps.rim - ps.plate)).volume();
+    assert.ok(slab > minSlab, `${name}: step wall missing in rim slab (${slab.toFixed(1)} <= ${minSlab} mm³)`);
+    if (probe) {
+      const hit = m.Manifold.cube([15, 1, 0.8], true).translate([2.5, 35, r.plate[14] + 0.5]).intersect(r.solid).volume();
+      assert.ok(hit > 1.5, `${name}: controller bay step wall missing (probe ${hit.toFixed(2)} mm³)`);
+    }
+    const chk = checkFile(name, stl(r.body, false));
+    assert.ok(chk.ok, `${name}: body STL failed check: ${chk.issues.join('; ')}`);
+    release(from);
+  }
+  for (const [name, p] of [
+    ['ferris/sweep gone [0]', { ...FLAT, preset: 'ferris/sweep', gone: [0] }],
+    ['ferris/sweep gone [15,16]', { ...FLAT, preset: 'ferris/sweep', gone: [15, 16] }],
+    ['DEFAULTS gone [18]', { ...DEFAULTS, gone: [18] }],
+    ['DEFAULTS gone [18] rim 4', { ...DEFAULTS, gone: [18], rim: 4 }],
+    ['DEFAULTS gone [0,18]', { ...DEFAULTS, gone: [0, 18] }],
+    ['DEFAULTS gone [18,19]', { ...DEFAULTS, gone: [18, 19] }],
+    ['DEFAULTS gone [11,14]', { ...DEFAULTS, gone: [11, 14] }],
+    ['DEFAULTS p52 gone [11,14]', { ...DEFAULTS, pinky: 52, ring: 80, middle: 88, index: 72, gone: [11, 14] }],
+    ['DEFAULTS p64 gone [11,14]', { ...DEFAULTS, pinky: 64, ring: 80, middle: 88, index: 72, gone: [11, 14] }],
+    ['DEFAULTS m95/r70/p55 gone [8]', { ...DEFAULTS, middle: 95, ring: 70, pinky: 55, gone: [8] }],
+    ['DEFAULTS bowl15/dish5 gone [3,6,9,12,15]', { ...DEFAULTS, bowl: 15, dish: 5, gone: [3, 6, 9, 12, 15] }],
+  ] as [string, Params][]) {
+    const from = mark();
+    const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
+    assert.ok(chk.ok, `${name}: body STL failed check: ${chk.issues.join('; ')}`);
+    release(from);
+  }
+  {
+    const from = mark();
+    const r = build(m, { ...FLAT, preset: 'keyboardio/atreus', wall: 4, edits: [[4, 18, 0, -45], [5, -18, 0, 45]] }, []);
+    const bayWorld = m.Manifold.cube([6, 6, 3], true).translate([114.3, 40, -1.5]).intersect(r.solid.add(r.base)).volume();
+    const bayPlate = m.Manifold.cube([6, 6, 3], true).translate([114.3, 40, -1.5]).transform(r.plate as never).intersect(r.solid).volume();
+    assert.ok(bayWorld < 1e-3 && bayPlate < 1e-3, `atreus open bay closed: world ${bayWorld.toFixed(1)}, plate ${bayPlate.toFixed(1)} mm³`);
+    release(from);
+  }
+  console.log('ok  deep-well step walls intact, open bay stays open, and partial-region / bowled removals pass check()');
+}
 { // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
   const near = (id: string) => nearest({ ...DEFAULTS, preset: id });
   assert.deepEqual(near('crkbd/rev1'), { cols: 6, rows: 3, thumbs: 3, index: 74, ring: 76, pinky: 68 });

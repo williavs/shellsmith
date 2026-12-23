@@ -366,7 +366,7 @@ export function build(m: ManifoldToplevel, given: Params, parts: Part[]) {
     off.push(...r.lost);
   }
 }
-let shell: { key: string; skin: Manifold; underTop: Manifold; underSkin: Manifold } | undefined;
+let shell: { key: string; skin: Manifold; underTop: Manifold; underSkin: Manifold; overBot: Manifold } | undefined;
 function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, number][]) {
   const { Manifold, CrossSection } = m, sw = SWITCHES[p.sw], warn: string[] = [], TOP = p.plate;
   const all = laidAll(m, p), { keys, tiles } = prune(m, all, p);
@@ -409,18 +409,19 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // Tiles reach past the keys on the layout's outer sides by the margin plus the wall, which that strip carries.
   const frames = tiles.map(k => mul(plate, k.m)), reach = (k: Key) => margin(k) + p.wall;
   const free = tiles.map((k, i) => [!tiles.some(q => q.side === i), k.side === undefined, !tiles.some(q => q.up === i), k.up === undefined]);   // left, right, bottom, top
-  const corner = (i: number, sx: number, sy: number): [number, number, number] => {
+  const corner = (i: number, sx: number, sy: number, ix = 0, iy = 0): [number, number, number] => {
     const k = tiles[i], out = (side: number) => free[i][side] ? reach(k) : 0.02;   // 0.02 into a neighbour: tiles that only TOUCH (a flat grid) do not fuse into one solid
-    return [i, sx * ((k.w ?? 1) * p.pitch / 2 + out(sx < 0 ? 0 : 1)), sy * ((k.h ?? 1) * p.pitch / 2 + out(sy < 0 ? 2 : 3))];
+    return [i, sx * ((k.w ?? 1) * p.pitch / 2 + out(sx < 0 ? 0 : 1) - ix), sy * ((k.h ?? 1) * p.pitch / 2 + out(sy < 0 ? 2 : 3) - iy)];
   };
   const pieces = tiles.map((_, i) => [corner(i, -1, -1), corner(i, 1, -1), corner(i, 1, 1), corner(i, -1, 1)]);
   tiles.forEach((k, i) => {
     const { up, side } = k, far = side === undefined ? undefined : tiles[side].up;
-    if (up !== undefined) pieces.push([corner(i, -1, 1), corner(i, 1, 1), corner(up, 1, -1), corner(up, -1, -1)]);
-    if (side !== undefined) pieces.push([corner(i, 1, -1), corner(i, 1, 1), corner(side, -1, 1), corner(side, -1, -1)]);
-    if (up !== undefined && side !== undefined && far !== undefined && tiles[up].side === far) pieces.push([corner(i, 1, 1), corner(up, 1, -1), corner(far, -1, -1), corner(side, -1, 1)]);
+    // webs anchor 0.5 inside their tiles so they overlap cleanly instead of meeting face-to-face on coplanar vertices (and flat up / 4-corner webs stay 0.96 thick, not slivers)
+    if (up !== undefined) pieces.push([corner(i, -1, 1, 0, 0.5), corner(i, 1, 1, 0, 0.5), corner(up, 1, -1, 0, 0.5), corner(up, -1, -1, 0, 0.5)]);
+    if (side !== undefined) pieces.push([corner(i, 1, -1, 0.5, 0), corner(i, 1, 1, 0.5, 0), corner(side, -1, 1, 0.5, 0), corner(side, -1, -1, 0.5, 0)]);
+    if (up !== undefined && side !== undefined && far !== undefined && tiles[up].side === far) pieces.push([corner(i, 1, 1, 0.5, 0.5), corner(up, 1, -1, 0.5, 0.5), corner(far, -1, -1, 0.5, 0.5), corner(side, -1, 1, 0.5, 0.5)]);
   });
-  const drop = (v: V3): V3 => [v[0], v[1], v[2] - BIG];
+  const drop = (v: V3): V3 => [v[0], v[1], v[2] - BIG], rise = (v: V3): V3 => [v[0], v[1], v[2] + BIG];
   const tops = pieces.map(c => c.map(([i, x, y]) => pt(frames[i], x, y, 0))), bots = pieces.map(c => c.map(([i, x, y]) => pt(frames[i], x, y, -TOP)));
   // the thumb cluster sits on its own plane: where its tiles and the fingers' overlap in plan, fill from the lower underside to the higher top, so the step between them is closed
   const col = (thumb: boolean, face: V3[][], far: number) => Manifold.union(pieces.flatMap((c, i) => !!tiles[c[0][0]].thumb === thumb ? [Manifold.hull([...face[i], ...face[i].map(v => [v[0], v[1], v[2] + far] as V3)])] : []));
@@ -428,14 +429,15 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // kept from the last build while their corners are the same, to the last digit
   const shellKey = JSON.stringify([tops, bots, pieces.map(c => !!tiles[c[0][0]].thumb)]);
   if (shell?.key !== shellKey) {
-    if (shell) for (const s of [shell.skin, shell.underTop, shell.underSkin]) { kept.delete(s); s.delete(); }
+    if (shell) for (const s of [shell.skin, shell.underTop, shell.underSkin, shell.overBot]) { kept.delete(s); s.delete(); }
     const step = tiles.some(k => k.thumb) ? [col(false, tops, -BIG).intersect(col(true, bots, BIG)), col(true, tops, -BIG).intersect(col(false, bots, BIG))] : [];
     const skin = Manifold.union([...pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i]])), ...step]);
     const underTop = Manifold.union(pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i], ...tops[i].map(drop), ...bots[i].map(drop)])));   // everything below the skin's top
-    shell = { key: shellKey, skin, underTop, underSkin: underTop.subtract(skin) };                                                            // and below its underside
-    for (const s of [skin, underTop, shell.underSkin]) kept.add(s);
+    const overBot = Manifold.union(pieces.map((_, i) => Manifold.hull([...tops[i], ...bots[i], ...tops[i].map(rise), ...bots[i].map(rise)])));    // skin and everything above its underside
+    shell = { key: shellKey, skin, underTop, underSkin: underTop.subtract(skin), overBot };                                                        // and below its underside
+    for (const s of [skin, underTop, shell.underSkin, overBot]) kept.add(s);
   }
-  const { skin, underTop, underSkin } = shell;
+  const { skin, underTop, underSkin, overBot } = shell;
 
   // plan: the roof is the skin seen from above, the window is the roof less the wall; round them a flat DECK at plate level covers the parts
   const roofW = skin.project(), windowW = roofW.offset(-p.wall, 'Round');
@@ -486,12 +488,15 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // its underside clears the bottom plate's lip at its own lowest point
   // crumbs of deck under 1.6 mm wide (the closing rounds the roof's inside corners) are dropped, outline and all: each one stood a fin of wall up to deck level
   const level0 = tiles.every(k => Math.abs(k.m[14]) < 1e-6 && k.m[10] > 0.999999);
-  const gapsW = innerW.offset(p.wall, 'Round').subtract(roofW), deckW = gapsW.offset(-0.8).offset(0.8).add(gapsW.intersect(ears));
-  // a slit or pinhole THROUGH the plate (between tiles that stop just short of each other) is an interior hole of roof + deck, never
-  // a bay on the perimeter. Filling holes closes every pinhole (including zero-width slits) in outerW so outerW.offset(-p.wall) cannot
-  // grow a pillar in the cavity; holes over 0.02 mm² are bridged with skin, and roofM excludes them from deck and ring's wall collar
-  const baseW = roofW.add(deckW.offset(0.02)), outerW = filled(baseW), holesW = outerW.subtract(baseW);   // 0.02 over the roof: a deck that only touches it can come out as its own island
-  const mends = holesW.decompose().filter(c => c.area() > 0.02).map(c => level0
+  const caseW = innerW.offset(p.wall, 'Round'), gapsW = caseW.subtract(roofW), deckW = gapsW.offset(-0.8).offset(0.8).add(gapsW.intersect(ears));
+  // a slit or pinhole THROUGH the plate (between tiles that stop just short of each other) is an interior hole of roof + deck wholly
+  // inside caseW (innerW + wall); an open bay whose mouth two tile corners touch across extends outside caseW and stays open. Filling
+  // only true pinholes stops outerW.offset(-p.wall) raising a pillar in the cavity; holes over 0.02 mm² are bridged with skin, and roofM
+  // excludes them from deck and ring's wall collar
+  const baseW = roofW.add(deckW.offset(0.02)), filledW = filled(baseW);   // 0.02 over the roof: a deck that only touches it can come out as its own island
+  const allHoles = filledW.subtract(baseW).decompose(), pinholes = allHoles.filter(c => c.subtract(caseW).area() < 1e-6), bays = allHoles.filter(c => c.subtract(caseW).area() >= 1e-6);
+  const holesW = CrossSection.union(pinholes), outerW = bays.length ? filledW.subtract(CrossSection.union(bays)) : filledW;
+  const mends = pinholes.filter(c => c.area() > 0.02).map(c => level0
     ? under(c.offset(0.05), 0).subtract(under(c.offset(0.05), -TOP))                               // every key in one plane: a piece of that plate
     : Manifold.hull([skin.intersect(tall(c.offset(1.2)))]).intersect(tall(c.offset(0.05))));      // ponytail: in a bowl, the hull of the skin either side. Its edges can ramp; patch per tile pair if a bowled board shows it
   const roofM = holesW.isEmpty() ? roofW : roofW.add(holesW.offset(0.05));
@@ -505,8 +510,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // the wall under the skin's edge. Its top FOLLOWS THE SKIN; it only rises to the deck beside a deck, or to the rim when one is asked for
   const beside = deckW.offset(p.wall + 0.2, 'Round');
   const crown = Manifold.union([underTop, under(beside, level), ...(p.rim > 0 ? [under(outerW, p.rim)] : [])]);
-  const ring = tall(roofW.subtract(roofM.offset(-p.wall, 'Round'))).intersect(crown)
-    .subtract(underSkin.intersect(tall(innerW)).subtract(tall(beside).subtract(under(beside, level - TOP))).add(under(innerW, level - TOP).subtract(underTop)));   // hollow under the skin inside the outline; beside a deck, only below the deck's underside, plus any 0.01 mm overhang where roofW exceeds underTop
+  // hollow inside innerW is everything outside overBot (strictly below skin under it, and continuously across skin's boundary into roofW's
+  // ~1e-9 mm project() overhang, so no vertical paper curtain is left and step walls above skin stay whole); beside a deck, only below level - TOP
+  const ring = (deckW.isEmpty() && p.rim === 0 ? underTop.subtract(tall(roofM.offset(-p.wall, 'Round'))) : tall(roofW.subtract(roofM.offset(-p.wall, 'Round'))).intersect(crown))
+    .subtract(tall(innerW).subtract(overBot).subtract(tall(beside).subtract(under(beside, level - TOP))));
 
   // the wrist rest, part of the case: its top set from the lowest cap top over the desk
   const rested = p.rest ? rest(m, outerW, Math.min(...keys.map(k => pt(mul(plate, k.m), 0, 0, sw.top)[2])), p.rest, p.restDrop, p.wall) : undefined;
