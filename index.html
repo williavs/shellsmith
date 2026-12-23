@@ -47,7 +47,7 @@
       <div class="field" data-only="kb">
         <button id="editKeys" aria-pressed="false" title="Pick a key on the model to move or remove it (E)">Edit keys on the model</button>
         <div id="editHint" class="field" hidden>
-          <p>Pick a key on the model, then move it 0.5 mm, turn it 1° or remove it (keyboard: arrows, Shift for 5 mm, [ and ] to turn, Delete to remove). Both halves change together.</p>
+          <p>Pick a key on the model, then move it 0.5 mm, turn it 1° or remove it<span class="onkeys"> (keyboard: arrows, Shift for 5 mm, [ and ] to turn, Delete to remove)</span><span class="ontouch"> with the buttons below</span>. Both halves change together.</p>
           <div class="pad" role="group" aria-label="Move the picked key">
             <button data-nudge="0,0,1" aria-label="Turn left 1°">⟲</button><button data-nudge="0,0.5,0" aria-label="Up 0.5 mm">↑</button><button data-nudge="0,0,-1" aria-label="Turn right 1°">⟳</button>
             <button data-nudge="-0.5,0,0" aria-label="Left 0.5 mm">←</button><button data-nudge="0,-0.5,0" aria-label="Down 0.5 mm">↓</button><button data-nudge="0.5,0,0" aria-label="Right 0.5 mm">→</button>
@@ -64,6 +64,7 @@
       <h2>Your hand</h2>
       <p>Each finger from the crease where it meets your palm to its tip. Today the differences between fingers set how far each column of keys is staggered.</p>
       <button id="handOpen" class="primary">Measure my hand on the screen</button>
+      <p id="handNote" hidden>The thumb mark was too far from the hand or on top of a finger to use, so the thumb keys were not measured. Move it and measure again.</p>
       <div id="thumbNote" class="field" hidden>
         <p>The thumb cluster is placed from your hand measure.</p>
         <button id="thumbForget">Forget the thumb measure</button>

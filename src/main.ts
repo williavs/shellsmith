@@ -125,6 +125,7 @@ $('#handOpen').onclick = () => measureHand(S.p, (f, thumb) => {
   if (lockable()) unlock();
   Object.assign(S.p, applyHand(S.p, f, thumb, fromLink));
   sync.forEach(g => g()); rebuild();
+  const lost = !!thumb && !S.p.thumb.length; $('#handNote').hidden = !lost;   // the thumb mark was out of range: the fingers applied, the thumb did not
 });
 $('#thumbForget').onclick = () => { const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS; Object.assign(S.p, { thumb, thumbX, thumbY, thumbRot }); sync.forEach(f => f()); rebuild(); };
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)

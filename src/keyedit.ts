@@ -10,7 +10,7 @@ import { canvas, caps, draw, gizmo, onHand, paint, themed } from './view';
 
 const btn = $<HTMLButtonElement>('#editKeys'), hint = $('#editHint'), del = $<HTMLButtonElement>('#editRemove'), note = $('#editNote'), lit = paint(themed('--accent')), tried = new Set<number>();
 let on = false, key: number | undefined, left = false, down = [0, 0];
-const say = (msg = '') => { note.textContent = msg; note.hidden = !msg; };
+const say = (msg = '') => { note.textContent = msg; note.hidden = !msg; if (msg) note.scrollIntoView({ block: 'nearest' }); };
 
 export function editKeys(now = !on) {
   on = now && !onPcb(S.p); if (!on) { key = undefined; say(); }

@@ -229,7 +229,9 @@ body:not(.ready) #building { left: 50%; top: 50%; transform: translate(-50%, -50
   .shelf-look #shelfAdd { grid-column: 2; align-self: end; }
 }
 /* on a touch screen every control is big enough for a finger (44 px) */
+.ontouch { display: none; }
 @media (pointer: coarse) {
+  .onkeys { display: none; } .ontouch { display: inline; }
   button, select, input:not([type]), input[type=number], .dd, #parts li .dd, #display label .dd { min-height: 44px; }
   .seg button, .chips button, #rail button { min-height: 44px; }
   .count button { width: 44px; min-height: 44px; } .count input[type=number] { min-height: 44px; }
