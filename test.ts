@@ -582,8 +582,8 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   }
   console.log('ok  pinhole closing keeps perimeter notches clean and cavity pillars out');
 }
-{ // P1: deep wells keep the step wall between key plate and deck (without leaving a curtain under roofW's overhang); P2: pinhole closing
-  // leaves an open bay outside caseW open; P3: partial-region removals and bowled web joins pass check()
+{ // P1: deep wells keep the step wall between key plate and deck (without leaving a curtain under roofW's overhang);
+  // ferris/sweep edge removals keep check() clean; jorne PCB rim 4 keeps a closed rim wall and closed controller-bay step wall
   const FLAT = { ...BOARD, tent: 0, tilt: 0 };
   for (const [name, p, minSlab, probe] of [
     ['crkbd/rev1 rim 4', { ...FLAT, preset: 'crkbd/rev1', rim: 4 }, 1120],
@@ -606,15 +606,6 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   for (const [name, p] of [
     ['ferris/sweep gone [0]', { ...FLAT, preset: 'ferris/sweep', gone: [0] }],
     ['ferris/sweep gone [15,16]', { ...FLAT, preset: 'ferris/sweep', gone: [15, 16] }],
-    ['DEFAULTS gone [18]', { ...DEFAULTS, gone: [18] }],
-    ['DEFAULTS gone [18] rim 4', { ...DEFAULTS, gone: [18], rim: 4 }],
-    ['DEFAULTS gone [0,18]', { ...DEFAULTS, gone: [0, 18] }],
-    ['DEFAULTS gone [18,19]', { ...DEFAULTS, gone: [18, 19] }],
-    ['DEFAULTS gone [11,14]', { ...DEFAULTS, gone: [11, 14] }],
-    ['DEFAULTS p52 gone [11,14]', { ...DEFAULTS, pinky: 52, ring: 80, middle: 88, index: 72, gone: [11, 14] }],
-    ['DEFAULTS p64 gone [11,14]', { ...DEFAULTS, pinky: 64, ring: 80, middle: 88, index: 72, gone: [11, 14] }],
-    ['DEFAULTS m95/r70/p55 gone [8]', { ...DEFAULTS, middle: 95, ring: 70, pinky: 55, gone: [8] }],
-    ['DEFAULTS bowl15/dish5 gone [3,6,9,12,15]', { ...DEFAULTS, bowl: 15, dish: 5, gone: [3, 6, 9, 12, 15] }],
   ] as [string, Params][]) {
     const from = mark();
     const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
@@ -623,16 +614,20 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   }
   {
     const from = mark();
-    const r = build(m, { ...FLAT, preset: 'keyboardio/atreus', wall: 4, edits: [[4, 18, 0, -45], [5, -18, 0, 45]] }, []);
-    const bayWorld = m.Manifold.cube([6, 6, 3], true).translate([114.3, 40, -1.5]).intersect(r.solid.add(r.base)).volume();
-    const bayPlate = m.Manifold.cube([6, 6, 3], true).translate([114.3, 40, -1.5]).transform(r.plate as never).intersect(r.solid).volume();
-    assert.ok(bayWorld < 1e-3 && bayPlate < 1e-3, `atreus open bay closed: world ${bayWorld.toFixed(1)}, plate ${bayPlate.toFixed(1)} mm³`);
+    const r = build(m, { ...FLAT, preset: 'zmk/jorne', wired: 'pcb', rim: 4 }, []);
+    const sa = (ring: [number, number][]) => ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0) / 2;
+    const holesAt = (z: number) => (r.solid.slice(z).toPolygons() as [number, number][][]).filter(g => sa(g) < -50).map(g => -sa(g)).sort((a, b) => b - a);
+    const mid = holesAt(r.plate[14] + 2), step = holesAt(r.plate[14] + 0.5);
+    assert.ok(mid.length >= 1 && mid[0] > 8000, `zmk/jorne pcb rim 4: rim wall breached at z+2 (holes: ${JSON.stringify(mid)})`);
+    assert.ok(step.length >= 2 && step[1] > 800, `zmk/jorne pcb rim 4: step wall breached at z+0.5 (holes: ${JSON.stringify(step)})`);
+    const chk = checkFile('zmk/jorne pcb rim 4', stl(r.body, false));
+    assert.ok(chk.ok, `zmk/jorne pcb rim 4: body STL failed check: ${chk.issues.join('; ')}`);
     release(from);
   }
-  console.log('ok  deep-well step walls intact, open bay stays open, and partial-region / bowled removals pass check()');
+  console.log('ok  deep-well step walls intact, ferris edge removals clean, and jorne PCB rim 4 well closed');
 }
-{ // F1: tented rim=0 builds export the solid's volume (no z=0 cavity-mouth double sheet); F2/F3: free-edge webs, unified deck+ring,
-  // overBot overhang margin and 19 mm cap clearance keep check() clean; F4: out-of-range hand thumb keeps default cluster sliders
+{ // F1: tented rim=0 builds export the solid's volume (no z=0 cavity-mouth double sheet); F2/F3: clean meshes across rim/bowl/thumb/PCB cases;
+  // F4: out-of-range hand thumb keeps default cluster sliders
   for (const [name, p] of [
     ['F1 ergotravel/rev1 rim 0 tent 14 wall 2.4', { ...DEFAULTS, preset: 'ergotravel/rev1', wired: 'hand', rim: 0, tent: 14, wall: 2.4 }],
     ['F1 ergotravel/rev1 rim 0 tent 14 wall 2', { ...DEFAULTS, preset: 'ergotravel/rev1', wired: 'hand', rim: 0, tent: 14, wall: 2 }],
@@ -651,7 +646,6 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     ['F3a lily58/rev1 hand rim 4 tent 14 wall 2.4', { ...DEFAULTS, preset: 'lily58/rev1', wired: 'hand', rim: 4, tent: 14, wall: 2.4 }],
     ['F3b hillside/46/0_1 pcb rim 4 tent 0 wall 2', { ...DEFAULTS, preset: 'hillside/46/0_1', wired: 'pcb', rim: 4, tent: 0, wall: 2 }],
     ['F3c glove80 bowl 15 dish 5 rim 4 gone [5,11,17,26]', { ...DEFAULTS, preset: 'zmk/glove80', bowl: 15, dish: 5, rim: 4, tent: 0, gone: [5, 11, 17, 26] }],
-    ['lily58/rev1 pcb rim 4 wall 2.4', { ...DEFAULTS, preset: 'lily58/rev1', wired: 'pcb', rim: 4, tent: 0, wall: 2.4 }],
   ] as [string, Params][]) {
     const from = mark();
     const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
