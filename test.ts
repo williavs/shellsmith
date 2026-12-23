@@ -528,6 +528,28 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
   }
   console.log('ok  keys removed on the model: blank tiles, no islands, outer shrink, parts, B5 and ZMK legends');
 }
+{ // interior pinholes in roof + deck are closed without catching perimeter notches (sofle/rev1, gergo tent 14, corner L removal), and
+  // closing them leaves no cavity pillar where 949c3c3 stood one (gergoplex, draculad, microdox)
+  const FLAT = { ...BOARD, tent: 0, tilt: 0 };
+  for (const [name, p, pillar] of [
+    ['sofle/rev1 flat', { ...FLAT, preset: 'sofle/rev1' }],
+    ['gboards/gergo tent 14', { ...FLAT, preset: 'gboards/gergo', tent: 14 }],
+    ['DEFAULTS gone [14,17,16]', { ...DEFAULTS, gone: [14, 17, 16] }],
+    ['gboards/gergoplex', { ...FLAT, preset: 'gboards/gergoplex' }, [49.61, 15.48, 3.5]],
+    ['draculad', { ...FLAT, preset: 'draculad' }, [29.22, 16.72, 3.5]],
+    ['boardsource/microdox/v2', { ...FLAT, preset: 'boardsource/microdox/v2' }, [47.23, 31.34, 3.5]],
+  ] as [string, Params, [number, number, number]?][]) {
+    const from = mark();
+    const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
+    assert.ok(chk.ok, `${name}: body STL failed check: ${chk.issues.join('; ')}`);
+    if (pillar) {
+      const hit = r.solid.intersect(m.Manifold.cube([4, 4, 4], true).translate(pillar)).volume();
+      assert.ok(hit < 1e-3, `${name}: cavity pillar left ${hit.toFixed(1)} mm3 at [${pillar}]`);
+    }
+    release(from);
+  }
+  console.log('ok  pinhole closing keeps perimeter notches clean and cavity pillars out');
+}
 { // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
   const near = (id: string) => nearest({ ...DEFAULTS, preset: id });
   assert.deepEqual(near('crkbd/rev1'), { cols: 6, rows: 3, thumbs: 3, index: 74, ring: 76, pinky: 68 });

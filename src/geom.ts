@@ -487,28 +487,25 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // crumbs of deck under 1.6 mm wide (the closing rounds the roof's inside corners) are dropped, outline and all: each one stood a fin of wall up to deck level
   const level0 = tiles.every(k => Math.abs(k.m[14]) < 1e-6 && k.m[10] > 0.999999);
   const gapsW = innerW.offset(p.wall, 'Round').subtract(roofW), deckW = gapsW.offset(-0.8).offset(0.8).add(gapsW.intersect(ears));
-  // a crumb with case nearly all round it is a slit or pinhole THROUGH the plate, between tiles that stop just short of each other (a
-  // board's thumb keys half a key off the grid). Those are bridged with skin: the hull of the skin on either side, over the slit only,
-  // and included in outerW so outerW.offset(-p.wall) does not grow the pinhole into a solid pillar inside innerW
-  const mendW = gapsW.subtract(deckW).decompose().filter(c => {
-    const round = c.offset(0.4).subtract(c);
-    return c.area() > 0.02 && round.subtract(roofW).subtract(deckW).area() < 0.25 * round.area();      // skin or deck: either way it is boxed in
-  });
-  const mends = mendW.map(c => level0
+  // a slit or pinhole THROUGH the plate (between tiles that stop just short of each other) is an interior hole of roof + deck, never
+  // a bay on the perimeter. Filling holes closes every pinhole (including zero-width slits) in outerW so outerW.offset(-p.wall) cannot
+  // grow a pillar in the cavity; holes over 0.02 mm² are bridged with skin, and roofM excludes them from deck and ring's wall collar
+  const baseW = roofW.add(deckW.offset(0.02)), outerW = filled(baseW), holesW = outerW.subtract(baseW);   // 0.02 over the roof: a deck that only touches it can come out as its own island
+  const mends = holesW.decompose().filter(c => c.area() > 0.02).map(c => level0
     ? under(c.offset(0.05), 0).subtract(under(c.offset(0.05), -TOP))                               // every key in one plane: a piece of that plate
     : Manifold.hull([skin.intersect(tall(c.offset(1.2)))]).intersect(tall(c.offset(0.05))));      // ponytail: in a bowl, the hull of the skin either side. Its edges can ramp; patch per tile pair if a bowled board shows it
-  const outerW = CrossSection.union([roofW, deckW.offset(0.02), ...mendW.map(c => c.offset(0.05))]);   // 0.02 over the roof: a deck that only touches it can come out as its own island
+  const roofM = holesW.isEmpty() ? roofW : roofW.add(holesW.offset(0.05));
   innerW = innerW.intersect(outerW.offset(-p.wall, 'Round'));
   if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
   const low = Math.min(...deckW.toPolygons().flat().map(([x, y]) => (at - TOP - n[0] * x - n[1] * y) / n[2]));
   const level = Math.max(p.rim, (p.lip + 1.5 - low) * n[2]);
   // into the wall beside it by 0.4 (the wall stands that high there anyway): a deck cut off at the wall's face only touches it, and whether
   // a touch joins is the arithmetic's luck (a light's pod behind the keys came off when an ear 15 mm away moved the numbers)
-  const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(roofW.subtract(deckW.offset(0.4, 'Round'))));
+  const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(roofM.subtract(deckW.offset(0.4, 'Round'))));
   // the wall under the skin's edge. Its top FOLLOWS THE SKIN; it only rises to the deck beside a deck, or to the rim when one is asked for
   const beside = deckW.offset(p.wall + 0.2, 'Round');
   const crown = Manifold.union([underTop, under(beside, level), ...(p.rim > 0 ? [under(outerW, p.rim)] : [])]);
-  const ring = tall(roofW.subtract(windowW)).intersect(crown)
+  const ring = tall(roofW.subtract(roofM.offset(-p.wall, 'Round'))).intersect(crown)
     .subtract(underSkin.intersect(tall(innerW)).subtract(tall(beside).subtract(under(beside, level - TOP))).add(under(innerW, level - TOP).subtract(underTop)));   // hollow under the skin inside the outline; beside a deck, only below the deck's underside, plus any 0.01 mm overhang where roofW exceeds underTop
 
   // the wrist rest, part of the case: its top set from the lowest cap top over the desk
