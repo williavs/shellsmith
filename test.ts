@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { applyHand, build, DEFAULTS, keycaps, layout, nearest, settle, SWITCHES, type Params, type Part } from './src/geom.ts';
+import { applyHand, build, DEFAULTS, keycaps, layout, meshGuardTrips, nearest, settle, SWITCHES, type Params, type Part } from './src/geom.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -717,7 +717,79 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     }
     release(from);
   }
-  console.log('ok  mesh export matches solid volume within 1 mm³ and passes check() across 6 off-volume builds, 9 key removals, bottom-plate micro-segments, and STEP face merging');
+  { // u20 cause 1 (F1_hp): skin.project() 180-deg hairpin slit (<1e-5 mm) closed so body stays clean, matches solid on merged re-read, and exports STEP without throwing
+    const from = mark(), trips0 = meshGuardTrips;
+    const p: Params = { ...DEFAULTS, preset: '', wired: 'hand', sw: 'choc', screw: 'm2', index: 61, middle: 78, ring: 71, pinky: 38, cols: 5, rows: 2, thumbs: 1, pitch: 18.35, splay: 9.5, tent: 0, tilt: 0, bowl: 6, dish: 0, thumbX: -9, thumbY: -21, thumbRot: 20, thumbFan: 3, thumbDrop: 3.5, thumbTilt: 0, thumbRoll: 11, plate: 5.8, rim: 0, gap: 0.5, wall: 3.8, floor: 1.8, lip: 0, fit: 0.6, cradle: 1, screws: 5, insert: 0, grill: 3.8, clips: 3, rest: 0, restDrop: 8, hinge: 1, tentLo: 27, tentHi: 30, tentSteps: 2, gone: [3, 7, 1, 8] };
+    const r = build(m, p, []), chk = checkFile('hairpin', stl(r.body, false));
+    assert.ok(chk.ok, `roofW hairpin build failed check: ${chk.issues.join('; ')}`);
+    assert.equal(meshGuardTrips, trips0, `roofW hairpin build tripped mesh guard`);
+    const me = new m.Mesh({ numProp: 3, vertProperties: r.body.pos, triVerts: r.body.idx }); me.merge();
+    const re = new m.Manifold(me), xor = Math.max(0, r.solid.subtract(re).volume()) + Math.max(0, re.subtract(r.solid).volume());
+    assert.ok(xor < 1, `roofW hairpin build merged-read XOR ${xor.toFixed(2)} mm³`);
+    toStep(r.body, false, 'hairpin');
+    release(from);
+  }
+  { // u20 cause 2 (F4_warp): seat() bottoms overlap z = 0 into the floor so merged-read base matches r.base within 1 mm³
+    const from = mark();
+    const p: Params = { ...DEFAULTS, preset: '', wired: 'hand', sw: 'choc', screw: 'm3', index: 64, middle: 92, ring: 87, pinky: 36, cols: 6, rows: 4, thumbs: 3, pitch: 21.8, splay: 0, tent: 19, tilt: -13, bowl: 0, dish: 0, thumbX: 23.5, thumbY: -16.5, thumbRot: -30, thumbFan: 30, thumbDrop: 0, thumbTilt: 16, thumbRoll: -21, plate: 3.4, rim: 9, gap: 0.5, wall: 1.8, floor: 1.6, lip: 3, fit: 0.15, cradle: 1, screws: 3, insert: 1, grill: 2.6, clips: 4, rest: 0, restDrop: 2.5, hinge: 0, tentLo: 3, tentHi: 23, tentSteps: 2 };
+    const pts: Part[] = [
+      { id: 1, name: '938 OLED 128x32', port: -1, points: new Float32Array([-12,-7,0,-12,-7,4,-12,7,0,-12,7,4,12,-7,0,12,-7,4,12,7,0,12,7,4]), matrix: [1,0,0,0,0,1,0,0,0,0,1,0,-20.508545043193244,69.6,-7,1] },
+      { id: 2, name: '258 LiPo', points: new Float32Array([-12,-16,0,-12,-16,5,-12,16,0,-12,16,5,12,-16,0,12,-16,5,12,16,0,12,16,5]), matrix: [1,0,0,0,0,1,0,0,0,0,1,0,15.491454956806756,73.6,-8,1] },
+    ];
+    const r = build(m, p, pts), chk = checkFile('seat_z0', stl(r.bottom, false));
+    assert.ok(chk.ok, `seat z=0 base failed check: ${chk.issues.join('; ')}`);
+    const me = new m.Mesh({ numProp: 3, vertProperties: r.bottom.pos, triVerts: r.bottom.idx }); me.merge();
+    const re = new m.Manifold(me), xor = Math.max(0, r.base.subtract(re).volume()) + Math.max(0, re.subtract(r.base).volume());
+    assert.ok(xor < 1, `seat z=0 base merged-read XOR ${xor.toFixed(2)} mm³`);
+    release(from);
+  }
+  { // u20 req B: when mesh()'s volume guard trips, fall back silently to re-read + simplify (counted in meshGuardTrips, no user warning, no STEP throw, passes check())
+    for (const [name, p] of [
+      ['seed1919#155', { ...DEFAULTS, sw: 'choc', preset: 'zmk/glove80', tent: 7, tilt: -10, plate: 2, rim: 2, wall: 2, lip: 6, screws: 8 }],
+      ['seed1919#140', { ...DEFAULTS, preset: 'ergodox_ez/base', tent: 7, plate: 6, rim: 6, wall: 4, floor: 4, lip: 0, screws: 4, hinge: 1 }],
+    ] as [string, Params][]) {
+      const from = mark(), trips0 = meshGuardTrips;
+      const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
+      assert.ok(chk.ok, `${name}: body failed check: ${chk.issues.join('; ')}`);
+      assert.ok(meshGuardTrips > trips0, `${name}: expected meshGuardTrips to increment`);
+      assert.ok(!r.warn.some(w => w.includes('sliver')), `${name}: guard fallback must not warn user, got: ${r.warn.join('; ')}`);
+      toStep(r.body, false, name);
+      release(from);
+    }
+  }
+  { // u20 req C: cleanF32 compacts unreferenced vertices after welding duplicate float32 positions
+    for (const [name, p] of [
+      ['DEFAULTS gone [18]', { ...DEFAULTS, gone: [18] }],
+      ['hinged', { ...DEFAULTS, hinge: 1 }],
+    ] as [string, Params][]) {
+      const from = mark();
+      const r = build(m, p, []), nVert = r.body.pos.length / 3, used = new Uint8Array(nVert);
+      for (let i = 0; i < r.body.idx.length; i++) used[r.body.idx[i]] = 1;
+      const unref = used.reduce((a, u) => a + (u ? 0 : 1), 0);
+      assert.equal(unref, 0, `${name}: cleanF32 left ${unref} unreferenced vertices out of ${nVert}`);
+      release(from);
+    }
+  }
+  { // u20 platefix: removing columns keeps body and bottom plate one piece with matching x/y bbox (gapsW zero-area crumbs must not wipe deckW bridges)
+    for (const [name, gone] of [
+      ['gone [0..13]', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]],
+      ['outer col gone', [20, 21, 22, 23]],
+      ['corner L gone', [15, 19, 20, 21, 22, 23]],
+      ['inner+thumbs gone', [0, 1, 2, 3, 4, 5, 6, 7, 24, 25, 26]],
+    ] as [string, number[]][]) {
+      const from = mark();
+      const p: Params = { ...DEFAULTS, preset: '', cols: 6, rows: 4, thumbs: 3, gone };
+      const r = build(m, p, []), b = r.solid.boundingBox(), f = r.base.boundingBox();
+      assert.equal(r.solid.decompose().length, 1, `${name}: body split into ${r.solid.decompose().length} pieces`);
+      assert.equal(r.base.decompose().length, 1, `${name}: bottom plate split into ${r.base.decompose().length} pieces`);
+      for (const a of [0, 1]) {
+        const bw = b.max[a] - b.min[a], fw = f.max[a] - f.min[a];
+        assert.ok(Math.abs(bw - fw) <= p.wall, `${name}: axis ${a} body ${bw.toFixed(1)} vs bottom ${fw.toFixed(1)} differs by more than wall ${p.wall}`);
+      }
+      release(from);
+    }
+  }
+  console.log('ok  mesh export matches solid volume within 1 mm³ and passes check() across 6 off-volume builds, 9 key removals, bottom-plate micro-segments, STEP face merging, and u20 repairs');
 }
 { // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
   const near = (id: string) => nearest({ ...DEFAULTS, preset: id });

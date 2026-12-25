@@ -356,7 +356,12 @@ function cleanF32(pos: Float32Array, idx: Uint32Array): Mesh {
   };
   let hasFlat = false;
   for (let t = 0; t < idx.length && !hasFlat; t += 3) if (crossLen(idx[t], idx[t + 1], idx[t + 2]) < 1e-9) hasFlat = true;
-  if (!hasDup && !hasFlat) return { pos: pos.slice(), idx: idx.slice() };
+  if (!hasDup && !hasFlat) {
+    const used = new Uint8Array(nVert);
+    let nUsed = 0;
+    for (let i = 0; i < idx.length; i++) if (!used[idx[i]]) { used[idx[i]] = 1; nUsed++; }
+    if (nUsed === nVert) return { pos: pos.slice(), idx: idx.slice() };
+  }
   let tris: [number, number, number][] = [];
   for (let t = 0; t < idx.length; t += 3) tris.push([idx[t], idx[t + 1], idx[t + 2]]);
   const turn = ([a, b, c]: [number, number, number]) => a < b && a < c ? `${a},${b},${c}` : b < c ? `${b},${c},${a}` : `${c},${a},${b}`;
@@ -399,12 +404,42 @@ function cleanF32(pos: Float32Array, idx: Uint32Array): Mesh {
         if (!whole(cand)) break;
         tris = cand;
       }
-      for (const vs of groups.values()) {
-        const live = vs.filter(v => tris.some(c => c[0] === v || c[1] === v || c[2] === v));
-        for (let i = 1; i < live.length; i++) {
-          const a = live[i], b = live[0], cand = applyMap(tris, v => v === a ? b : v);
-          if (whole(cand)) tris = cand;
+      // Linear-time group merge: test each duplicate-coordinate pair locally on incident triangles of (a, b).
+      if (whole(tris)) {
+        const inc: number[][] = Array.from({ length: nVert }, () => []);
+        for (let t = 0; t < tris.length; t++) { inc[tris[t][0]].push(t); inc[tris[t][1]].push(t); inc[tris[t][2]].push(t); }
+        const dead = new Set<number>();
+        for (const vs of groups.values()) {
+          const live = vs.filter(v => inc[v].some(t => !dead.has(t)));
+          for (let i = 1; i < live.length; i++) {
+            const a = live[i], b = live[0], patch = new Set<number>();
+            for (const t of inc[a]) if (!dead.has(t)) patch.add(t);
+            for (const t of inc[b]) if (!dead.has(t)) patch.add(t);
+            const oldE = new Map<string, number>(), oldT: [number, number, number][] = [];
+            for (const t of patch) {
+              const c = tris[t]; oldT.push(c);
+              for (let k = 0; k < 3; k++) { const e = `${c[k]},${c[(k + 1) % 3]}`; oldE.set(e, (oldE.get(e) ?? 0) + 1); }
+            }
+            const nextT = applyMap(oldT, v => v === a ? b : v), newE = new Map<string, number>();
+            for (const c of nextT) for (let k = 0; k < 3; k++) { const e = `${c[k]},${c[(k + 1) % 3]}`; newE.set(e, (newE.get(e) ?? 0) + 1); }
+            const touches = (u: number, v: number) => u === a || v === a || u === b || v === b;
+            const glob = (e: string, rev: string, u: number, v: number) => ((oldE.has(e) || touches(u, v) || !oldE.has(rev)) ? 0 : 1) + (newE.get(e) ?? 0);
+            let ok = true;
+            for (const e of new Set([...oldE.keys(), ...newE.keys()])) {
+              const sep = e.indexOf(','), u = +e.slice(0, sep), v = +e.slice(sep + 1), rev = `${v},${u}`;
+              const g1 = glob(e, rev, u, v), g2 = glob(rev, e, v, u);
+              if ((g1 !== 0 && g1 !== 1) || g1 !== g2) { ok = false; break; }
+            }
+            if (ok) {
+              for (const t of patch) dead.add(t);
+              for (const c of nextT) {
+                const nt = tris.push(c) - 1;
+                inc[c[0]].push(nt); inc[c[1]].push(nt); inc[c[2]].push(nt);
+              }
+            }
+          }
         }
+        if (dead.size) tris = tris.filter((_, t) => !dead.has(t));
       }
     }
   }
@@ -427,15 +462,27 @@ function cleanF32(pos: Float32Array, idx: Uint32Array): Mesh {
     if (!gone.size) break;
     tris = [...tris.filter((_, i) => !gone.has(i)), ...added];
   }
-  const outIdx = new Uint32Array(tris.length * 3);
-  for (let i = 0; i < tris.length; i++) { outIdx[i * 3] = tris[i][0]; outIdx[i * 3 + 1] = tris[i][1]; outIdx[i * 3 + 2] = tris[i][2]; }
-  return { pos: pos.slice(), idx: outIdx };
+  const outId = new Int32Array(nVert).fill(-1);
+  let nOut = 0;
+  for (let i = 0; i < tris.length; i++) for (let k = 0; k < 3; k++) { const v = tris[i][k]; if (outId[v] < 0) outId[v] = nOut++; }
+  const outPos = new Float32Array(nOut * 3), outIdx = new Uint32Array(tris.length * 3);
+  for (let v = 0; v < nVert; v++) if (outId[v] >= 0) {
+    const o = outId[v] * 3;
+    outPos[o] = pos[v * 3]; outPos[o + 1] = pos[v * 3 + 1]; outPos[o + 2] = pos[v * 3 + 2];
+  }
+  for (let i = 0; i < tris.length; i++) {
+    outIdx[i * 3] = outId[tris[i][0]]; outIdx[i * 3 + 1] = outId[tris[i][1]]; outIdx[i * 3 + 2] = outId[tris[i][2]];
+  }
+  return { pos: outPos, idx: outIdx };
 }
 
+/** Count of volume-guard fallback trips in mesh(), for automated gates/tests (not shown to users). */
+export let meshGuardTrips = 0;
+
 /** A solid's triangles, read back as a slicer or CAD reads them: sub-float32 slivers are collapsed in float64 first, loose fins
- *  (under 0.05 mm average thickness) are dropped, every kernel simplification/rebuild is guarded against volume corruption, and
- *  float32-collapsed edges/needles are cleaned without re-introducing a lossy rebuild. */
-export const mesh = (s: Manifold, warn?: string[]): Mesh => {
+ *  (under 0.05 mm average thickness) are dropped, and float32-collapsed edges/needles are cleaned without breaking 2-manifold topology.
+ *  If the volume guard trips on re-read, fall back silently to the plain re-read + simplify path instead of handing out raw float32 triangles. */
+export const mesh = (s: Manifold, _warn?: string[]): Mesh => {
   const C = s.constructor as new (m: unknown) => Manifold, junk: Manifold[] = [];
   const v0 = s.volume(), maxDV = 0.5;
   const bb = s.boundingBox(), scale = Math.max(...bb.min.map(Math.abs), ...bb.max.map(Math.abs), 1);
@@ -443,19 +490,19 @@ export const mesh = (s: Manifold, warn?: string[]): Mesh => {
   const orig = s.asOriginal();
   junk.push(orig);
   let pre = s;
-  const tols = tol > 1e-4 ? [tol, 1e-4] : [1e-4];
-  for (const [base, e] of [...tols.map(e => [orig, e] as const), ...tols.map(e => [s, e] as const), [orig, 1e-5] as const, [orig, 0] as const]) {
+  const ladder: [Manifold, number][] = tol > 1e-4 ? [[orig, tol], [orig, 1e-4], [s, tol], [orig, 0]] : [[orig, tol], [s, tol], [orig, 0]];
+  for (const [base, e] of ladder) {
     const c = e ? base.setTolerance(e) : base.simplify(0);
     junk.push(c);
     if (Math.abs(c.volume() - v0) <= maxDV) { pre = c; break; }
   }
   let g = pre.getMesh(), targetVol = pre.volume();
   const Mesh = g.constructor as new (o: object) => typeof g;
-  let clean = false, lastMan = pre;
+  let guarded = true, clean = false, lastMan = pre;
   for (let pass = 0; pass < 4 && !clean; pass++) {
     const read = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts, tolerance: tol }));
     junk.push(read);
-    if (Math.abs(read.volume() - targetVol) > maxDV) { clean = true; break; }
+    if (Math.abs(read.volume() - targetVol) > maxDV) { guarded = false; break; }
     const pieces = read.decompose();
     junk.push(...pieces);
     const keep = pieces.filter(p => 2 * p.volume() > 0.05 * p.surfaceArea());
@@ -463,18 +510,30 @@ export const mesh = (s: Manifold, warn?: string[]): Mesh => {
       lastMan = read; g = read.getMesh();
       if (pass) { clean = true; break; }
     } else if (keep.length) {
-      const keptVol = keep.reduce((a, p) => a + p.volume(), 0);
       const next = keep.reduce((a, b) => { const c = a.add(b); junk.push(c); return c; });
-      if (Math.abs(next.volume() - keptVol) > maxDV) { clean = true; break; }
       lastMan = next; targetVol = next.volume(); g = next.getMesh();
     } else {
-      clean = true; break;
+      guarded = false; break;
     }
   }
-  if (!clean) warn?.push('The case has a sliver no read could drop: a slicer may see it as a part of its own.');
-  const tidy = lastMan.simplify(tol);
-  junk.push(tidy);
-  if (Math.abs(tidy.volume() - targetVol) <= maxDV) g = tidy.getMesh();
+  if (guarded) {
+    const tidy = lastMan.simplify(tol);
+    junk.push(tidy);
+    if (Math.abs(tidy.volume() - targetVol) <= maxDV) g = tidy.getMesh();
+  } else {
+    meshGuardTrips++;
+    g = s.getMesh();
+    clean = false;
+    for (let pass = 0; pass < 4 && !clean; pass++) {
+      const read = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts })), pieces = read.decompose();
+      junk.push(read, ...pieces);
+      const keep = pieces.filter(p => 2 * p.volume() > 0.05 * p.surfaceArea());
+      if (pass && keep.length === pieces.length) { clean = true; break; }
+      g = (keep.length === pieces.length || !keep.length ? read : keep.reduce((a, b) => { const c = a.add(b); junk.push(c); return c; })).getMesh();
+    }
+    const tidy = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts })).simplify(1e-4);
+    junk.push(tidy); g = tidy.getMesh();
+  }
   const out = cleanF32(g.vertProperties, g.triVerts);
   for (const p of new Set(junk)) p.delete();
   return out;
@@ -562,8 +621,13 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   }
   const { skin, underTop, underSkin, overBot } = shell;
 
-  // plan: the roof is the skin seen from above, the window is the roof less the wall; round them a flat DECK at plate level covers the parts
-  const roofW = skin.project(), windowW = roofW.offset(-p.wall, 'Round');
+  // plan: the roof is the skin seen from above (closing any sub-10nm 180-deg projection hairpin slit), the window is the roof less the wall; round them a flat DECK at plate level covers the parts
+  const hasHairpin = (cs: CrossSection) => (cs.toPolygons() as [number, number][][]).some(r => r.some((b, i) => {
+    const a = r[(i - 1 + r.length) % r.length], c = r[(i + 1) % r.length], ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    return lu > 0.01 && lv > 0.01 && (ux * vx + uy * vy) / (lu * lv) < -0.9999 && Math.abs(ux * vy - uy * vx) / Math.max(lu, lv) < 1e-5;
+  }));
+  const rawRoof = skin.project(), roofW = hasHairpin(rawRoof) ? rawRoof.offset(1e-3, 'Miter', 10).offset(-1e-3, 'Miter', 10) : rawRoof, windowW = roofW.offset(-p.wall, 'Round');
   // a button or knob gets a wall and 1 mm round it, so the hollow under the deck reaches under it and its post has room
   const round = CrossSection.union([windowW, ...shy.map((g, i) => parts[i].stem !== undefined && parts[i].matrix[10] > 0.999 ? W(g).project().offset(p.wall + 1, 'Round') : W(g).project()), ...(board ? [W(slab(board.offset(0.5), pcbLo, pcbHi)).project()] : [])]);   // the case goes round the PCB too
   const need = PRESETS[p.preset]?.slab ? round.hull() : round;      // a slab (a typing deck): one straight-sided case round keys and parts, no bays between the parts
@@ -611,7 +675,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // its underside clears the bottom plate's lip at its own lowest point
   // crumbs of deck under 1.6 mm wide (the closing rounds the roof's inside corners) are dropped, outline and all: each one stood a fin of wall up to deck level
   const level0 = tiles.every(k => Math.abs(k.m[14]) < 1e-6 && k.m[10] > 0.999999);
-  const gapsW = innerW.offset(p.wall, 'Round').subtract(roofW), deckW = gapsW.offset(-0.8).offset(0.8).add(gapsW.intersect(ears));
+  // drop sub-1e-3 mm² subtraction crumbs before eroding: a ~1e-7 mm² crumb in gapsW makes Clipper2 offset(-0.8) return empty and drop real deck bridges
+  const gapsW = innerW.offset(p.wall, 'Round').subtract(roofW), deckW = CrossSection.union([...gapsW.decompose().filter(c => c.area() > 1e-3).map(c => c.offset(-0.8).offset(0.8)), gapsW.intersect(ears)]);
   // a slit or pinhole THROUGH the plate (between tiles that stop just short of each other) is an interior hole of roof + deck, never
   // a bay on the perimeter. Filling holes closes every pinhole (including zero-width slits) in outerW so outerW.offset(-p.wall) cannot
   // grow a pillar in the cavity; holes over 0.02 mm² are bridged with skin, and roofM excludes them from deck and ring's wall collar
@@ -728,7 +793,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     warn.push(noPost);
     return [];
   });
-  const stands = [...seats, ...props];
+  // seat() trims bottoms at z = 0 (coplanar with bottom's top face); overlap 0.01 mm into the floor so they fuse cleanly
+  const stands = [...seats.map(s => s.warp(v => { if (v[2] < 1e-4) v[2] = -0.01; })), ...props];
   if (stands.length) bottom = bottom.add(Manifold.union(stands));
 
   // wire clips on the open floor: clear of the switches where they hang within a clip's height, of every part, and of the screws
