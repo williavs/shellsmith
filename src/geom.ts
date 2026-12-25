@@ -631,16 +631,11 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // a button or knob gets a wall and 1 mm round it, so the hollow under the deck reaches under it and its post has room
   const round = CrossSection.union([windowW, ...shy.map((g, i) => parts[i].stem !== undefined && parts[i].matrix[10] > 0.999 ? W(g).project().offset(p.wall + 1, 'Round') : W(g).project()), ...(board ? [W(slab(board.offset(0.5), pcbLo, pcbHi)).project()] : [])]);   // the case goes round the PCB too
   const need = PRESETS[p.preset]?.slab ? round.hull() : round;      // a slab (a typing deck): one straight-sided case round keys and parts, no bays between the parts
-  // under each nose the wall is left out of the case, from the floor up, and belongs to the bottom plate instead: the case still lifts straight off.
-  // Project in 2D (3D g.subtract(shy) leaves coplanar skins across the whole body), and extend the case cutout CLEAR inward into the part's hollow
-  // footprint so the cutout merges cleanly into innerW instead of leaving a nanometer wall membrane where Clipper2 rounds innerW inward.
+  // under each nose the wall is left out of the case, from the floor up, and belongs to the bottom plate instead: the case still lifts straight off
   const noses = grown.flatMap((g, i) => {
     if (shy[i] === g) return [];
-    const q = parts[i], u = W(threaded(q) ? g.add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : g);
-    const full = u.project(), plan = full.subtract(W(shy[i]).project());
-    if (plan.isEmpty()) return [];
-    const hit = u.intersect(tall(plan));
-    return hit.isEmpty() ? [] : [{ plan, cut: plan.offset(CLEAR, 'Miter', 2).intersect(full), top: hit.boundingBox().max[2] }];
+    const q = parts[i], n = W(threaded(q) ? g.subtract(shy[i]).add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : g.subtract(shy[i]));
+    return n.isEmpty() ? [] : [{ plan: n.project(), top: n.boundingBox().max[2] }];
   });
   // close wider until a detached cluster joins the rest. Closing can shut an inlet's narrow mouth and leave its wide inside as a hole in
   // the outline (Draculad, between its thumbs and the grid): a hole there gets no skin, deck or wall, so it is filled, and decked
@@ -745,7 +740,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       ...stabs(k).flatMap(x => [stab(k, x, 0, -TOP - 1, 1), stab(k, x, 2, -TOP - sw.below, -sw.lip)]),          // a stabilizer's hole and pocket, the same way
       box(k, cap(k, 1), 0.01, 40),                                                               // nothing stands where the cap travels
     ]))),
-    ...cutGrown, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(n => n.cut.extrude(n.top)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
+    ...cutGrown, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(n => n.plan.extrude(n.top)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
   ])).trimByPlane([0, 0, 1], 0);
   // ponytail: the cap-travel cut shaves loose shards off webs and tile margins, and coincident faces leave crumbs. Keep the case, drop
   // what is under 1 % of it, and say so when a dropped piece is big enough to be a real part of the design.

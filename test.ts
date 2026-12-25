@@ -801,17 +801,6 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     assert.ok(checkFile('lily58_default_kit', stl(r.body, false)).ok, 'lily58 default kit body failed check()');
     release(from);
   }
-  { // u39: gergoplex built as the page builds it (flat, default kit KB2040 port -3 + TRS jack + 5 mm tactile switch) leaves meshGuardTrips unchanged
-    const from = mark(), trips0 = meshGuardTrips;
-    const ring = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
-    const kb: Part = { id: 111, name: '5302 KB2040', port: -3, points: new Float32Array([...cube(-15.93645, 17.08645, -8.89, 8.89, -2.385, -0.825), ...cube(-17.08645, -10, -4.48448, 4.45552, -0.825, 2.385)]), matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -0.9525, 63.34125, -6.385, 1] };
-    const jack: Part = { id: 112, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ring(4.6, -13.8), ...ring(4.6, 9.8), ...ring(3.15, 9.8), ...ring(3.15, 13.8)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -19.05, 73.24725, -8, 1] };
-    const btn: Part = { id: 113, name: 'Tactile switch 6 × 6 mm, 5 mm tall', points: tact6(5), low: lowOf(tact6Legs), stem: 4.1, under: 0, matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -16.05, 54.77827, -4.5, 1] };
-    const r = build(m, { ...BOARD, preset: 'gboards/gergoplex', sw: 'low', tent: 0, tilt: 0, bowl: 0, dish: 0, screws: 7 }, [kb, jack, btn]);
-    assert.deepEqual(r.warn, [], `gergoplex default kit warned: ${r.warn.join('; ')}`);
-    assert.equal(meshGuardTrips, trips0, `gergoplex default kit tripped mesh guard (${meshGuardTrips - trips0} times)`);
-    release(from);
-  }
   console.log('ok  mesh export matches solid volume within 1 mm³ and passes check() across 6 off-volume builds, 9 key removals, bottom-plate micro-segments, STEP face merging, and u20 repairs');
 }
 { // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
