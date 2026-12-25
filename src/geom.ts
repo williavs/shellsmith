@@ -9,7 +9,7 @@ import { SCREWS, into, screw, screwSpots, spread, throughPcb, within } from './s
 import { rest } from './rest.ts';
 import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
-import { BIG, faceUp, openings } from './openings.ts';
+import { BIG, CLEAR, faceUp, openings, piecesOf } from './openings.ts';
 import { bounds, GAP, PILLAR } from './mount.ts';
 import { kept, mark, release } from './gc.ts';
 
@@ -723,6 +723,16 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     return [{ shell: W(plan.offset(p.wall, 'Round').extrude(top + p.wall + TOP).translate([0, 0, -TOP])), room: W(plan.extrude(top + BIG).translate([0, 0, -BIG])) }];
   });
   const walls = Manifold.union([deck, skin, ring, ...mends, ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
+  // a short-plunger button whose body cavity leaves under 0.8 mm of deck roof (like a 5 mm tactile switch, whose grown body top lands on z = 0)
+  // breaks cleanly through the deck top (to level + 1) instead of leaving a zero-thickness or unprintable skin
+  const button = (q: Part) => q.stem !== undefined && q.matrix[10] > 0.999;
+  const cutGrown = grownW.map((gw, i) => {
+    const q = parts[i];
+    if (!button(q)) return gw;
+    const [b, s] = piecesOf(m, q).map(c => c.transform(q.matrix as never)), bb = b.boundingBox(), extra = level + 1 - (bb.max[2] + CLEAR);
+    if (bb.max[2] + CLEAR <= level - 0.8 || extra <= 0 || bb.min[2] - CLEAR >= level) return gw;
+    return W(b.minkowskiSum(Manifold.cube([2 * CLEAR, 2 * CLEAR, 2 * CLEAR + extra]).translate([-CLEAR, -CLEAR, -CLEAR])).add(s.minkowskiSum(Manifold.cube(2 * CLEAR, true))));
+  });
   const cut = Manifold.union([walls, ...fixings.map(f => f.boss)]).subtract(Manifold.union([
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
     W(Manifold.union(keys.flatMap(k => [
@@ -730,7 +740,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       ...stabs(k).flatMap(x => [stab(k, x, 0, -TOP - 1, 1), stab(k, x, 2, -TOP - sw.below, -sw.lip)]),          // a stabilizer's hole and pocket, the same way
       box(k, cap(k, 1), 0.01, 40),                                                               // nothing stands where the cap travels
     ]))),
-    ...grownW, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(n => n.plan.extrude(n.top)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
+    ...cutGrown, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(n => n.plan.extrude(n.top)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
   ])).trimByPlane([0, 0, 1], 0);
   // ponytail: the cap-travel cut shaves loose shards off webs and tile margins, and coincident faces leave crumbs. Keep the case, drop
   // what is under 1 % of it, and say so when a dropped piece is big enough to be a real part of the design.
@@ -756,7 +766,6 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // a seat under every held part: a pad and four corner posts, each whole or absent (seats.ts). Seats keep 0.6 off the lip, so the wall,
   // the openings through it and the wall tabs are never theirs to cut
   const room = tall(mouth.offset(-0.6)), fixed = [...screws.map(f => f.room), W(bodies), body];
-  const button = (q: Part) => q.stem !== undefined && q.matrix[10] > 0.999;
   const seats = p.cradle ? parts.flatMap((q, i) => q.loose || button(q) ? [] : seat(m, q.hull!.boundingBox(), mul(plate, q.matrix), room, Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))) : [];
   // a button or knob standing up through the plate gets a post straight up from the bottom plate to its real underside, so a press pushes against it (mount.ts)
   const postRoom = tall(mouth).translate([0, 0, -0.5]);
