@@ -1,13 +1,13 @@
 // What the page knows: the shape (it lives in the URL, so a link is a design), the last build, and the parts placed in it.
 import type * as THREE from 'three';
-import { DEFAULTS, OPTIONAL, SLIDERS, SWITCHES, type Bit, type Key, type Mesh, type Params } from './geom';
-import type { Solid } from './kind';
-import { PRESETS } from './boards';
-import { LIDS, SHAPES } from './box';
-import { SCREWS } from './screws';
+import { DEFAULTS, OPTIONAL, SLIDERS, SWITCHES, type Bit, type Key, type Mesh, type Params } from './geom.ts';
+import type { Solid } from './kind.ts';
+import { PRESETS } from './boards.ts';
+import { LIDS, SHAPES } from './box.ts';
+import { SCREWS } from './screws.ts';
 
 /** tentBase / stand / flap: the hinged tenting base, its stand as printed (with the pins) and in place folded; hinge: its axis and pivot (x, z) and each step's [tent, stand swing] in degrees. */
-type Half = { body: Mesh; bottom: Mesh; plate: number[]; warn: string[]; pcb?: Mesh; tentBase?: Mesh; stand?: Mesh; flap?: Mesh; hinge?: { axis: number[]; pivot: number[]; poses: number[][] } };
+type Half = { body: Mesh; bottom: Mesh; plate: number[]; need?: number; needBy?: string; warn: string[]; pcb?: Mesh; tentBase?: Mesh; stand?: Mesh; flap?: Mesh; hinge?: { axis: number[]; pivot: number[]; poses: number[][] } };
 /** left: the left half when it is not simply the mirror (a part in one half only), still in the right hand's frame. */
 /** lifts: in an enclosure, where each hanging part went ([id, z]): up against the ceiling (mount.ts). */
 /** screws: where they went; reach: how long a screw fits there (screws.ts buy). */
@@ -38,6 +38,7 @@ export function fromLink(o: Record<string, unknown> = link): Params {
     .map(([i, dx, dy, dr]) => [i, Math.max(-40, Math.min(40, dx)), Math.max(-40, Math.min(40, dy)), Math.max(-90, Math.min(90, dr))]);
   if (Array.isArray(o.gone)) p.gone = [...new Set(o.gone.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 200))].slice(0, 200);
   if (!p.preset && Array.isArray(o.thumb) && o.thumb.length === 3 && o.thumb.every(Number.isFinite) && o.thumb[0] >= -110 && o.thumb[0] <= 30 && o.thumb[1] >= -110 && o.thumb[1] <= 20 && o.thumb[2] >= -40 && o.thumb[2] <= 110) p.thumb = [...o.thumb];
+  if (Number.isFinite(Number(o.lift)) && Number(o.lift) > 0) p.lift = Math.min(300, Number(o.lift));
   return p;
 }
 /** p: the shape. last: the newest build. picked: the part in hand. reframe: aim the camera at the next build (first load, new layout). */

@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { applyHand, build, DEFAULTS, keycaps, layout, meshGuardTrips, nearest, settle, SWITCHES, type Params, type Part } from './src/geom.ts';
+import { applyHand, boxIn, build, DEFAULTS, keycaps, layout, meshGuardTrips, nearest, overlap, settle, SWITCHES, type Params, type Part } from './src/geom.ts';
+import { fromLink } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -1373,4 +1374,55 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const sock = bitsOf(mergeGeometries(pieces), solids).bits.find(b => b.kind === 'socket');
   assert.ok(sock && sock.wall === -2 && Math.abs(sock.past! - 1) < 0.01 && sock.hi - sock.lo > 2.6, `a thick-boarded controller's USB-C not found: ${JSON.stringify(sock)}`);
   console.log('ok  bitsOf: a socket reaching below the board face on a 1.8 mm board is found'); }
+{ // negative bowl and dish (convex): fitted board and preset build clean, one lump, STL passes check(), no switch bodies overlap, middle row caps higher than end rows; +bowl unchanged
+  for (const [name, p] of [
+    ['fitted', { ...DEFAULTS, bowl: -15, dish: -5 }],
+    ['Corne', { ...BOARD, preset: 'crkbd/rev1', bowl: -15, dish: -5 }],
+  ] as [string, Params][]) {
+    const from = mark();
+    const r = build(m, p, []), sw = SWITCHES[p.sw];
+    assert.deepEqual(r.warn, [], `${name} at bowl -15 dish -5 warned: ${r.warn}`);
+    assert.equal(r.solid.decompose().length, 1, `${name}: body is in pieces`);
+    const cb = checkFile(`${name}_body.stl`, stl(r.body, false)), cf = checkFile(`${name}_bottom.stl`, stl(r.bottom, false));
+    assert.ok(cb.ok && cf.ok, `${name}: STL check failed: ${[...cb.issues, ...cf.issues].join('; ')}`);
+    const bs = r.keys.map(k => boxIn(k.m, sw.hole + 2, sw.hole + 2, -p.plate - sw.below, -p.plate));
+    for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++)
+      assert.ok(!overlap(bs[i], bs[j]), `${name}: switch bodies ${i} and ${j} overlap`);
+    const fingers = r.keys.filter(k => !k.thumb), capZ = (k: typeof fingers[0]) => k.m[10] * sw.top + k.m[14];
+    const col = p.preset ? fingers.filter(k => Math.abs(k.x - fingers[0].x) < 10).sort((a, b) => a.y - b.y) : fingers.slice(0, p.rows);
+    assert.ok(capZ(col[1]) > capZ(col[0]) + 1 && capZ(col[1]) > capZ(col[col.length - 1]) + 1, `${name}: middle row cap not higher than ends: ${col.map(k => capZ(k).toFixed(2))}`);
+    release(from);
+  }
+  // +bowl still arches concave (end rows higher than middle)
+  const pos = layout(m, { ...DEFAULTS, bowl: 15, dish: 5 }), sw = SWITCHES[DEFAULTS.sw], capZ = (k: typeof pos[0]) => k.m[10] * sw.top + k.m[14];
+  assert.ok(capZ(pos[0]) > capZ(pos[1]) + 1 && capZ(pos[2]) > capZ(pos[1]) + 1, '+bowl no longer concave');
+  console.log('ok  negative bowl and dish (convex): fitted and Corne build clean, switch bodies clear, middle row stands highest'); }
+{ // held case height (lift): automatic moves with the part, held keeps top z constant, held too low builds at need and reports it, fromLink round-trips
+  const from = mark();
+  const pts = new Float32Array([-1, 1].flatMap(a => [-1, 1].flatMap(b => [-1, 1].flatMap(c => [a * 9, b * 17, c * 2.4]))));
+  const at = (x: number): Part => ({ id: 1, name: '5302 KB2040', points: pts, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 60, -6.4, 1] });
+  const p: Params = { ...DEFAULTS, tent: 14, bowl: 15, dish: 5 };
+  const r20 = build(m, p, [at(20)]), r80 = build(m, p, [at(80)]);
+  const top20 = r20.solid.boundingBox().max[2], top80 = r80.solid.boundingBox().max[2];
+  assert.ok(Math.abs(top80 - top20) > 10, `automatic did not change height across x 20..80: ${top20.toFixed(2)} vs ${top80.toFixed(2)}`);
+  const tall = Math.max(r20.need, r80.need), short = Math.min(r20.need, r80.need);
+  const h20 = build(m, { ...p, lift: tall }, [at(20)]), h80 = build(m, { ...p, lift: tall }, [at(80)]);
+  const heldTop = h20.solid.boundingBox().max[2];
+  assert.ok(Math.abs(heldTop - h80.solid.boundingBox().max[2]) < 1e-3, `held height drifted: ${heldTop.toFixed(2)} vs ${h80.solid.boundingBox().max[2].toFixed(2)}`);
+  const low = build(m, { ...p, lift: short }, [at(80)]);
+  assert.ok(Math.abs(low.plate[14] - low.need) < 1e-4 && Math.abs(low.need - r80.need) < 1e-4, `held too low did not build at need: plate ${low.plate[14].toFixed(2)}, need ${low.need.toFixed(2)}`);
+  assert.equal(low.needBy, 'KB2040', `held too low did not name the part: ${low.needBy}`);
+  assert.ok(Math.abs(low.solid.boundingBox().max[2] - top80) < 1e-3, 'held too low did not match automatic height');
+  // lift survives fromLink and is range-checked
+  assert.equal(fromLink({ lift: 42.5 }).lift, 42.5);
+  assert.equal(fromLink({ lift: -5 }).lift, 0);
+  assert.equal(fromLink({ lift: 9999 }).lift, 300);
+  assert.equal(fromLink({}).lift, 0);
+  // one-piece board and hinged base work with held lift
+  const one = build(m, { ...BOARD, preset: 'planck/rev6', tent: 0, lift: 25 }, []);
+  assert.deepEqual(one.warn, []); assert.ok(Math.abs(one.plate[14] - 25) < 1e-4);
+  const hng = build(m, { ...BOARD, preset: 'crkbd/rev1', tent: 0, rest: 60, hinge: 1, floor: 3, lift: 25 }, []);
+  assert.deepEqual(hng.warn, []); assert.ok(Math.abs(hng.plate[14] - 25) < 1e-4 && !!hng.hinged);
+  release(from);
+  console.log(`ok  held case height (lift): auto ${top20.toFixed(2)} -> ${top80.toFixed(2)} mm, held constant at ${heldTop.toFixed(2)} mm, low fallback reports ${low.needBy}`); }
 console.log('all checks passed');

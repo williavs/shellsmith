@@ -54,6 +54,7 @@ export const DEFAULTS = {
   gone: [] as number[],                                 // keys removed on the model: indices in the layout before removal (same numbering as edits)
   from: '',                                             // the board a fitted layout was started from (main.ts unlock), for its way back
   hinge: 0, tentLo: 14, tentHi: 22, tentSteps: 3,       // the hinged tenting base and its stand's steps, degrees (under ~14 the stand lies too flat for three seats: hinge.ts)
+  lift: 0,                                              // 0 = automatic height; above 0 = hold the plate origin this many mm off the floor
 };
 export type Params = typeof DEFAULTS;
 type Num = { [K in keyof Params]: Params[K] extends number ? K : never }[keyof Params];
@@ -64,7 +65,7 @@ export const SLIDERS: (string | [Num, string, number, number, number])[] = [
   ['cols', 'Columns', 3, 6, 1], ['rows', 'Rows', 2, 4, 1], ['thumbs', 'Thumb keys', 0, 5, 1], ['pitch', 'Key spacing', 17, 22, 0.05],
   'Shape (degrees)',
   ['splay', 'Splay', 0, 15, 0.5], ['tent', 'Tent', 0, 40, 1], ['tilt', 'Tilt', -15, 25, 1],
-  ['bowl', 'Bowl, rows', 0, 25, 1], ['dish', 'Bowl, columns', 0, 12, 0.5],
+  ['bowl', 'Bowl, rows', -25, 25, 1], ['dish', 'Bowl, columns', -12, 12, 0.5],
   'Thumb cluster',
   ['thumbX', 'Across', -30, 30, 0.5], ['thumbY', 'Up / down', -30, 15, 0.5], ['thumbRot', 'Turn', -30, 45, 1], ['thumbFan', 'Fan', 0, 30, 1],
   ['thumbDrop', 'Drop', -10, 25, 0.5], ['thumbTilt', 'Lean to you', -25, 25, 1], ['thumbRoll', 'Lean inward', -25, 25, 1],
@@ -222,8 +223,17 @@ function thumbArc(a: Key, home: Key, p: Params, down: number): Key[] {
 }
 function laid(m: ManifoldToplevel, given: Params): Key[] {
   const p = settle(given);
-  const capTop = SWITCHES[p.sw].top;
-  const arc = (deg: number, turn: (d: number) => M4, flat: M4, on: number) => on > 0.5 ? chain(move(0, 0, p.pitch / 2 / Math.sin(rad(on) / 2) + capTop), turn(deg), move(0, 0, -p.pitch / 2 / Math.sin(rad(on) / 2) - capTop)) : flat;
+  const sw = SWITCHES[p.sw], capTop = sw.top;
+  // concave (on > 0): centre above the caps so cap tops stay a pitch apart; convex (on < 0): centre below the keys, far enough that keys
+  // stay a pitch apart at the plate and switch bottoms (z = -plate - sw.below, width sw.hole + 2) never cross the bisecting plane
+  const arc = (deg: number, turn: (d: number) => M4, flat: M4, on: number) => {
+    if (on > 0.5) return chain(move(0, 0, p.pitch / 2 / Math.sin(rad(on) / 2) + capTop), turn(deg), move(0, 0, -p.pitch / 2 / Math.sin(rad(on) / 2) - capTop));
+    if (on < -0.5) {
+      const a = rad(-on) / 2, r = p.plate + sw.below + Math.max(p.pitch / 2 / Math.sin(a), (sw.hole + 2) / 2 / Math.tan(a));
+      return chain(move(0, 0, -r), turn(deg), move(0, 0, r));
+    }
+    return flat;
+  };
   const pre = PRESETS[p.preset];
   if (pre) {                                                         // a board's own key positions (key units), wrapped onto the same bowl about their middle
     // a board with a PCB file is laid out off it, hand-wired or not: each key where its footprint is (in key units at the PCB's spacing),
@@ -260,39 +270,48 @@ function laid(m: ManifoldToplevel, given: Params): Key[] {
     });
     // a bowl or dish turns each column on arcs of its own, and a staggered neighbour's close their cap tops together (a Glove80's to 17.6 mm
     // apart, under its 18 mm caps): each column steps out from the middle one, as the fitted layout's do, until its caps clear the one before
-    const out = colX.map(() => 0);
-    if (p.bowl > 0.5 || p.dish > 0.5) {
+    const out = colX.map(() => 0), convex = p.bowl < -0.5 || p.dish < -0.5;
+    if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) {
       const order = colX.map((_, c) => c).filter(c => ks.some((_, i) => colOf[i] === c && !isThumb[i])).sort((a, b) => colX[a] - colX[b]), mid = order.reduce((a, c) => Math.abs(colX[c] - cx) < Math.abs(colX[a] - cx) ? c : a);
       const capsIn = (keys: Key[], c: number) => keys.flatMap((k, i) => colOf[i] === c && !isThumb[i] ? [capOf(k, p)] : []);
+      const bodiesIn = (keys: Key[], c: number) => keys.flatMap((k, i) => colOf[i] === c && !isThumb[i] ? [bodyOf(k, p)] : []);
       for (const dir of [-1, 1]) for (let o = order.indexOf(mid) + dir; o >= 0 && o < order.length; o += dir) {
         const c = order[o], placed = order.slice(dir < 0 ? o + 1 : 0, dir < 0 ? undefined : o);   // the middle and every column out to this one (a wide key reaches past its neighbour)
         out[c] = out[order[o - dir]];
-        for (let keys = put(out); capsIn(keys, c).some(a => placed.some(d => capsIn(keys, d).some(b => overlap(a, b)))); keys = put(out)) out[c] += dir * 0.25;
+        const hit = (keys: Key[]) => capsIn(keys, c).some(a => placed.some(d => capsIn(keys, d).some(b => overlap(a, b))))
+          || convex && bodiesIn(keys, c).some(a => placed.some(d => bodiesIn(keys, d).some(b => overlap(a, b))));
+        for (let keys = put(out); hit(keys); keys = put(out)) out[c] += dir * 0.25;
       }
     }
     // the thumbs stay flat under bowled fingers, so they step down, as the fitted layout's do, until nothing of theirs is in the fingers' way
     let down = 0;
     const own = (keys: Key[], t: boolean) => keys.filter((_, i) => isThumb[i] === t), between = (keys: Key[]) => !!broken(keys, p) && !broken(own(keys, true), p) && !broken(own(keys, false), p);
-    if (p.bowl > 0.5 || p.dish > 0.5) while (down < 30 && between(put(out, down))) down += 0.25;
+    if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) while (down < 30 && between(put(out, down))) down += 0.25;
     return put(out, down);
   }
   const [cw, ch] = SWITCHES[p.sw].keycap;
   const caps = (ks: Key[], grow = 0) => m.CrossSection.union(ks.map(k => m.CrossSection.square([cw + grow, ch + grow], true).rotate(k.r).translate([k.x, k.y])));
-  const mid = Math.min(2, p.cols - 1), home = Math.min(1, p.rows - 1);
+  const mid = Math.min(2, p.cols - 1), home = Math.min(1, p.rows - 1), convex = p.bowl < -0.5 || p.dish < -0.5;
   const col = (i: number, x: number): Key[] => {
-    const r = -p.splay * (i - 2), across = chain(move(p.dish > 0.5 ? x - (i - mid) * p.pitch : 0, STAGGER_K * (p[FINGERS[i]] - p.middle), 0), arc(-p.dish * (i - mid), ry, move(x, 0, 0), p.dish), rz(r));
+    const r = -p.splay * (i - 2), across = chain(move(Math.abs(p.dish) > 0.5 ? x - (i - mid) * p.pitch : 0, STAGGER_K * (p[FINGERS[i]] - p.middle), 0), arc(-p.dish * (i - mid), ry, move(x, 0, 0), p.dish), rz(r));
     return Array.from({ length: p.rows }, (_, j) => framed(mul(across, arc(p.bowl * (j - home), rx, move(0, (j - home) * p.pitch, 0), p.bowl)), r, { up: j + 1 < p.rows ? i * p.rows + j + 1 : undefined, side: i + 1 < p.cols ? (i + 1) * p.rows + j : undefined }));
   };
   const xs: number[] = [], cols: Key[][] = [];
   cols[mid] = col(mid, xs[mid] = 0);
   for (const dir of [-1, 1]) for (let i = mid + dir; i >= 0 && i < p.cols; i += dir) {
     let x = xs[i - dir] + dir * p.pitch;
-    while (!caps(col(i, x), 1).intersect(caps(cols[i - dir], 1)).isEmpty()) x += dir * 0.25;
+    const hit = (ks: Key[]) => !caps(ks, 1).intersect(caps(cols[i - dir], 1)).isEmpty()
+      || convex && ks.some(a => cols[i - dir].some(b => overlap(bodyOf(a, p), bodyOf(b, p))));
+    while (hit(col(i, x))) x += dir * 0.25;
     cols[i] = col(i, xs[i] = x);
   }
   const keys = cols.flat(), a = keys[0], thumbs = (down: number) => thumbArc(a, cols[Math.min(1, p.cols - 1)][home], p, down);
   let down = 0;
   while (p.thumbs && !caps(thumbs(down), 1).intersect(caps(keys, 1)).isEmpty()) down += 0.25;
+  if (p.thumbs && convex) {
+    const between = (ts: Key[]) => !!broken([...keys, ...ts], p) && !broken(ts, p) && !broken(keys, p);
+    while (down < 30 && between(thumbs(down))) down += 0.25;
+  }
   return [...keys, ...thumbs(down)];
 }
 
@@ -325,15 +344,19 @@ const sizeOf = (k: Key, p: Params, one: number) => [((k.w ?? 1) - 1) * p.pitch +
 const capFoot = (k: Key, p: Params, grow: number) => k.knob ? [KNOB + grow, KNOB + grow] as [number, number] : sizeOf(k, p, 0).map((v, i) => v + SWITCHES[p.sw].keycap[i] + grow) as [number, number];
 /** A key's cap, at rest and pressed */
 const capOf = (k: Key, p: Params) => { const sw = SWITCHES[p.sw]; return boxIn(k.m, ...capFoot(k, p, 0), sw.top - sw.cap - sw.travel, sw.top); };
+/** A key's switch body under the plate, pins and all */
+const bodyOf = (k: Key, p: Params) => { const sw = SWITCHES[p.sw]; return boxIn(k.m, sw.hole + 2, sw.hole + 2, -p.plate - sw.below, -p.plate); };
 export function broken(keys: Key[], p: Params): string | undefined {
   const sw = SWITCHES[p.sw], size = (k: Key, one: number) => sizeOf(k, p, one), cap = (k: Key, grow: number) => capFoot(k, p, grow);
   const caps = keys.map(k => capOf(k, p));
   const room = keys.map(k => boxIn(k.m, ...cap(k, 1) as [number, number], 0.01, 40));                           // what the case clears over it (geom.ts)
   const ring = keys.map(k => boxIn(k.m, ...size(k, sw.hole + 2) as [number, number], -p.plate, 0));              // the plate its switch clips into
+  const bodies = p.bowl < -0.5 || p.dish < -0.5 ? keys.map(k => bodyOf(k, p)) : undefined;                       // convex arcs converge underneath; positive/flat results stay unchanged
   for (let i = 0; i < keys.length; i++) for (let j = 0; j < keys.length; j++) {
     if (i === j) continue;
     if (j > i && overlap(caps[i], caps[j])) return `${who(keys[i])}'s cap would hit ${who(keys[j])}'s`;
     if (overlap(room[i], ring[j])) return `${who(keys[i])}'s cap would cut away the plate ${who(keys[j])}'s switch clips into`;
+    if (bodies && j > i && overlap(bodies[i], bodies[j])) return `${who(keys[i])}'s switch would hit ${who(keys[j])}'s underneath`;
   }
 }
 
@@ -583,7 +606,17 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // how far a tile's free edge stands out past its key: air, plus the sideways swing of a leaning switch body, so it clears the vertical wall
   const margin = (k: Key) => { const up = mul(turn, k.m)[10]; return p.gap + 0.6 + Math.min(15, (TOP + sw.below) * Math.sqrt(1 - up * up) / up); };
   const overLip = tiles.map(k => box(k, size(k, p.pitch + 2 * (margin(k) + p.wall)), -TOP - p.lip - 0.5, -TOP));   // the plate's underside, wall strip included (the lip runs under it where a notch is closed), clears the bottom plate's lip
-  const plate = mul(move(0, 0, Math.max(1 - Manifold.union([bodies, ...hulls]).transform(turn as never).boundingBox().min[2], -Manifold.union(overLip).transform(turn as never).boundingBox().min[2])), turn);
+  const lipNeed = -Manifold.union(overLip).transform(turn as never).boundingBox().min[2];
+  const needLift = Math.max(1 - Manifold.union([bodies, ...hulls]).transform(turn as never).boundingBox().min[2], lipNeed);
+  // held too low would send a switch or part through the floor: build at needLift and report what drove it
+  let needBy: string | undefined;
+  if (p.lift > 0 && p.lift < needLift) {
+    let best = 1 - bodies.transform(turn as never).boundingBox().min[2];
+    needBy = 'the switches';
+    if (lipNeed > best) { best = lipNeed; needBy = 'the plate'; }
+    parts.forEach((q, i) => { const v = 1 - hulls[i].transform(turn as never).boundingBox().min[2]; if (v > best) { best = v; needBy = label(q.name); } });
+  }
+  const plate = mul(move(0, 0, p.lift > 0 ? Math.max(p.lift, needLift) : needLift), turn);
   const W = (s: Manifold) => s.transform(plate as never);
   const grownW = grown.map(W), n = [plate[8], plate[9], plate[10]], at = n[0] * plate[12] + n[1] * plate[13] + n[2] * plate[14];
   const under = (cs: CrossSection, z: number) => cs.isEmpty() ? none : tall(cs).trimByPlane([-n[0], -n[1], -n[2]], -at - z);   // the column, up to plate level z
@@ -821,7 +854,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (hinged) { bottom = bottom.add(hinged.plate).subtract(hinged.cuts); warn.push(...hinged.warn); }
   const bb = body.boundingBox();
   // (no simplify() here: on this mesh manifold 3.5.5's simplify moved faces and lost 270 mm3 of a Microdox case)
-  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body, warn), bottom: mesh(bottom, warn), plate, keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
+  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body, warn), bottom: mesh(bottom, warn), plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
     ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
 }
 

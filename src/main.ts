@@ -6,7 +6,7 @@ import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
 import { PRESETS } from './boards';
-import { ask, onBuilt, onCoupon, rebuild, undo } from './build';
+import { ask, onBuilt, onCoupon, rebuild, syncLink, undo } from './build';
 import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
@@ -59,11 +59,13 @@ for (const [id, options, key] of pickers) {
     }
     (S.p[key] as string) = el.value;
     if (key === 'mode') {
+      refit = false; S.p.lift = 0;
       S.reframe = true;
       // each its own number of screws: 7 hold a keyboard's long walls, 4 a box's corners. Swapped only while it is the other's default
       const [now, was] = S.p.mode === 'box' ? [BOX_SCREWS, DEFAULTS.screws] : [DEFAULTS.screws, BOX_SCREWS];
       if (S.p.screws === was) S.p.screws = now;
     }   // a keyboard's parts sat round its keys (some under the plate, below an enclosure's floor): laid out again in a row
+    if (key === 'wired') refitLift();
     sync.forEach(f => f()); rebuild();
     if (key === 'wired' && hasSetup()) reseat();                                  // the controller and jack move onto (or off) the PCB
   };
@@ -105,6 +107,7 @@ function choose(v: string, seat = true) {
   Object.assign(S.p, Object.fromEntries(Object.keys(BODY[S.p.preset] ?? {}).map(k => [k, DEFAULTS[k as keyof Params]])));
   Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [] });   // keys moved or removed by hand belong to the old keys
   if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // the count controls show the board's own
+  refitLift();
   S.reframe = true;
   sync.forEach(f => f()); rebuild();
   if (seat && hasSetup()) reseat();   // the power parts already in move to the new board's seats; none come in before the Parts step
@@ -118,6 +121,7 @@ const counts = ({ cols, rows, thumbs }: Partial<Params>) => ({ cols, rows, thumb
 function unlock() {
   const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS;
   S.p = fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], gone: [], splay: 0, thumb, thumbX, thumbY, thumbRot });
+  refitLift();
 }
 if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // a link from before the counts followed the board
 $('#relock').onclick = () => choose(S.p.from);
@@ -132,11 +136,53 @@ $('#handOpen').onclick = () => measureHand(S.p.thumb.length ? S.p : { ...S.p, th
 $('#thumbForget').onclick = () => { const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS; Object.assign(S.p, { thumb, thumbX, thumbY, thumbRot }); sync.forEach(f => f()); rebuild(); };
 sync.push(() => { preset.value = S.p.preset; document.body.classList.toggle('one', whole()); });   // a one-piece board: the left-hand buttons and boxes go away (index.html)
 
+// held case height (lift): keeps the plate off the floor while parts move; changing the board's own tilt/bowl/plate/preset refits it
+const REFIT = new Set<keyof Params>(['tent', 'tilt', 'bowl', 'dish', 'plate', 'hinge']);
+const liftHold = $<HTMLInputElement>('#liftHold'), liftNote = $('#liftNote'), liftFit = $<HTMLButtonElement>('#liftFit');
+const roundUp = (v: number) => Math.ceil(v * 100) / 100;
+const needOf = (r = S.last) => {
+  if (!r || r.need === undefined) return undefined;
+  return r.left?.need !== undefined && r.left.need > r.need ? { need: r.left.need, by: r.left.needBy } : { need: r.need, by: r.needBy };
+};
+let refit = false;
+function refitLift() { if (S.p.lift > 0 || refit) { refit = true; S.p.lift = 0; } }
+function showLift() {
+  const held = S.p.mode !== 'box' && (S.p.lift > 0 || refit), n = needOf();
+  liftHold.checked = held;
+  liftHold.disabled = !n;
+  const low = S.p.mode !== 'box' && S.p.lift > 0 && !!n && S.p.lift < n.need - 0.02;
+  const high = S.p.mode !== 'box' && S.p.lift > 0 && !!n && S.p.lift > n.need + 0.05;
+  liftNote.textContent = low ? `The case is ${Math.max(0.1, +(n!.need - S.p.lift).toFixed(1))} mm taller than the height you kept, to make room for ${n!.by || 'the parts'}.` : '';
+  liftNote.hidden = !low;
+  liftFit.hidden = !low && !high;
+}
+liftHold.onchange = () => {
+  refit = false;
+  if (liftHold.checked) { const cur = Math.max(S.last?.plate?.[14] ?? 0, S.last?.left?.plate?.[14] ?? 0); S.p.lift = cur > 0 ? roundUp(cur) : 0; }
+  else S.p.lift = 0;
+  sync.forEach(f => f()); rebuild();
+};
+liftFit.onclick = () => {
+  const n = needOf();
+  if (!n) return;
+  refit = false; S.p.lift = roundUp(n.need);
+  sync.forEach(f => f()); rebuild();
+};
+sync.push(showLift);
+onBuilt.push(r => {
+  if (refit && !document.body.classList.contains('building')) {
+    refit = false;
+    const n = needOf(r);
+    if (n && S.p.mode !== 'box') { S.p.lift = roundUp(n.need); syncLink(); }
+  }
+  showLift();
+});
+
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
 const set = (k: keyof Params, v: number) => { if (lockable() && HAND.includes(k)) unlock(); if (k === 'cols' || k === 'rows' || k === 'thumbs') { S.p.edits = []; S.p.gone = []; }   // the keys are counted anew: a hand move or removal would land on another key
-  (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); sync.forEach(f => f()); rebuild(); };
+  (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); if (REFIT.has(k)) refitLift(); sync.forEach(f => f()); rebuild(); };
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
 const OPEN = new Set(['Your hand (mm)', 'Keys', 'Case and bottom', 'Enclosure']);
@@ -197,6 +243,7 @@ for (const s of SLIDERS) {
   fold.append(row);
 }
 folds['Case and bottom'].querySelector('summary')!.after($('#screwBox'));
+folds['Shape (degrees)'].append(Object.assign(document.createElement('p'), { textContent: 'Below 0 arches the keys up.' }));
 sync.push(...notes);
 sync.push(() => { if (S.p.mode !== 'box') limiter.postMessage({ n: ++asked, p: S.p }); });                                                 // after the sliders: a fold whose every slider is off says so
 // why some sliders are off: a board's keys sit where the board has them
@@ -244,11 +291,12 @@ sync.forEach(f => f());
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
 onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
-$('#reset').onclick = () => { S.p = { ...DEFAULTS, mode: S.p.mode }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts) stays: switching that is Make's, with its own ask
+$('#reset').onclick = () => { refit = false; S.p = { ...DEFAULTS, mode: S.p.mode }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts) stays: switching that is Make's, with its own ask
 // undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
 function back() {
   const was = undo();
   if (!was) return;
+  refit = false;
   const o = JSON.parse(was), now = JSON.parse(decodeURIComponent(location.hash.slice(1)));
   if (JSON.stringify(o.parts) !== JSON.stringify(now.parts)) { location.hash = encodeURIComponent(was); location.reload(); return; }
   S.p = fromLink(o); S.reframe = S.p.preset !== now.preset; sync.forEach(f => f()); rebuild();
