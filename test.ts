@@ -15,7 +15,7 @@ import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
 import { SOCKET_NAMES, bitsOf, covers, socketByShape, headersOf, holesOf, lowFaces, wants, withoutSolids, type Solid } from './src/kind.ts';
-import { limits } from './src/limits.ts';
+import { limits, stopAt } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { matrix, qmkInfo } from './src/wiring.ts';
@@ -1560,6 +1560,42 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const safeIn: Params = { ...pastPos, inner: 0, tent: 38 };
   const limSafeIn = await limits(m, safeIn, () => false);
   assert.ok(limSafeIn && limSafeIn.inner && limSafeIn.inner.hi < 4 && limSafeIn.inner.high?.includes('upright'), `inner limit failed: ${JSON.stringify(limSafeIn?.inner)}`);
+  // stopAt(): direct layout check for every limited control (sliders, counts, tent/tilt, unlock, gone, already-broken)
+  {
+    const [tt, ttw] = stopAt(DEFAULTS, 'thumbTilt', -25);
+    assert.equal(tt, -13, `stopAt thumbTilt: got ${tt}`);
+    assert.match(ttw ?? '', /cap would hit/);
+    const [pi, piw] = stopAt(DEFAULTS, 'pitch', 17);
+    assert.equal(pi, 17.95, `stopAt pitch: got ${pi}`);
+    assert.match(piw ?? '', /cap would hit/);
+    const b8: Params = { ...DEFAULTS, cols: 8, rows: 4, thumbs: 3, splay: 4, tent: 35, bowl: 0, dish: -12 };
+    const [bw, bww] = stopAt(b8, 'bowl', -25);
+    assert.equal(bw, -17, `stopAt 8x4 bowl: got ${bw}`);
+    assert.match(bww ?? '', /tip past upright/);
+    const [cc, ccw] = stopAt(safeNeg, 'cols', 8);
+    assert.equal(cc, 6); assert.match(ccw ?? '', /tip past upright/);
+    const [ct, ctw] = stopAt(safeNeg, 'tent', 40);
+    assert.equal(ct, limSafeNeg.tent!.hi); assert.match(ctw ?? '', /tip past upright/);
+    const [ci, ciw] = stopAt(safeIn, 'inner', 4);
+    assert.equal(ci, limSafeIn.inner!.hi); assert.match(ciw ?? '', /tip past upright/);
+    // preset unlock check (slider and count)
+    const lsSteep: Params = { ...BOARD, preset: 'lets_split/rev2', tent: 36, bowl: -25, dish: -12, splay: 0 };
+    const [lsSplay, lsSplayW] = stopAt(lsSteep, 'splay', 15);
+    assert.equal(lsSplay, 4.5); assert.match(lsSplayW ?? '', /tip past upright/);
+    const corneSteep: Params = { ...BOARD, preset: 'crkbd/rev1', tent: 40, bowl: 25, dish: 12 };
+    const [cCols, cColsW] = stopAt(corneSteep, 'cols', 8);
+    assert.equal(cCols, 6); assert.ok(cColsW);
+    // already-broken design moves freely
+    assert.deepEqual(stopAt(pastNeg, 'tent', 30), [30]);
+    assert.deepEqual(stopAt(pastNeg, 'cols', 6), [6]);
+    assert.deepEqual(stopAt(pastNeg, 'bowl', -10), [-10]);
+    // gone keys are left out without manifold, so stopAt judges the keys the person actually gets
+    const gBase: Params = { ...DEFAULTS, cols: 6, rows: 4, thumbs: 3, splay: 4, tent: 25, bowl: -25, dish: -12, gone: [0] };
+    assert.equal(layout(undefined, gBase).length, layout(undefined, { ...gBase, gone: [] }).length - 1);
+    const [gt, gtw] = stopAt(gBase, 'tent', 40);
+    assert.ok(gt < 40 && !broken(layout(undefined, { ...gBase, tent: gt }), settle({ ...gBase, tent: gt })), `stopAt with gone failed: gt=${gt}`);
+    assert.match(gtw ?? '', /tip past upright/);
+  }
   release(from);
   console.log('ok  cols 8, thumbRows 2-3, Let\'s Split + 3 thumbs, Corne fitted + inner 2, matrix/QMK/ZMK'); }
 console.log('all checks passed');

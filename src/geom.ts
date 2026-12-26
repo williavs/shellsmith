@@ -185,30 +185,35 @@ function laidAll(m: ManifoldToplevel | undefined, given: Params): Key[] {
  *  no hole or notch. If removing the whole set leaves no finger key or splits the kept keys' region into more pieces than the full board,
  *  put back keys from the end of `gone` until it holds together. */
 function prune(m: ManifoldToplevel | undefined, all: Key[], given: Params): { keys: Key[]; tiles: Key[] } {
-  if (onPcb(given) || !given.gone.length || !m) return { keys: all, tiles: all };
+  if (onPcb(given) || !given.gone.length) return { keys: all, tiles: all };
   const p = settle(given), n = all.length, order = [...new Set(given.gone)].filter(i => Number.isInteger(i) && i >= 0 && i < n);
   if (!order.length) return { keys: all, tiles: all };
-  const from = mark(), drop = new Set(order), blanks = new Set<number>(), allIds = all.map((_, i) => i);
-  try {
-    const sq = all.map(k => m.CrossSection.square([(k.w ?? 1) * p.pitch, (k.h ?? 1) * p.pitch], true).rotate(k.r).translate([k.x, k.y]));
-    const sa = (r: [number, number][]) => r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0);
-    const region = (ids: number[]) => {
-      // outer contours have positive signed area (CCW in manifold); unioning only those fills every hole inside the 24 mm closing
-      const outer = (m.CrossSection.union(ids.map(i => sq[i])).offset(24, 'Round').offset(-24, 'Round').toPolygons() as [number, number][][]).filter(r => sa(r) > 0);
-      return m.CrossSection.union(outer.map(r => new m.CrossSection([r], 'Positive')));
-    };
-    const base = region(allIds).decompose().length;
-    let reg: CrossSection | undefined;
-    while (order.length) {
-      const kept = allIds.filter(i => !drop.has(i));
-      if (kept.some(i => !all[i].thumb)) {
-        reg = region(kept);
-        if (reg.decompose().length <= base) break;
+  const drop = new Set(order), blanks = new Set<number>(), allIds = all.map((_, i) => i);
+  if (m) {
+    const from = mark();
+    try {
+      const sq = all.map(k => m.CrossSection.square([(k.w ?? 1) * p.pitch, (k.h ?? 1) * p.pitch], true).rotate(k.r).translate([k.x, k.y]));
+      const sa = (r: [number, number][]) => r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0);
+      const region = (ids: number[]) => {
+        // outer contours have positive signed area (CCW in manifold); unioning only those fills every hole inside the 24 mm closing
+        const outer = (m.CrossSection.union(ids.map(i => sq[i])).offset(24, 'Round').offset(-24, 'Round').toPolygons() as [number, number][][]).filter(r => sa(r) > 0);
+        return m.CrossSection.union(outer.map(r => new m.CrossSection([r], 'Positive')));
+      };
+      const base = region(allIds).decompose().length;
+      let reg: CrossSection | undefined;
+      while (order.length) {
+        const kept = allIds.filter(i => !drop.has(i));
+        if (kept.some(i => !all[i].thumb)) {
+          reg = region(kept);
+          if (reg.decompose().length <= base) break;
+        }
+        drop.delete(order.pop()!); reg = undefined;
       }
-      drop.delete(order.pop()!); reg = undefined;
-    }
-    if (reg) for (const i of drop) if (sq[i].intersect(reg).area() >= 0.5 * sq[i].area()) blanks.add(i);
-  } finally { release(from); }
+      if (reg) for (const i of drop) if (sq[i].intersect(reg).area() >= 0.5 * sq[i].area()) blanks.add(i);
+    } finally { release(from); }
+  } else {
+    while (order.length && !allIds.some(i => !drop.has(i) && !all[i].thumb)) drop.delete(order.pop()!);
+  }
   const relink = (pick: (i: number) => boolean, bridge = false) => {
     const list = all.filter((_, i) => pick(i)), to = new Map(list.map((k, j) => [k.id, j]));
     const up = (i?: number) => { while (i !== undefined && !to.has(i)) i = all[i].up; return i === undefined ? undefined : to.get(i); };
@@ -349,34 +354,42 @@ function laid(_m: ManifoldToplevel | undefined, given: Params): Key[] {
     const isThumb = ks.map(([, y, , , flagged]) => !!flagged || y < floor - 0.45), nT = Math.max(1, isThumb.filter(Boolean).length);
     // the thumb cluster moves and turns as one, about its own middle (Across / Up-down / Turn): how a board's angled cluster is put back
     const tx = ks.reduce((s, k, i) => s + (isThumb[i] ? k[0] : 0), 0) / nT * p.pitch, ty = ks.reduce((s, k, i) => s + (isThumb[i] ? k[1] : 0), 0) / nT * p.pitch;
-    const put = (out: number[], down = 0) => ks.map(([x, y, w, h, , turn = 0, knob], i) => {
-      const thumb = isThumb[i];
+    const putOne = (i: number, out: number[], down = 0) => {
+      const [x, y, w, h, , turn = 0, knob] = ks[i], thumb = isThumb[i];
       return framed(thumb ? chain(move(tx + p.thumbX, ty + p.thumbY - down, 0), rz(p.thumbRot), move(x * p.pitch - tx, y * p.pitch - ty, 0), rz(turn)) : chain(move(cx * p.pitch + out[colOf[i]], cy * p.pitch, 0), bend(-p.dish * (x - cx), ry, d => move(d, 0, 0), x - cx, p.dish), bend(p.bowl * (y - cy), rx, d => move(0, d, 0), y - cy, p.bowl), rz(turn)), thumb ? p.thumbRot + turn : turn,
         { w, h, ...(knob ? { knob: true } : {}), ...(thumb ? { thumb } : links[i]) });
-    });
+    };
+    const put = (out: number[], down = 0) => ks.map((_, i) => putOne(i, out, down));
     // a bowl or dish turns each column on arcs of its own, and a staggered neighbour's close their cap tops together (a Glove80's to 17.6 mm
     // apart, under its 18 mm caps): each column steps out from the middle one, as the fitted layout's do, until its caps clear the one before
     const out = colX.map(() => 0), convex = p.bowl < -0.5 || p.dish < -0.5;
     if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) {
       const order = colX.map((_, c) => c).filter(c => ks.some((_, i) => colOf[i] === c && !isThumb[i])).sort((a, b) => colX[a] - colX[b]), mid = order.reduce((a, c) => Math.abs(colX[c] - cx) < Math.abs(colX[a] - cx) ? c : a);
-      const capsIn = (keys: Key[], c: number) => keys.flatMap((k, i) => colOf[i] === c && !isThumb[i] ? [capOf(k, p)] : []);
-      const bodiesIn = (keys: Key[], c: number) => keys.flatMap((k, i) => colOf[i] === c && !isThumb[i] ? [bodyOf(k, p)] : []);
+      const colIds = colX.map((_, c) => ks.flatMap((_, i) => colOf[i] === c && !isThumb[i] ? [i] : []));
+      const colCaps = (c: number) => colIds[c].map(i => capOf(putOne(i, out), p));
+      const colBodies = (c: number) => colIds[c].map(i => bodyOf(putOne(i, out), p));
+      const doneCaps: Box[][] = [], doneBodies: Box[][] = [];
+      for (const c of order) { doneCaps[c] = colCaps(c); if (convex) doneBodies[c] = colBodies(c); }
       for (const dir of [-1, 1]) for (let o = order.indexOf(mid) + dir; o >= 0 && o < order.length; o += dir) {
         const c = order[o], placed = order.slice(dir < 0 ? o + 1 : 0, dir < 0 ? undefined : o);   // the middle and every column out to this one (a wide key reaches past its neighbour)
         out[c] = out[order[o - dir]];
-        const hit = (keys: Key[]) => capsIn(keys, c).some(a => placed.some(d => capsIn(keys, d).some(b => overlap(a, b))))
-          || convex && bodiesIn(keys, c).some(a => placed.some(d => bodiesIn(keys, d).some(b => overlap(a, b))));
-        for (let keys = put(out); hit(keys); keys = put(out)) out[c] += dir * 0.25;
+        for (;;) {
+          const cs = colCaps(c), bs = convex ? colBodies(c) : undefined;
+          if (!cs.some(a => placed.some(d => doneCaps[d].some(b => overlap(a, b)))) && !(bs && bs.some(a => placed.some(d => doneBodies[d].some(b => overlap(a, b)))))) {
+            doneCaps[c] = cs; if (bs) doneBodies[c] = bs; break;
+          }
+          out[c] += dir * 0.25;
+        }
       }
     }
     // the thumbs stay flat under bowled fingers, so they step down, as the fitted layout's do, until nothing of theirs is in the fingers' way
     let down = 0;
     const own = (keys: Key[], t: boolean) => keys.filter((_, i) => isThumb[i] === t);
     if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) {
-      const k0 = put(out, 0), fKeys = own(k0, false), t0 = own(k0, true);
+      const k0 = put(out, 0), fKeys = own(k0, false), t0 = own(k0, true), thumbIds = ks.flatMap((_, i) => isThumb[i] ? [i] : []);
       if (t0.length && !broken(fKeys, p) && !broken(t0, p)) {
         const fBoxes = boxesOf(fKeys, p);
-        while (down < 30 && pairHit(fBoxes, boxesOf(own(put(out, down), true), p))) down += 0.25;
+        while (down < 30 && pairHit(fBoxes, boxesOf(thumbIds.map(i => putOne(i, out, down)), p))) down += 0.25;
       }
     }
     const base = put(out, down);
@@ -457,49 +470,35 @@ export const boxIn = (m: number[], w: number, h: number, lo: number, hi: number)
   return { c: [m[8] * z + m[12], m[9] * z + m[13], m[10] * z + m[14]], u: [[m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]], e: [w / 2, h / 2, (hi - lo) / 2] };
 };
 const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function sepAxis(a0: number[], a1: number[], a2: number[], ae: number[], b0: number[], b1: number[], b2: number[], be: number[], dx: number, dy: number, dz: number, by: number, nx: number, ny: number, nz: number) {
+  const len = Math.hypot(nx, ny, nz);
+  if (len < 1e-6) return false;                                           // parallel edges: a face axis covers it
+  const ra = (ae[0] * Math.abs(a0[0] * nx + a0[1] * ny + a0[2] * nz) + ae[1] * Math.abs(a1[0] * nx + a1[1] * ny + a1[2] * nz) + ae[2] * Math.abs(a2[0] * nx + a2[1] * ny + a2[2] * nz)) / len;
+  const rb = (be[0] * Math.abs(b0[0] * nx + b0[1] * ny + b0[2] * nz) + be[1] * Math.abs(b1[0] * nx + b1[1] * ny + b1[2] * nz) + be[2] * Math.abs(b2[0] * nx + b2[1] * ny + b2[2] * nz)) / len;
+  return Math.abs(dx * nx + dy * ny + dz * nz) / len > ra + rb - by;
+}
 /** Do two boxes overlap by more than `by` (mm)? The separating axis test: their 3 + 3 faces and 9 edge pairs. */
 export function overlap(a: Box, b: Box, by = 0.1) {
   const dx = b.c[0] - a.c[0], dy = b.c[1] - a.c[1], dz = b.c[2] - a.c[2];
-  const ae0 = a.e[0], ae1 = a.e[1], ae2 = a.e[2], be0 = b.e[0], be1 = b.e[1], be2 = b.e[2];
-  const rSum = Math.hypot(ae0, ae1, ae2) + Math.hypot(be0, be1, be2) + 1e-6;
+  const ae = a.e, be = b.e;
+  const rSum = Math.hypot(ae[0], ae[1], ae[2]) + Math.hypot(be[0], be[1], be[2]) + Math.max(0, -by) + 1e-6;
   if (dx * dx + dy * dy + dz * dz > rSum * rSum) return false;
   const a0 = a.u[0], a1 = a.u[1], a2 = a.u[2], b0 = b.u[0], b1 = b.u[1], b2 = b.u[2];
-  const a0x = a0[0], a0y = a0[1], a0z = a0[2], a1x = a1[0], a1y = a1[1], a1z = a1[2], a2x = a2[0], a2y = a2[1], a2z = a2[2];
-  const b0x = b0[0], b0y = b0[1], b0z = b0[2], b1x = b1[0], b1y = b1[1], b1z = b1[2], b2x = b2[0], b2y = b2[1], b2z = b2[2];
-  const r00 = a0x * b0x + a0y * b0y + a0z * b0z, r01 = a0x * b1x + a0y * b1y + a0z * b1z, r02 = a0x * b2x + a0y * b2y + a0z * b2z;
-  const r10 = a1x * b0x + a1y * b0y + a1z * b0z, r11 = a1x * b1x + a1y * b1y + a1z * b1z, r12 = a1x * b2x + a1y * b2y + a1z * b2z;
-  const r20 = a2x * b0x + a2y * b0y + a2z * b0z, r21 = a2x * b1x + a2y * b1y + a2z * b1z, r22 = a2x * b2x + a2y * b2y + a2z * b2z;
-  const ar00 = Math.abs(r00), ar01 = Math.abs(r01), ar02 = Math.abs(r02);
-  const ar10 = Math.abs(r10), ar11 = Math.abs(r11), ar12 = Math.abs(r12);
-  const ar20 = Math.abs(r20), ar21 = Math.abs(r21), ar22 = Math.abs(r22);
-  const t0 = dx * a0x + dy * a0y + dz * a0z;
-  if (Math.abs(t0) > ae0 + be0 * ar00 + be1 * ar01 + be2 * ar02 - by) return false;
-  const t1 = dx * a1x + dy * a1y + dz * a1z;
-  if (Math.abs(t1) > ae1 + be0 * ar10 + be1 * ar11 + be2 * ar12 - by) return false;
-  const t2 = dx * a2x + dy * a2y + dz * a2z;
-  if (Math.abs(t2) > ae2 + be0 * ar20 + be1 * ar21 + be2 * ar22 - by) return false;
-  if (Math.abs(dx * b0x + dy * b0y + dz * b0z) > ae0 * ar00 + ae1 * ar10 + ae2 * ar20 + be0 - by) return false;
-  if (Math.abs(dx * b1x + dy * b1y + dz * b1z) > ae0 * ar01 + ae1 * ar11 + ae2 * ar21 + be1 - by) return false;
-  if (Math.abs(dx * b2x + dy * b2y + dz * b2z) > ae0 * ar02 + ae1 * ar12 + ae2 * ar22 + be2 - by) return false;
-  let l: number;
-  l = Math.hypot(a0y * b0z - a0z * b0y, a0z * b0x - a0x * b0z, a0x * b0y - a0y * b0x);
-  if (l >= 1e-6 && Math.abs(t2 * r10 - t1 * r20) > ae1 * ar20 + ae2 * ar10 + be1 * ar02 + be2 * ar01 - by * l) return false;
-  l = Math.hypot(a0y * b1z - a0z * b1y, a0z * b1x - a0x * b1z, a0x * b1y - a0y * b1x);
-  if (l >= 1e-6 && Math.abs(t2 * r11 - t1 * r21) > ae1 * ar21 + ae2 * ar11 + be0 * ar02 + be2 * ar00 - by * l) return false;
-  l = Math.hypot(a0y * b2z - a0z * b2y, a0z * b2x - a0x * b2z, a0x * b2y - a0y * b2x);
-  if (l >= 1e-6 && Math.abs(t2 * r12 - t1 * r22) > ae1 * ar22 + ae2 * ar12 + be0 * ar01 + be1 * ar00 - by * l) return false;
-  l = Math.hypot(a1y * b0z - a1z * b0y, a1z * b0x - a1x * b0z, a1x * b0y - a1y * b0x);
-  if (l >= 1e-6 && Math.abs(t0 * r20 - t2 * r00) > ae0 * ar20 + ae2 * ar00 + be1 * ar12 + be2 * ar11 - by * l) return false;
-  l = Math.hypot(a1y * b1z - a1z * b1y, a1z * b1x - a1x * b1z, a1x * b1y - a1y * b1x);
-  if (l >= 1e-6 && Math.abs(t0 * r21 - t2 * r01) > ae0 * ar21 + ae2 * ar01 + be0 * ar12 + be2 * ar10 - by * l) return false;
-  l = Math.hypot(a1y * b2z - a1z * b2y, a1z * b2x - a1x * b2z, a1x * b2y - a1y * b2x);
-  if (l >= 1e-6 && Math.abs(t0 * r22 - t2 * r02) > ae0 * ar22 + ae2 * ar02 + be0 * ar11 + be1 * ar10 - by * l) return false;
-  l = Math.hypot(a2y * b0z - a2z * b0y, a2z * b0x - a2x * b0z, a2x * b0y - a2y * b0x);
-  if (l >= 1e-6 && Math.abs(t1 * r00 - t0 * r10) > ae0 * ar10 + ae1 * ar00 + be1 * ar22 + be2 * ar21 - by * l) return false;
-  l = Math.hypot(a2y * b1z - a2z * b1y, a2z * b1x - a2x * b1z, a2x * b1y - a2y * b1x);
-  if (l >= 1e-6 && Math.abs(t1 * r01 - t0 * r11) > ae0 * ar11 + ae1 * ar01 + be0 * ar22 + be2 * ar20 - by * l) return false;
-  l = Math.hypot(a2y * b2z - a2z * b2y, a2z * b2x - a2x * b2z, a2x * b2y - a2y * b2x);
-  if (l >= 1e-6 && Math.abs(t1 * r02 - t0 * r12) > ae0 * ar12 + ae1 * ar02 + be0 * ar21 + be1 * ar20 - by * l) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a0[0], a0[1], a0[2])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a1[0], a1[1], a1[2])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a2[0], a2[1], a2[2])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, b0[0], b0[1], b0[2])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, b1[0], b1[1], b1[2])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, b2[0], b2[1], b2[2])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a0[1] * b0[2] - a0[2] * b0[1], a0[2] * b0[0] - a0[0] * b0[2], a0[0] * b0[1] - a0[1] * b0[0])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a0[1] * b1[2] - a0[2] * b1[1], a0[2] * b1[0] - a0[0] * b1[2], a0[0] * b1[1] - a0[1] * b1[0])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a0[1] * b2[2] - a0[2] * b2[1], a0[2] * b2[0] - a0[0] * b2[2], a0[0] * b2[1] - a0[1] * b2[0])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a1[1] * b0[2] - a1[2] * b0[1], a1[2] * b0[0] - a1[0] * b0[2], a1[0] * b0[1] - a1[1] * b0[0])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a1[1] * b1[2] - a1[2] * b1[1], a1[2] * b1[0] - a1[0] * b1[2], a1[0] * b1[1] - a1[1] * b1[0])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a1[1] * b2[2] - a1[2] * b2[1], a1[2] * b2[0] - a1[0] * b2[2], a1[0] * b2[1] - a1[1] * b2[0])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a2[1] * b0[2] - a2[2] * b0[1], a2[2] * b0[0] - a2[0] * b0[2], a2[0] * b0[1] - a2[1] * b0[0])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a2[1] * b1[2] - a2[2] * b1[1], a2[2] * b1[0] - a2[0] * b1[2], a2[0] * b1[1] - a2[1] * b1[0])) return false;
+  if (sepAxis(a0, a1, a2, ae, b0, b1, b2, be, dx, dy, dz, by, a2[1] * b2[2] - a2[2] * b2[1], a2[2] * b2[0] - a2[0] * b2[2], a2[0] * b2[1] - a2[1] * b2[0])) return false;
   return true;
 }
 
