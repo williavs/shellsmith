@@ -54,6 +54,7 @@ export const DEFAULTS = {
   gone: [] as number[],                                 // keys removed on the model: indices in the layout before removal (same numbering as edits)
   from: '',                                             // the board a fitted layout was started from (main.ts unlock), for its way back
   hinge: 0, tentLo: 14, tentHi: 22, tentSteps: 3,       // the hinged tenting base and its stand's steps, degrees (under ~14 the stand lies too flat for three seats: hinge.ts)
+  soft: 0,                                              // how far the case flows out past the keys (mm): a smooth outline, a rolled top edge, walls that flare up from a narrower foot; 0 = plain
   lift: 0,                                              // 0 = automatic height; above 0 = hold the plate origin this many mm off the floor
 };
 export type Params = typeof DEFAULTS;
@@ -72,7 +73,7 @@ export const SLIDERS: (string | [Num, string, number, number, number])[] = [
   'Key plate',
   ['plate', 'Thickness', 2, 6, 0.2], ['rim', 'Well depth', 0, 10, 0.5], ['gap', 'Key to wall', 0.5, 5, 0.25],
   'Case and bottom',
-  ['wall', 'Wall', 1.6, 4, 0.2], ['floor', 'Bottom plate', 1.2, 4, 0.2], ['lip', 'Lip height', 0, 6, 0.5], ['fit', 'Lip slack', 0.1, 0.6, 0.05], ['cradle', 'Part seats', 0, 1, 1], ['screws', 'Screws', 0, 8, 1], ['insert', 'Heat-set inserts', 0, 1, 1], ['grill', 'Grill holes', 1.2, 5, 0.2], ['clips', 'Wire clips', 0, 8, 1],
+  ['soft', 'Flow', 0, 12, 1], ['wall', 'Wall', 1.6, 4, 0.2], ['floor', 'Bottom plate', 1.2, 4, 0.2], ['lip', 'Lip height', 0, 6, 0.5], ['fit', 'Lip slack', 0.1, 0.6, 0.05], ['cradle', 'Part seats', 0, 1, 1], ['screws', 'Screws', 0, 8, 1], ['insert', 'Heat-set inserts', 0, 1, 1], ['grill', 'Grill holes', 1.2, 5, 0.2], ['clips', 'Wire clips', 0, 8, 1],
   'Wrist rest',
   ['rest', 'Depth', 20, 100, 10], ['restDrop', 'Under the caps', 0, 8, 0.5],
   'Enclosure',
@@ -1049,7 +1050,15 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // close wider until a detached cluster joins the rest. Closing can shut an inlet's narrow mouth and leave its wide inside as a hole in
   // the outline (Draculad, between its thumbs and the grid): a hole there gets no skin, deck or wall, so it is filled, and decked
   const filled = (c: CrossSection) => new CrossSection((c.toPolygons() as [number, number][][]).filter(r => r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0) > 0), 'Positive');
+  // a soft case: the fingers and the thumbs each wrapped in one clean line, the notch between them drawn as a wide sweep, and the whole let out
+  // by `soft`, so every corner is a round one. The foot stays `tuck` inside it; the wall between is carved by one swept cutter below (flare)
+  const soft = p.soft, tuck = soft * 0.6, SWEEP = 30;
+  const wrapped = (thumb: boolean) => tiles.flatMap((k, i) => !!k.thumb === thumb ? [...tops[i], ...bots[i]].map(([x, y]): [number, number] => [x, y]) : []);
   const close = (need: CrossSection) => {
+    if (soft) {
+      const o = CrossSection.union([need.offset(p.wall, 'Round'), roofW, ...[true, false].map(t => tiles.some(k => !!k.thumb === t) ? CrossSection.hull([wrapped(t)]) : new CrossSection([]))]);
+      return filled(o.offset(SWEEP, 'Round', 2, 128).offset(soft - SWEEP, 'Round', 2, 128)).simplify(0.02).offset(-tuck - p.wall, 'Round', 2, 64);
+    }
     for (const r of [CLOSE, 10, 16]) { const c = need.offset(r, 'Round').offset(-r, 'Round'); if (c.decompose().length === 1) return filled(c); }
     return filled(need.offset(24, 'Round').offset(-24, 'Round'));
   };
@@ -1080,12 +1089,13 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const out = spots.filter(eared);
   const ears = CrossSection.union(out.map(at => ear(at).offset(p.wall + 1, 'Round')));
   let innerW = close(CrossSection.union([need, ...out.map(ear)]));
+  const reachOut = soft ? tuck + p.wall : p.wall;
   // the deck: only where the outline runs past the roof (round parts, across notches). It sits at the rim's level, raised if need be so
   // its underside clears the bottom plate's lip at its own lowest point
   // crumbs of deck under 1.6 mm wide (the closing rounds the roof's inside corners) are dropped, outline and all: each one stood a fin of wall up to deck level
   const level0 = tiles.every(k => Math.abs(k.m[14]) < 1e-6 && k.m[10] > 0.999999);
   // drop sub-1e-3 mm² subtraction crumbs before eroding: a ~1e-7 mm² crumb in gapsW makes Clipper2 offset(-0.8) return empty and drop real deck bridges
-  const gapsW = innerW.offset(p.wall, 'Round').subtract(roofW), deckW = CrossSection.union([...gapsW.decompose().filter(c => c.area() > 1e-3).map(c => c.offset(-0.8).offset(0.8)), gapsW.intersect(ears)]);
+  const gapsW = innerW.offset(reachOut, 'Round', 2, 96).subtract(roofW), deckW = CrossSection.union([...gapsW.decompose().filter(c => c.area() > 1e-3).map(c => c.offset(-0.8).offset(0.8)), gapsW.intersect(ears)]);
   // a slit or pinhole THROUGH the plate (between tiles that stop just short of each other) is an interior hole of roof + deck, never
   // a bay on the perimeter. Filling holes closes every pinhole (including zero-width slits) in outerW so outerW.offset(-p.wall) cannot
   // grow a pillar in the cavity; holes over 0.02 mm² are bridged with skin, and roofM excludes them from deck and ring's wall collar
@@ -1094,13 +1104,46 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     ? under(c.offset(0.05), 0).subtract(under(c.offset(0.05), -TOP))                               // every key in one plane: a piece of that plate
     : Manifold.hull([skin.intersect(tall(c.offset(1.2)))]).intersect(tall(c.offset(0.05))));      // ponytail: in a bowl, the hull of the skin either side. Its edges can ramp; patch per tile pair if a bowled board shows it
   const roofM = holesW.isEmpty() ? roofW : roofW.add(holesW.offset(0.05));
-  innerW = innerW.intersect(outerW.offset(-p.wall, 'Round'));
+  innerW = innerW.intersect(outerW.offset(-reachOut, 'Round'));
   if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
   const low = Math.min(...deckW.toPolygons().flat().map(([x, y]) => (at - TOP - n[0] * x - n[1] * y) / n[2]));
   const level = Math.max(p.rim, (p.lip + 1.5 - low) * n[2]);
   // into the wall beside it by 0.4 (the wall stands that high there anyway): a deck cut off at the wall's face only touches it, and whether
   // a touch joins is the arithmetic's luck (a light's pod behind the keys came off when an ear 15 mm away moved the numbers)
-  const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(roofM.subtract(deckW.offset(0.4, 'Round'))));
+  // a soft case's top: one smooth surface over the key plate, a parabola fitted through the fingers' plate corners (a bowl's arcs are near enough
+  // one) and a plane through the thumbs', melted into each other by distance, and lifted to clear them all by the well depth
+  const topOf = () => {
+    const rim = Math.max(p.rim, 1), solve = (A: number[][], b: number[]) => { const k = b.length; for (let i = 0; i < k; i++) { let q = i; for (let r = i; r < k; r++) if (Math.abs(A[r][i]) > Math.abs(A[q][i])) q = r; [A[i], A[q]] = [A[q], A[i]]; [b[i], b[q]] = [b[q], b[i]]; for (let r = 0; r < k; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let c = i; c < k; c++) A[r][c] -= f * A[i][c]; b[r] -= f * b[i]; } } return b.map((v, i) => v / A[i][i]); };
+    const fits = [false, true].flatMap(thumb => {
+      const ks = keys.filter(k => !!k.thumb === thumb); if (!ks.length) return [];
+      const at3 = ks.flatMap(k => { const [w, h] = cap(k, 1.6), M = mul(plate, k.m); return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => pt(M, a * w / 2, b * h / 2, 0)); });
+      const cx = at3.reduce((t, v) => t + v[0], 0) / at3.length, cy = at3.reduce((t, v) => t + v[1], 0) / at3.length, S = 40;
+      const row = (x: number, y: number) => { const u = (x - cx) / S, v = (y - cy) / S; return thumb ? [1, u, v] : [1, u, v, u * u, u * v, v * v]; }, k = thumb ? 3 : 6;
+      const A = Array.from({ length: k }, () => Array(k).fill(0) as number[]), b = Array(k).fill(0) as number[];
+      for (const v of at3) { const r = row(v[0], v[1]); for (let i = 0; i < k; i++) { b[i] += r[i] * v[2]; for (let j = 0; j < k; j++) A[i][j] += r[i] * r[j]; } }
+      for (let i = 0; i < k; i++) A[i][i] += 1e-6;
+      const c = solve(A, b), f = (x: number, y: number) => row(x, y).reduce((t, r, i) => t + r * c[i], 0), up = Math.max(0, ...at3.map(v => v[2] - f(v[0], v[1])));
+      return [{ f: (x: number, y: number) => f(x, y) + up, ks: ks.map(q => pt(mul(plate, q.m), 0, 0, 0)) }];
+    });
+    const lean = rim / n[2];
+    return (x: number, y: number) => {
+      const d = fits.map(t => Math.min(...t.ks.map(v => Math.hypot(v[0] - x, v[1] - y)))), lo = Math.min(...d), w = d.map(v => Math.exp((lo - v) / 9)), sum = w.reduce((a, b) => a + b);
+      return Math.max(p.lip + 3.5, fits.reduce((t, q, i) => t + q.f(x, y) * w[i], 0) / sum + lean);
+    };
+  };
+  const topAt = soft ? topOf() : () => 0;
+  // everything under that surface, let down by `by`: a 3 mm height grid over the outline, closed far below
+  const underTopAt = (by: number) => {
+    const bb = outerW.bounds(), G = 2, x0 = bb.min[0] - 2 * G, y0 = bb.min[1] - 2 * G, nx = Math.ceil((bb.max[0] - x0) / G) + 3, ny = Math.ceil((bb.max[1] - y0) / G) + 3, V: number[] = [], T: number[] = [], id = (i: number, j: number, lo: number) => (j * nx + i) * 2 + lo;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = x0 + i * G, y = y0 + j * G; V.push(x, y, topAt(x, y) - by, x, y, -BIG); }
+    for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) { const [a, b, c, d] = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]]; T.push(id(a[0], a[1], 0), id(b[0], b[1], 0), id(c[0], c[1], 0), id(a[0], a[1], 0), id(c[0], c[1], 0), id(d[0], d[1], 0), id(a[0], a[1], 1), id(c[0], c[1], 1), id(b[0], b[1], 1), id(a[0], a[1], 1), id(d[0], d[1], 1), id(c[0], c[1], 1)); }
+    const side = (p: [number, number], q: [number, number]) => T.push(id(...p, 1), id(...q, 1), id(...q, 0), id(...p, 1), id(...q, 0), id(...p, 0));
+    for (let i = 0; i + 1 < nx; i++) { side([i, 0], [i + 1, 0]); side([i + 1, ny - 1], [i, ny - 1]); }
+    for (let j = 0; j + 1 < ny; j++) { side([nx - 1, j], [nx - 1, j + 1]); side([0, j + 1], [0, j]); }
+    return new Manifold(new m.Mesh({ numProp: 3, vertProperties: new Float32Array(V), triVerts: new Uint32Array(T) }));
+  };
+  const pocket = soft ? CrossSection.union(keys.map(k => W(box(k, cap(k, 1.6), 0, 1)).project())).offset(3, 'Round').offset(-3, 'Round').offset(-0.8, 'Round').offset(0.8, 'Round', 2, 32) : undefined;
+  const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(pocket ? pocket : roofM.subtract(deckW.offset(0.4, 'Round'))));
   // the wall under the skin's edge. Its top FOLLOWS THE SKIN; it only rises to the deck beside a deck, or to the rim when one is asked for
   const beside = deckW.offset(p.wall + 0.2, 'Round');
   const crown = Manifold.union([underTop, under(beside, level), ...(p.rim > 0 ? [under(outerW, p.rim)] : [])]);
@@ -1131,7 +1174,13 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     if (top <= 0 || faceUp(q.port) || q.stem !== undefined || grownW[i].subtract(underSkin).volume() < 0.05 * grownW[i].volume()) return [];
     return [{ shell: W(plan.offset(p.wall, 'Round').extrude(top + p.wall + TOP).translate([0, 0, -TOP])), room: W(plan.extrude(top + BIG).translate([0, 0, -BIG])) }];
   });
-  const walls = Manifold.union([deck, skin, ring, ...mends, ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
+  // soft: the block under the surface, hollowed a plate's thickness below it and, round the keys, below the skin; the pocket opens down to the skin
+  const softShell = () => {
+    const K = pocket!.offset(p.wall, 'Round'), low = underTopAt(TOP), notK = innerW.subtract(K.intersect(roofW));
+    const hollow = Manifold.union([low.intersect(tall(notK)), underSkin.intersect(tall(innerW.intersect(K)))]);
+    return underTopAt(0).intersect(tall(outerW)).subtract(hollow).subtract(tall(pocket!).subtract(underTop)).add(skin.intersect(tall(K)));
+  };
+  const walls = Manifold.union([...(soft ? [softShell()] : [deck, skin, ring, ...mends]), ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
   // a short-plunger button whose body cavity leaves under 0.8 mm of deck roof (like a 5 mm tactile switch, whose grown body top lands on z = 0)
   // breaks cleanly through the deck top (to level + 1) instead of leaving a zero-thickness or unprintable skin
   const button = (q: Part) => q.stem !== undefined && q.matrix[10] > 0.999;
@@ -1142,7 +1191,31 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     if (bb.max[2] + CLEAR <= level - 0.8 || extra <= 0 || bb.min[2] - CLEAR >= level) return gw;
     return W(b.minkowskiSum(Manifold.cube([2 * CLEAR, 2 * CLEAR, 2 * CLEAR + extra]).translate([-CLEAR, -CLEAR, -CLEAR])).add(s.minkowskiSum(Manifold.cube(2 * CLEAR, true))));
   });
-  const cut = Manifold.union([walls, ...fixings.map(f => f.boss)]).subtract(Manifold.union([
+  // the flare: one closed tube swept round the outline, sheared to the top's own plane. Its section rolls the top edge over, leaves a band,
+  // then draws the wall in to the foot
+  const flare = () => {
+    // the outline's long runs in 3 mm steps, so the edge follows a curved top
+    const ring = (outerW.simplify(0.02).toPolygons()[0] as [number, number][]).flatMap((a, i, r): [number, number][] => { const b = r[(i + 1) % r.length], k = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3)); return Array.from({ length: k }, (_, j) => [a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]); }), N = ring.length, roll = Math.min(soft * 0.6, 5), pos: number[] = [], tri: number[] = [];
+    const STEPS = 8, prof = (h: number): [number, number][] => {                     // [in from the outline, down from the top]
+      const o: [number, number][] = [[-3, -9], [roll, -9]], band = Math.min(1.5, h * 0.1), run = Math.max(0.1, h - roll - band);
+      for (let i = 0; i <= STEPS; i++) { const a = i / STEPS * Math.PI / 2; o.push([roll * (1 - Math.sin(a)), roll * (1 - Math.cos(a)) + 0.05]); }
+      for (let i = 0; i <= STEPS; i++) { const f = i / STEPS; o.push([tuck * Math.sin(f * Math.PI / 2), roll + band + run * f]); }
+      o.push([tuck, h + 20], [-3, h + 20]);
+      return o;
+    };
+    let K = 0;
+    ring.forEach((b, i) => {
+      const a = ring[(i + N - 1) % N], c = ring[(i + 1) % N], u = [b[0] - a[0], b[1] - a[1]], v = [c[0] - b[0], c[1] - b[1]], lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]);
+      const nx = -(u[1] / lu + v[1] / lv), ny = u[0] / lu + v[0] / lv, k = 2 / (nx * nx + ny * ny), h = topAt(b[0], b[1]), P = prof(h);
+      K = P.length;
+      for (const [d, z] of P) { const x = b[0] + nx * k * d, y = b[1] + ny * k * d; pos.push(x, y, topAt(x, y) - z); }
+    });
+    for (let i = 0; i < N; i++) for (let j = 0; j < K; j++) { const a = i * K + j, b = ((i + 1) % N) * K + j, c = ((i + 1) % N) * K + (j + 1) % K, d = i * K + (j + 1) % K; tri.push(a, c, b, a, d, c); }
+    const mk = (t: number[]) => new Manifold(new m.Mesh({ numProp: 3, vertProperties: new Float32Array(pos), triVerts: new Uint32Array(t) }));
+    const tube = mk(tri);
+    return tube.volume() > 0 ? tube : mk(tri.flatMap((_, i) => i % 3 ? [] : [tri[i], tri[i + 2], tri[i + 1]]));
+  };
+  const cut = Manifold.union([soft ? walls.subtract(flare()) : walls, ...fixings.map(f => f.boss)]).subtract(Manifold.union([
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
     W(Manifold.union(keys.flatMap(k => [
       box(k, [sw.hole, sw.hole], -TOP - 1, 1), box(k, [sw.hole + 2, sw.hole + 2], -TOP - sw.below, -sw.lip),   // the hole, and the pocket under the lip the clips catch
@@ -1162,7 +1235,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
 
   // ---- the bottom plate: a lip that locates it in the walls, and a seat under each part
   const mouth = innerW.offset(-p.fit);
-  const foot = rested ? outerW.add(rested.plan) : outerW;
+  const footW = soft ? outerW.offset(-tuck, 'Round', 2, 64) : outerW, foot = rested ? footW.add(rested.plan) : footW;
   let bottom = foot.extrude(p.floor).translate([0, 0, -p.floor]);
   const down = ports.filter((_, i) => faceUp(parts.filter(q => q.port)[i].port)).map(W);   // a hole, window or grill aimed down goes through the floor; an end slot never does
   const posts = screws.flatMap(f => f.post ? [f.post] : []);                                      // under a PCB's holes
