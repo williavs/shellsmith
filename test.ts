@@ -1598,4 +1598,77 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  cols 8, thumbRows 2-3, Let\'s Split + 3 thumbs, Corne fitted + inner 2, matrix/QMK/ZMK'); }
+{ // soft case: one closed outer mesh (tangent roll, flared wall, flush foot), clean pockets, deck/wall thickness, all shapes (bowls, presets, one-piece, PCB, rest, hinge, thin wall, no thumbs)
+  const from = mark();
+  const mul4 = (a: number[], b: number[]) => { const o = Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
+  const pt4 = (M: number[], x: number, y: number, z: number): [number, number, number] => [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]];
+  const filledCS = (cs: ReturnType<typeof m.CrossSection.square>) => new m.CrossSection((cs.toPolygons() as [number, number][][]).filter(q => q.reduce((s, a, i) => s + a[0] * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * a[1], 0) > 1), 'Positive');
+  const softCases: [string, Partial<Params>][] = [
+    ['soft std', { tent: 18, soft: 8, rim: 4 }],
+    ['soft dactyl', { cols: 6, rows: 4, thumbs: 4, bowl: 15, dish: 5, splay: 0, tent: 15, thumbDrop: 6, thumbTilt: 8, thumbRoll: 15, soft: 8, rim: 2 }],
+    ['soft arch', { tent: 14, bowl: -12, dish: -4, soft: 8, rim: 3 }],
+    ['soft glove80', { preset: 'zmk/glove80', tent: 10, bowl: 12, dish: 4, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 3 }],
+    ['soft flat corne', { preset: 'crkbd/rev1', tent: 0, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 4 }],
+    ['soft one-piece planck', { preset: 'planck/rev6', tent: 0, soft: 8, rim: 4 }],
+    ['soft pcb holed', { preset: 'crkbd/rev1', wired: 'pcb', soft: 8, rim: 4 }],
+    ['soft pcb holeless', { preset: 'ferris/sweep', wired: 'pcb', soft: 8, rim: 2 }],
+    ['soft wrist rest', { tent: 14, rest: 60, soft: 8, rim: 4 }],
+    ['soft hinged', { preset: 'crkbd/rev1', hinge: 1, floor: 3, tent: 0, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 4 }],
+    ['soft thin wall 1.6', { preset: 'redox/rev1/base', tent: 0, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 12, rim: 0, wall: 1.6 }],
+    ['soft no thumbs', { preset: 'helix/rev3', tent: 14, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 4, rim: 2, wall: 3.6 }],
+  ];
+  for (const [name, ov] of softCases) {
+    const f = mark(), p = settle({ ...DEFAULTS, ...ov }), sw = SWITCHES[p.sw];
+    const r = build(m, p, []);
+    assert.deepEqual(r.warn, [], `${name}: unexpected warn ${r.warn}`);
+    assert.equal(r.solid.decompose().length, 1, `${name}: body not 1 lump`);
+    assert.equal(r.base.decompose().length, 1, `${name}: bottom not 1 lump`);
+    assert.ok(checkFile(`${name}_body.stl`, stl(r.body, false), [400, 400, 400]).ok, `${name}: body STL check failed`);
+    assert.ok(checkFile(`${name}_bot.stl`, stl(r.bottom, false), [400, 400, 400]).ok, `${name}: bottom STL check failed`);
+    assert.ok(r.base.intersect(r.solid).volume() < 1e-3, `${name}: bottom overlaps body`);
+    if (r.hinged) assert.ok(r.hinged.base.intersect(r.solid).volume() < 1e-3, `${name}: hinge base overlaps body`);
+    for (const dz of [1, 5, 20]) assert.ok(r.solid.translate([0, 0, dz]).intersect(r.base).volume() < 1e-3, `${name}: jams lifting off at +${dz}`);
+    // foot flush with bottom plate (within 0.05 mm: symmetric diff area < 0.05 * perimeter)
+    const bf = filledCS(r.solid.slice(0.05)), bt = filledCS(r.base.slice(-0.05));
+    const perim = (bt.toPolygons() as [number, number][][]).reduce((s, q) => s + q.reduce((t, a, i) => t + Math.hypot(q[(i + 1) % q.length][0] - a[0], q[(i + 1) % q.length][1] - a[1]), 0), 0);
+    const footXor = r.hinged ? bf.subtract(bt).area() : bf.subtract(bt).area() + bt.subtract(bf).area();
+    assert.ok(footXor < 0.05 * perim, `${name}: foot not flush with bottom plate (avg gap ${(footXor / perim).toFixed(4)} mm)`);
+    // screws: full count and open ways
+    assert.equal(r.screws.length, p.screws, `${name}: got ${r.screws.length}/${p.screws} screws`);
+    for (const [x, y] of r.screws) {
+      const way = m.Manifold.cylinder(p.floor + 5, 0.9 * SCREWS[p.screw].tap, 0.9 * SCREWS[p.screw].tap, 12).translate([x, y, -p.floor - 0.5]);
+      assert.ok(way.intersect(r.solid).volume() < 1e-3 && way.intersect(r.base).volume() < 1e-3, `${name}: screw hole blocked`);
+    }
+    // key holes open and nothing over caps (key-frame + world-Z)
+    const deep = p.plate + sw.below, capLo = sw.top - sw.cap;
+    for (const k of r.keys) {
+      const rod = m.Manifold.cube([6, 6, deep + 20], true).translate([0, 0, 10 - deep / 2]).transform(k.m as never).transform(r.plate as never);
+      assert.ok(rod.intersect(r.solid).volume() < 1e-3, `${name}: key ${k.id} hole blocked`);
+      const M = mul4(r.plate, k.m), w = k.knob ? 14 : ((k.w ?? 1) - 1) * p.pitch + sw.keycap[0], h = k.knob ? 14 : ((k.h ?? 1) - 1) * p.pitch + sw.keycap[1];
+      const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([a, b]) => [pt4(M, a * w / 2, b * h / 2, capLo), pt4(M, a * w / 2, b * h / 2, sw.top)]);
+      const col = m.Manifold.hull([...pts, ...pts.map(([x, y, z]): [number, number, number] => [x, y, z + 40])]);
+      assert.ok(col.intersect(r.solid).volume() < 1e-3, `${name}: plastic over cap of key ${k.id}`);
+    }
+    // no stray see-through holes outside the key pockets
+    const proj = r.solid.project(), holes = filledCS(proj).subtract(proj);
+    const keyFoot = m.CrossSection.union(r.keys.map(k => {
+      const w = k.knob ? 15.6 : ((k.w ?? 1) - 1) * p.pitch + sw.keycap[0] + 1.6, h = k.knob ? 15.6 : ((k.h ?? 1) - 1) * p.pitch + sw.keycap[1] + 1.6;
+      return m.Manifold.cube([w, h, p.plate + 2], true).translate([0, 0, -p.plate / 2]).transform(k.m as never).transform(r.plate as never).project();
+    }));
+    const stray = holes.subtract(keyFoot).decompose().filter(c => c.area() > 0.02);
+    assert.equal(stray.length, 0, `${name}: stray see-through holes ${stray.map(c => c.area().toFixed(2))}`);
+    // no zero-thickness membrane closing the bottom at z = 0 (would flip OCC STEP shell orientation and block wire clips)
+    let z0Up = 0;
+    for (let t = 0; t < r.body.idx.length; t += 3) {
+      const a = r.body.idx[t] * 3, b = r.body.idx[t + 1] * 3, c = r.body.idx[t + 2] * 3, pos = r.body.pos;
+      if (Math.abs(pos[a + 2]) < 1e-4 && Math.abs(pos[b + 2]) < 1e-4 && Math.abs(pos[c + 2]) < 1e-4) {
+        const crz = (pos[b] - pos[a]) * (pos[c + 1] - pos[a + 1]) - (pos[b + 1] - pos[a + 1]) * (pos[c] - pos[a]);
+        if (crz > 0) z0Up += crz / 2;
+      }
+    }
+    assert.ok(z0Up < 1e-2, `${name}: membrane at z=0 (${z0Up.toFixed(1)} mm²)`);
+    release(f);
+  }
+  release(from);
+  console.log(`ok  soft case: ${softCases.length} shapes (bowls, presets, one-piece, PCB, rest, hinge, thin wall, no thumbs)`); }
 console.log('all checks passed');
