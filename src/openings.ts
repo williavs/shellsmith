@@ -68,16 +68,6 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     }
     return rest.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true));
   };
-  /** Half-spaces containing every real point of `grown - shy` (each wall side's cut plane, pulled back by `CLEAR` so no real nose point is lost while coplanar leaves down the body are dropped). */
-  const nosePlanes = (q: Part) => wallSides(q).map(code => {
-    const own = code === q.port ? undefined : Math.min(...(q.bits ?? []).filter(t => t.on !== false && t.wall === code).map(t => t.past ?? Infinity));
-    const { b, onX, s } = facing(q, code), a = onX ? 0 : 1, by = Math.min(own ?? Infinity, wall + 2 * CLEAR + (q.mount && code === q.port ? q.mount[1] - SKIN - CLEAR : 0));
-    const M = q.matrix, u0 = onX ? s : 0, u1 = onX ? 0 : s;
-    const ux = M[0] * u0 + M[4] * u1, uy = M[1] * u0 + M[5] * u1, uz = M[2] * u0 + M[6] * u1, len = Math.hypot(ux, uy, uz) || 1, u: V3 = [ux / len, uy / len, uz / len];
-    const p0: V3 = [0, 0, 0]; p0[a] = s > 0 ? b.max[a] - by : b.min[a] + by;
-    const d = (M[0] * p0[0] + M[4] * p0[1] + M[8] * p0[2] + M[12]) * u[0] + (M[1] * p0[0] + M[5] * p0[1] + M[9] * p0[2] + M[13]) * u[1] + (M[2] * p0[0] + M[6] * p0[1] + M[10] * p0[2] + M[14]) * u[2];
-    return { u, d: d - CLEAR * (Math.abs(u[0]) + Math.abs(u[1]) + Math.abs(u[2])) - 0.05 };
-  });
   /** A panel-mount part's threaded nose as a rod along its axis, from just behind its shoulder: the hole it needs, `long` mm of it. */
   const rod = (q: Part, long: number) => {
     const { b, onX, s } = facing(q), a = onX ? 0 : 1, at: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2], r = q.mount![0] / 2 + 0.15;
@@ -172,5 +162,5 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
   // such a part counts as ending a wall's thickness short ("shy"); the end that then stands in the wall is its "nose"
   // (a panel-mount part stands SKIN of wall in front of its shoulder instead, its thread out past that for the nut)
   const shy = parts.map((q, i) => backSides(q) || grown[i]);
-  return { hulls, grown, ports, opens, shy, nosePlanes, rod, threaded, none, tall };
+  return { hulls, grown, ports, opens, shy, rod, threaded, none, tall };
 }
