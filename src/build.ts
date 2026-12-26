@@ -19,7 +19,7 @@ export const ask = (msg: object) => worker.postMessage(msg);
 
 // undo: every design the page has shown, as its link. A burst of changes (a slider dragged) is one step: it keeps replacing the newest
 const past: string[] = [];
-let last = 0;
+let last = 0, merge = false;
 /** The design before the current one, as link JSON, dropping the current one; nothing when there is none. */
 export const undo = () => past.length > 1 ? (past.pop(), past.at(-1)) : undefined;
 
@@ -38,8 +38,10 @@ export function syncLink() {
 }
 export function rebuild() {
   const link = hash(), now = performance.now();
-  if (!loading.size) {   // a link's parts still loading: the page keeps the link as opened, so a reload, a copy or undo has them all
-    if (link !== past.at(-1)) { if (now - last < 600 && past.length > 1) past[past.length - 1] = link; else past.push(link); }
+  if (loading.size) { if (now - last < 600) merge = true; }   // a reseat started mid-burst folds into that same undo step when its parts finish loading
+  else {   // a link's or setup's parts still loading: the page keeps the link as opened, so a reload, a copy or undo has them all
+    if (link !== past.at(-1)) { if ((now - last < 600 || merge) && past.length > 1) past[past.length - 1] = link; else past.push(link); }
+    merge = false;
     last = now;
     history.replaceState(null, '', '#' + encodeURIComponent(link));
   }

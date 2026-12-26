@@ -11,7 +11,7 @@ import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
 import { bom, check, csv, flat, mirror, threeMf, type Check } from './pack';
-import { $, S, fromLink, parts, saved, whole } from './state';
+import { $, S, fromLink, parts, saved, waiting, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
 import { draw, showBuilt, themed } from './view';
@@ -66,8 +66,8 @@ for (const [id, options, key] of pickers) {
       if (S.p.screws === was) S.p.screws = now;
     }   // a keyboard's parts sat round its keys (some under the plate, below an enclosure's floor): laid out again in a row
     if (key === 'wired') refitLift();
-    sync.forEach(f => f()); rebuild();
-    if (key === 'wired' && hasSetup()) reseat();                                  // the controller and jack move onto (or off) the PCB
+    sync.forEach(f => f());
+    if (key === 'wired' && hasSetup()) reseat(); else rebuild();                  // the controller and jack move onto (or off) the PCB; reseat() rebuilds while waiting holds undo/refit
   };
   sync.push(() => { el.value = S.p[key]; });
 }
@@ -107,12 +107,13 @@ function choose(v: string, seat = true) {
   Object.assign(S.p, Object.fromEntries(Object.keys(BODY[S.p.preset] ?? {}).map(k => [k, DEFAULTS[k as keyof Params]])));
   Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [] });   // keys moved or removed by hand belong to the old keys
   if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // the count controls show the board's own
+  clearHand();
   refitLift();
   S.reframe = true;
-  sync.forEach(f => f()); rebuild();
-  if (seat && hasSetup()) reseat();   // the power parts already in move to the new board's seats; none come in before the Parts step
+  sync.forEach(f => f());
+  if (seat && hasSetup()) reseat(); else rebuild();   // the power parts already in move to the new board's seats; none come in before the Parts step
 }
-preset.onchange = () => { if (!preset.value && lockable()) { unlock(); sync.forEach(f => f()); rebuild(); } else choose(preset.value); };   // fitting a board to the hand keeps its body: flat stays flat
+preset.onchange = () => { if (!preset.value && lockable()) { unlock(); sync.forEach(f => f()); if (hasSetup()) reseat(); else rebuild(); } else choose(preset.value); };   // fitting a board to the hand keeps its body: flat stays flat
 // the hand measured on the screen: a board sets its own keys, so measuring switches to the fitted layout first
 // a split board's keys are locked to it until a hand or key setting is touched: then the layout becomes the person's own, started from the
 // fitted layout nearest the board (geom.ts nearest). A one-piece board stays locked: the fitted layout is two hands
@@ -121,11 +122,13 @@ const counts = ({ cols, rows, thumbs }: Partial<Params>) => ({ cols, rows, thumb
 function unlock() {
   const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS;
   S.p = fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], gone: [], splay: 0, thumb, thumbX, thumbY, thumbRot });
+  clearHand();
   refitLift();
 }
 if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // a link from before the counts followed the board
 $('#relock').onclick = () => choose(S.p.from);
 let refused: number[] | undefined;   // the thumb mark the design could not take: the measure reopens with it, so it can be moved
+const clearHand = () => { $('#handNote').hidden = true; refused = undefined; };
 $('#handOpen').onclick = () => measureHand(S.p.thumb.length ? S.p : { ...S.p, thumb: refused ?? [] }, (f, thumb) => {
   if (lockable()) unlock();
   Object.assign(S.p, applyHand(S.p, f, thumb, fromLink));
@@ -150,8 +153,9 @@ function showLift() {
   const held = S.p.mode !== 'box' && (S.p.lift > 0 || refit), n = needOf();
   liftHold.checked = held;
   liftHold.disabled = !n;
-  const low = S.p.mode !== 'box' && S.p.lift > 0 && !!n && S.p.lift < n.need - 0.02;
-  const high = S.p.mode !== 'box' && S.p.lift > 0 && !!n && S.p.lift > n.need + 0.05;
+  const settling = refit || waiting.size > 0;   // do not flash a height note while parts are still coming in or refit is waiting on them
+  const low = !settling && S.p.mode !== 'box' && S.p.lift > 0 && !!n && S.p.lift < n.need - 0.02;
+  const high = !settling && S.p.mode !== 'box' && S.p.lift > 0 && !!n && S.p.lift > n.need + 0.05;
   liftNote.textContent = low ? `The case is ${Math.max(0.1, +(n!.need - S.p.lift).toFixed(1))} mm taller than the height you kept, to make room for ${n!.by || 'the parts'}.` : '';
   liftNote.hidden = !low;
   liftFit.hidden = !low && !high;
@@ -170,7 +174,7 @@ liftFit.onclick = () => {
 };
 sync.push(showLift);
 onBuilt.push(r => {
-  if (refit && !document.body.classList.contains('building')) {
+  if (refit && !waiting.size && !document.body.classList.contains('building')) {
     refit = false;
     const n = needOf(r);
     if (n && S.p.mode !== 'box') { S.p.lift = roundUp(n.need); syncLink(); }
@@ -291,11 +295,12 @@ sync.forEach(f => f());
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
 onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
-$('#reset').onclick = () => { refit = false; S.p = { ...DEFAULTS, mode: S.p.mode }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts) stays: switching that is Make's, with its own ask
+$('#reset').onclick = () => { clearHand(); refit = false; S.p = { ...DEFAULTS, mode: S.p.mode }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts) stays: switching that is Make's, with its own ask
 // undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
 function back() {
   const was = undo();
   if (!was) return;
+  clearHand();
   refit = false;
   const o = JSON.parse(was), now = JSON.parse(decodeURIComponent(location.hash.slice(1)));
   if (JSON.stringify(o.parts) !== JSON.stringify(now.parts)) { location.hash = encodeURIComponent(was); location.reload(); return; }

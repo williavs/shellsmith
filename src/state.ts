@@ -38,7 +38,7 @@ export function fromLink(o: Record<string, unknown> = link): Params {
     .map(([i, dx, dy, dr]) => [i, Math.max(-40, Math.min(40, dx)), Math.max(-40, Math.min(40, dy)), Math.max(-90, Math.min(90, dr))]);
   if (Array.isArray(o.gone)) p.gone = [...new Set(o.gone.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 200))].slice(0, 200);
   if (!p.preset && Array.isArray(o.thumb) && o.thumb.length === 3 && o.thumb.every(Number.isFinite) && o.thumb[0] >= -110 && o.thumb[0] <= 30 && o.thumb[1] >= -110 && o.thumb[1] <= 20 && o.thumb[2] >= -40 && o.thumb[2] <= 110) p.thumb = [...o.thumb];
-  if (Number.isFinite(Number(o.lift)) && Number(o.lift) > 0) p.lift = Math.min(300, Number(o.lift));
+  if ((typeof o.lift === 'number' || typeof o.lift === 'string') && Number.isFinite(Number(o.lift)) && Number(o.lift) > 0) p.lift = Math.min(300, Number(o.lift));   // match SLIDERS' string acceptance, refuse booleans/objects
   return p;
 }
 /** p: the shape. last: the newest build. picked: the part in hand. reframe: aim the camera at the next build (first load, new layout). */

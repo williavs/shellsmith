@@ -6,7 +6,7 @@ import { seat, seated } from './hardware';
 import { fromShelf, pcbJack, PCB_JACK, select, setHeaders, stock } from './parts';
 import { PRESETS } from './boards';
 import { label, onPcb } from './geom';
-import { $, S, parts, whole } from './state';
+import { $, S, parts, waiting, whole } from './state';
 import { arrange } from './spot';
 import { segment } from './ui';
 import { BATTERY, BUILDS } from './builds';
@@ -72,16 +72,23 @@ const card = $('#loading'), bar = card.querySelector('progress')!;
 const loading = (what: string, i: number, n: number, shelf: string) => { card.hidden = false; card.querySelector('span')!.textContent = `${what.replace(/ \(.*\)$/, '')}: ${label(shelf)}, part ${i + 1} of ${n}`; bar.value = i / n; };
 const loaded = () => { card.hidden = true; };
 // a setup that fails says so and the queue goes on: chained onto a rejection, every later pick would silently do nothing
-let pending = 0;                                                                     // setups asked for and not yet in: the keys' own reseat waits for them
-export const setup = (name: string) => (pending++, queue = queue.then(() => put(name)).then(() => select()).catch(   // a setup is put in whole: nothing left in hand
-  e => { note.textContent = `Could not put in ${name}: ${e}`; console.error(e); }).finally(() => { pending--; }));
+let pending = 0, active = '';                                                        // setups asked for and not yet in: the keys' own reseat and held-height refit wait for them
+export const setup = (name: string) => {
+  const token = {};
+  pending++; active = name; waiting.add(token);
+  return (queue = queue.then(() => put(name)).then(() => select()).catch(            // a setup is put in whole: nothing left in hand
+    e => { note.textContent = `Could not put in ${name}: ${e}`; console.error(e); })
+    .finally(() => { pending--; waiting.delete(token); if (!waiting.size) rebuild(); }));
+};
 async function put(name: string) {
   const kit = kits()[name], id = S.p.mode === 'box' ? '' : S.p.preset;
-  if (!kit) return;                                                                  // asked for in the other mode (a keyboard's reseat, queued, then switched to an enclosure): stale
+  if (!kit || pending > 1) return;                                                   // stale (other mode) or superseded by a newer queued setup: skip
   for (const q of [...parts]) if (q.src && KIT_PARTS.has(q.src)) q.drop();           // a setup replaces the last one: two controllers in one case is never what was meant
   rebuild(); await settled();                                                        // the seats are measured from the keys as they are now
+  if (pending > 1) return;
   note.textContent = kit.note + (id ? { pcb: ' The controller and jack sit where this board\u2019s own PCB has them.', usual: ' This board has no open PCB file to measure, so the controller and jack sit in the commonest arrangement: beside the top of the inner column, both out the back.', under: ' This board\u2019s keys sit in wells, so the parts go under them.', one: ' A one-piece board has no inner edge to put it beside: the controller goes behind the top row (under it, where the case is tall enough), USB out the back.' }[seated(id)] : '');
   try { for (const [i, [shelf, port, role, behind]] of kit.parts.entries()) {      // one at a time: each finds its spot beside the last
+    if (pending > 1) return;
     loading(`Putting in ${name}`, i, kit.parts.length, shelf);
     const to = id && role ? onBoard(seat(id, PRESETS[id].keys, S.last!.all ?? S.last!.keys, S.p.pitch, role), role) : undefined;
     // on its own PCB the jack is the board's: the panel-mount one is 27.6 long, reaches under the inner keys and would hang below the board
@@ -90,9 +97,9 @@ async function put(name: string) {
 }
 /** On its own PCB a controller stands 2.5 over the board on low sockets and a jack sits on it: the seat's 4th number (spot.ts). */
 const onBoard = (to: number[] | undefined, role: string) => to && onPcb(S.p) ? [...to, role === 'mcu' ? 2.5 : 0] : to;
-export const hasSetup = () => parts.some(q => q.src && KIT_PARTS.has(q.src));
+export const hasSetup = () => pending > 0 || parts.some(q => q.src && KIT_PARTS.has(q.src));
 /** Take the setup out, queued behind any still going in. */
-const clear = () => (queue = queue.then(() => { for (const q of [...parts]) if (q.src && KIT_PARTS.has(q.src)) q.drop(); note.textContent = ''; rebuild(); }));
+const clear = () => (active = '', queue = queue.then(() => { for (const q of [...parts]) if (q.src && KIT_PARTS.has(q.src)) q.drop(); note.textContent = ''; rebuild(); }));
 
 // a keyboard's power is two questions, not a list: wired or wireless, and for wireless the battery. Split or one piece the board already
 // says (a split gets the jack between its halves); the typing deck's own setup comes with that board (main.ts reseat)
@@ -106,6 +113,7 @@ function inUse() {
   if (has(FEATHER)) return WIRELESS[has('258 1200mAh lipo') ? 1200 : 500];                // the deck's own set, off the deck, is the plain wireless one
   if (has('4481 ItsyBitsy nRF52840')) return 'Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)';
   if (has('4410 Micro Lipo USBC')) return 'Battery power for your own controller (USB-C charger, 500 mAh)';
+  if (pending > 0 && active) return active.startsWith('Wired') ? WIRED() : active === DECK ? WIRELESS[500] : active;
 }
 /** The board or its wiring changed: the setup in goes back in on the new seats (a split's wired one gains its jack, a one-piece's loses it);
  *  with none, the board's usual one. */
@@ -126,6 +134,7 @@ $('#kitOwn').onclick = () => setup('Battery power for your own controller (USB-C
 const shows = [segment(conn), segment(battery)];
 // what is in, read off the parts themselves, so a link reopened shows its own setup: after every build, as parts come and go
 onBuilt.push(() => {
+  if (pending) return;
   conn.value = has('5302 KB2040') ? 'wired' : hasSetup() ? 'wireless' : 'none';
   battery.value = has('258 1200mAh lipo') ? '1200' : '500';
   $('#batteryBox').hidden = !(has(FEATHER) && !has('3842 3xAA Battery'));       // the Feather's own battery: the deck runs on AAs

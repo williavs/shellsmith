@@ -801,7 +801,9 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const turn = mul(ry(onHinge ? 0 : p.tent), rx(p.tilt));
   // how far a tile's free edge stands out past its key: air, plus the sideways swing of a leaning switch body, so it clears the vertical wall
   const margin = (k: Key) => { const up = mul(turn, k.m)[10]; return p.gap + 0.6 + Math.min(15, (TOP + sw.below) * Math.sqrt(1 - up * up) / up); };
-  const overLip = tiles.map(k => box(k, size(k, p.pitch + 2 * (margin(k) + p.wall)), -TOP - p.lip - 0.5, -TOP));   // the plate's underside, wall strip included (the lip runs under it where a notch is closed), clears the bottom plate's lip
+  const convex = p.bowl < 0 || p.dish < 0;
+  // convex (negative) bowls lean the lowest outer keys, so divide by the key's world-z cosine to keep the full lip + 0.5 clearance straight down; positive/flat stays byte-identical
+  const overLip = tiles.map(k => box(k, size(k, p.pitch + 2 * (margin(k) + p.wall)), -TOP - (convex ? (p.lip + 0.5) / mul(turn, k.m)[10] : p.lip + 0.5), -TOP));   // the plate's underside, wall strip included (the lip runs under it where a notch is closed), clears the bottom plate's lip
   const lipNeed = -Manifold.union(overLip).transform(turn as never).boundingBox().min[2];
   const needLift = Math.max(1 - Manifold.union([bodies, ...hulls]).transform(turn as never).boundingBox().min[2], lipNeed);
   // held too low would send a switch or part through the floor: build at needLift and report what drove it
@@ -988,13 +990,14 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const posts = screws.flatMap(f => f.post ? [f.post] : []);                                      // under a PCB's holes
   if (posts.length) bottom = bottom.add(Manifold.union(posts));
   if (down.length || screws.length) bottom = bottom.subtract(Manifold.union([...down, ...screws.map(f => f.hole)]));
-  const open = (s: Manifold) => ports.length + screws.length ? s.subtract(Manifold.union([...ports.map(W), ...screws.map(f => f.room)])) : s;   // the openings run through the lip, and it stands clear of the screw bosses
+  const open = (s: Manifold) => ports.length + fixings.length ? s.subtract(Manifold.union([...ports.map(W), ...fixings.map(f => f.room)])) : s;   // the openings run through the lip, and it stands clear of every screw boss still in body (including any rejected on the last pass)
   // the lip, less the openings; a run of it under 6 mm long (between two sockets, or a socket and a screw) is a shard, not a lip
   if (p.lip) bottom = bottom.add(Manifold.union([none, ...open(mouth.subtract(mouth.offset(-1.5)).extrude(p.lip)).decompose().filter(l => l.volume() > 6 * 1.5 * p.lip)]));
   if (noses.length) bottom = bottom.add(Manifold.union(noses.map(n => n.plan.offset(-p.fit).extrude(n.top))).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies)])));
   // a seat under every held part: a pad and four corner posts, each whole or absent (seats.ts). Seats keep 0.6 off the lip, so the wall,
   // the openings through it and the wall tabs are never theirs to cut
-  const room = tall(mouth.offset(-0.6)), fixed = [...screws.map(f => f.room), W(bodies), body];
+  // in a convex bowl the outer skin dips below the deck/parts, so seats also clear overBot (everything above the skin's underside) or the case jams lifting straight off
+  const room = tall(mouth.offset(-0.6)), fixed = [...fixings.map(f => f.room), W(bodies), body, ...(convex ? [overBot] : [])];
   const seats = p.cradle ? parts.flatMap((q, i) => q.loose || button(q) ? [] : seat(m, q.hull!.boundingBox(), mul(plate, q.matrix), room, Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))) : [];
   // a button or knob standing up through the plate gets a post straight up from the bottom plate to its real underside, so a press pushes against it (mount.ts)
   const postRoom = tall(mouth).translate([0, 0, -0.5]);

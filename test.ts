@@ -1415,7 +1415,19 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   // +bowl still arches concave (end rows higher than middle)
   const pos = layout(m, { ...DEFAULTS, bowl: 15, dish: 5 }), sw = SWITCHES[DEFAULTS.sw], capZ = (k: typeof pos[0]) => k.m[10] * sw.top + k.m[14];
   assert.ok(capZ(pos[0]) > capZ(pos[1]) + 1 && capZ(pos[2]) > capZ(pos[1]) + 1, '+bowl no longer concave');
-  console.log('ok  negative bowl and dish (convex): fitted and Corne build clean, switch bodies clear, middle row stands highest'); }
+  { // steep negative bowl (rev56 ATK2 id 18, formerly 98.44 mm³ lip overlap): bottom plate lip must clear the tilted outer skin straight down and lift straight off
+    const from = mark();
+    const r = build(m, { ...DEFAULTS, cols: 5, rows: 4, thumbs: 3, sw: 'low', bowl: -25, dish: 0, tent: 0, tilt: 0, plate: 4, rim: 3, wall: 2, lip: 3.5, fit: 0.35 }, []);
+    assert.deepEqual(r.warn, [], `steep negative bowl warned: ${r.warn}`);
+    const hit0 = r.solid.intersect(r.base).volume();
+    assert.ok(hit0 <= 0.05, `steep negative bowl body/bottom overlap: ${hit0.toFixed(2)} mm³`);
+    for (const dz of [0.5, 2, 5, 15, 40]) {
+      const lh = r.solid.translate([0, 0, dz]).intersect(r.base).volume();
+      assert.ok(lh <= 0.05, `steep negative bowl jammed lifting off at dz=${dz}: ${lh.toFixed(2)} mm³`);
+    }
+    release(from);
+  }
+  console.log('ok  negative bowl and dish (convex): fitted and Corne build clean, switch bodies clear, middle row stands highest, steep -25 bowl clears lip and lifts off'); }
 { // held case height (lift): automatic moves with the part, held keeps top z constant, held too low builds at need and reports it, fromLink round-trips
   const from = mark();
   const pts = new Float32Array([-1, 1].flatMap(a => [-1, 1].flatMap(b => [-1, 1].flatMap(c => [a * 9, b * 17, c * 2.4]))));
@@ -1432,8 +1444,12 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(Math.abs(low.plate[14] - low.need) < 1e-4 && Math.abs(low.need - r80.need) < 1e-4, `held too low did not build at need: plate ${low.plate[14].toFixed(2)}, need ${low.need.toFixed(2)}`);
   assert.equal(low.needBy, 'KB2040', `held too low did not name the part: ${low.needBy}`);
   assert.ok(Math.abs(low.solid.boundingBox().max[2] - top80) < 1e-3, 'held too low did not match automatic height');
-  // lift survives fromLink and is range-checked
+  // lift survives fromLink and is range-checked (refuses booleans/objects, matches SLIDERS on numeric strings)
   assert.equal(fromLink({ lift: 42.5 }).lift, 42.5);
+  assert.equal(fromLink({ lift: '5' }).lift, 5);
+  assert.equal(fromLink({ lift: true }).lift, 0);
+  assert.equal(fromLink({ lift: false }).lift, 0);
+  assert.equal(fromLink({ lift: [5] }).lift, 0);
   assert.equal(fromLink({ lift: -5 }).lift, 0);
   assert.equal(fromLink({ lift: 9999 }).lift, 300);
   assert.equal(fromLink({}).lift, 0);
