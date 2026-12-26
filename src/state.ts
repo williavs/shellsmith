@@ -25,6 +25,8 @@ export function fromLink(o: Record<string, unknown> = link): Params {
   const p = { ...DEFAULTS };
   const off = new Set(Object.values(OPTIONAL).map(([k]) => k));         // a feature that is off is 0, whatever its slider's range
   for (const s of SLIDERS) if (typeof s !== 'string' && Number.isFinite(Number(o[s[0]]))) p[s[0]] = off.has(s[0]) && Number(o[s[0]]) === 0 ? 0 : Math.min(s[3], Math.max(s[2], Number(o[s[0]])));
+  for (const k of ['cols', 'rows', 'inner', 'thumbs', 'thumbRows', 'addThumbs'] as const) p[k] = Math.round(p[k]);
+  p.inner = Math.min(p.inner, p.rows);
   if (typeof o.sw === 'string' && Object.hasOwn(SWITCHES, o.sw)) p.sw = o.sw as Params['sw'];
   if (typeof o.screw === 'string' && Object.hasOwn(SCREWS, o.screw)) p.screw = o.screw as Params['screw'];
   if (o.wired === 'pcb') p.wired = 'pcb';

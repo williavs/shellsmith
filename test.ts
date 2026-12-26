@@ -1460,4 +1460,73 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.deepEqual(hng.warn, []); assert.ok(Math.abs(hng.plate[14] - 25) < 1e-4 && !!hng.hinged);
   release(from);
   console.log(`ok  held case height (lift): auto ${top20.toFixed(2)} -> ${top80.toFixed(2)} mm, held constant at ${heldTop.toFixed(2)} mm, low fallback reports ${low.needBy}`); }
+{ // brief 45: 8 columns, multi-row thumbs, addThumbs on thumbless split boards, inner partial column, and matrix/QMK/ZMK
+  const from = mark();
+  const checkWiring = (keys: ReturnType<typeof layout>, pitch: number, tag: string) => {
+    const at = matrix(keys);
+    assert.equal(new Set(at.map(a => a.join())).size, keys.length, `${tag}: duplicate matrix slot`);
+    const qmk = qmkInfo(keys, pitch, true);
+    assert.equal(qmk.layouts.LAYOUT.layout.length, 2 * keys.length, `${tag}: QMK key count`);
+    const rcs = zmkTransform(keys).match(/RC\(\d+,\d+\)/g) ?? [];
+    assert.equal(rcs.length, 2 * keys.length, `${tag}: ZMK transform key count`);
+    assert.equal(new Set(rcs).size, 2 * keys.length, `${tag}: ZMK duplicate RC`);
+    assert.ok(zmkShield(keys).length > 0, `${tag}: ZMK shield empty`);
+  };
+  // 8 columns (pinky side) + nearest() up to 8 cols
+  const p8: Params = { ...DEFAULTS, cols: 8, rows: 3 };
+  const r8 = build(m, p8, []);
+  assert.equal(r8.keys.length, 27);
+  assert.deepEqual(r8.warn, [], `8 cols warned: ${r8.warn}`);
+  assert.equal(r8.solid.decompose().length, 1, '8 cols body in pieces');
+  assert.ok(checkFile('c8.stl', stl(r8.body, false)).ok && checkFile('c8b.stl', stl(r8.bottom, false)).ok, '8 cols STL failed');
+  assert.equal(nearest({ ...DEFAULTS, preset: 'gboards/gergo' }).cols, 7, 'nearest() dropped 7th col on Gergo');
+  assert.equal(fromLink({ cols: 8 }).cols, 8); assert.equal(fromLink({ cols: 12 }).cols, 8);
+  checkWiring(r8.keys, p8.pitch, '8 cols');
+  // 2 and 3 thumb rows: row 1 ids first, extra rows after, 1 mm cap clearance
+  const sw = SWITCHES[DEFAULTS.sw];
+  for (const thumbRows of [2, 3]) {
+    const pt: Params = { ...DEFAULTS, thumbs: 3, thumbRows };
+    const rt = build(m, pt, []);
+    assert.equal(rt.keys.length, 18 + 3 * thumbRows);
+    assert.deepEqual(rt.warn, [], `thumbRows=${thumbRows} warned: ${rt.warn}`);
+    const tks = rt.keys.filter(k => k.thumb);
+    assert.deepEqual(tks.map(k => k.id), Array.from({ length: 3 * thumbRows }, (_, i) => 18 + i), `thumbRows=${thumbRows} ids`);
+    const grown = tks.map(k => boxIn(k.m, sw.keycap[0] + 1, sw.keycap[1] + 1, sw.top - sw.cap, sw.top));
+    for (let i = 0; i < grown.length; i++) for (let j = i + 1; j < grown.length; j++)
+      assert.ok(!overlap(grown[i], grown[j], 0.05), `thumbRows=${thumbRows}: thumb caps ${i} & ${j} closer than 1 mm`);
+    checkWiring(rt.keys, pt.pitch, `thumbRows=${thumbRows}`);
+  }
+  // Let's Split keeps its 24 keys exact and gains 3 thumbs; settle() zeroes addThumbs where not offered
+  const ls0: Params = { ...BOARD, preset: 'lets_split/rev2', tent: 0, tilt: 0, bowl: 0, dish: 0, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const ls3: Params = { ...ls0, addThumbs: 3 };
+  const kLs0 = layout(m, ls0), rLs3 = build(m, ls3, []);
+  assert.equal(kLs0.length, 24); assert.equal(rLs3.keys.length, 27);
+  assert.deepEqual(rLs3.keys.slice(0, 24), kLs0, 'Let\'s Split 24 keys moved when addThumbs=3');
+  assert.deepEqual(rLs3.keys.slice(24).map(k => [k.id, !!k.thumb]), [[24, true], [25, true], [26, true]]);
+  assert.deepEqual(rLs3.warn, [], `Let's Split + 3 thumbs warned: ${rLs3.warn}`);
+  assert.ok(checkFile('ls3.stl', stl(rLs3.body, false)).ok && checkFile('ls3b.stl', stl(rLs3.bottom, false)).ok);
+  for (const off of [
+    { ...ls0, preset: 'ergodox_ez/base', addThumbs: 3 },
+    { ...ls0, preset: 'crkbd/rev1', addThumbs: 3 },
+    { ...ls0, preset: 'planck/rev6', addThumbs: 3 },
+    { ...ls0, preset: 'lets_split/rev2', wired: 'pcb' as const, addThumbs: 3 },
+    { ...DEFAULTS, addThumbs: 3 },
+  ]) assert.equal(settle(off).addThumbs, 0, `settle did not zero addThumbs for ${off.preset}/${off.wired}`);
+  checkWiring(rLs3.keys, ls3.pitch, 'lets_split + 3 thumbs');
+  // Corne fitted with inner 2: 2 more keys level with the top rows, every old id in place, plus 1-key outer col
+  const corneFit: Params = { ...DEFAULTS, ...nearest({ ...DEFAULTS, preset: 'crkbd/rev1' }), preset: '', splay: 0, tent: 0, tilt: 0 };
+  const kCf0 = layout(m, corneFit), rCf2 = build(m, { ...corneFit, inner: 2 }, []);
+  assert.equal(rCf2.keys.length, kCf0.length + 2);
+  for (let i = 0; i < kCf0.length; i++) { assert.equal(rCf2.keys[i].id, kCf0[i].id); assert.deepEqual(rCf2.keys[i].m, kCf0[i].m, `Corne fitted key ${i} moved`); }
+  assert.ok(Math.abs(rCf2.keys[kCf0.length].y - rCf2.keys[1].y) < 1e-6 && Math.abs(rCf2.keys[kCf0.length + 1].y - rCf2.keys[2].y) < 1e-6, 'inner 2 not level with top rows');
+  assert.deepEqual(rCf2.warn, [], `Corne fitted + inner 2 warned: ${rCf2.warn}`);
+  const rOuter1 = build(m, { ...corneFit, inner: 2, gone: [15, 16] }, []);
+  assert.equal(rOuter1.keys.length, kCf0.length); assert.deepEqual(rOuter1.warn, []);
+  assert.equal(settle({ ...DEFAULTS, rows: 2, inner: 4 }).inner, 2, 'inner not capped at rows');
+  assert.equal(fromLink({ rows: 2, inner: 4 }).inner, 2, 'fromLink did not cap inner at rows');
+  checkWiring(rCf2.keys, corneFit.pitch, 'corne fitted + inner 2');
+  // huge matrix (8 cols + inner 4 + 5x3 thumbs = 51 keys): QMK and ZMK bind every key once and never throw
+  checkWiring(layout(m, { ...DEFAULTS, cols: 8, rows: 4, inner: 4, thumbs: 5, thumbRows: 3, splay: 0 }), DEFAULTS.pitch, '51-key layout');
+  release(from);
+  console.log('ok  cols 8, thumbRows 2-3, Let\'s Split + 3 thumbs, Corne fitted + inner 2, matrix/QMK/ZMK'); }
 console.log('all checks passed');

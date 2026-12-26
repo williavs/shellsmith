@@ -1,7 +1,7 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
 import * as THREE from 'three';
-import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, applyHand, nearest, onPcb, settle, type Mesh, type Params } from './geom';
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, THUMB_ARC, applyHand, canAddThumbs, nearest, onPcb, settle, type Mesh, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
@@ -105,7 +105,7 @@ function choose(v: string, seat = true) {
     : (({ tent, tilt, thumbX, thumbY, thumbRot, thumb }) => ({ tent, tilt, thumbX, thumbY, thumbRot, thumb }))(DEFAULTS);
   // what the last board's body set (the typedeck's wrist rest, hinge and floor) goes back to the default first: it was that board's, not yours
   Object.assign(S.p, Object.fromEntries(Object.keys(BODY[S.p.preset] ?? {}).map(k => [k, DEFAULTS[k as keyof Params]])));
-  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [] });   // keys moved or removed by hand belong to the old keys
+  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, thumbFan: DEFAULTS.thumbFan, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0, thumbRows: DEFAULTS.thumbRows, addThumbs: 0, inner: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [], ...(shape ? { addThumbs: 0, thumbRows: DEFAULTS.thumbRows, inner: 0 } : {}) });   // keys moved or removed by hand belong to the old keys
   if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // the count controls show the board's own
   clearHand();
   refitLift();
@@ -121,7 +121,8 @@ const lockable = () => !!S.p.preset && !PRESETS[S.p.preset].one;
 const counts = ({ cols, rows, thumbs }: Partial<Params>) => ({ cols, rows, thumbs });
 function unlock() {
   const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS;
-  S.p = fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], gone: [], splay: 0, thumb, thumbX, thumbY, thumbRot });
+  const keepThumb = canAddThumbs(S.p) && S.p.addThumbs > 0;
+  S.p = fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], gone: [], splay: 0, addThumbs: 0, inner: 0, ...(keepThumb ? {} : { thumb, thumbX, thumbY, thumbRot }) });
   clearHand();
   refitLift();
 }
@@ -185,7 +186,8 @@ onBuilt.push(r => {
 // the slider groups that only one mode uses; the rest (the case, its bottom, screws, seats, grills) serve both
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
-const set = (k: keyof Params, v: number) => { if (lockable() && HAND.includes(k)) unlock(); if (k === 'cols' || k === 'rows' || k === 'thumbs') { S.p.edits = []; S.p.gone = []; }   // the keys are counted anew: a hand move or removal would land on another key
+const COUNTS = new Set<keyof Params>(['cols', 'rows', 'inner', 'thumbs', 'addThumbs', 'thumbRows']);
+const set = (k: keyof Params, v: number) => { if (lockable() && HAND.includes(k) && !(canAddThumbs(S.p) && THUMB_ARC.includes(k))) unlock(); if (COUNTS.has(k)) { S.p.edits = []; S.p.gone = []; }   // the keys are counted anew: a hand move or removal would land on another key
   (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); if (REFIT.has(k)) refitLift(); sync.forEach(f => f()); rebuild(); };
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
@@ -225,10 +227,11 @@ for (const s of SLIDERS) {
   } else if (count) {
     Object.assign(input, { type: 'number', min, max, step }); input.setAttribute('aria-label', text);
     const box = Object.assign(document.createElement('span'), { className: 'count' }), less = button('−', '', `Fewer ${text.toLowerCase()}`), more = button('+', '', `More ${text.toLowerCase()}`);
-    const by = (d: number) => { const v = Math.min(max, Math.max(min, Math.round(+input.value) + d)); input.value = String(v); if (v !== S.p[k]) set(k, v); };
+    const top = () => k === 'inner' ? S.p.rows : max;
+    const by = (d: number) => { const v = Math.min(top(), Math.max(min, Math.round(+input.value) + d)); input.value = String(v); if (v !== S.p[k]) set(k, v); };
     less.onclick = () => by(-1); more.onclick = () => by(1); input.onchange = () => by(0);
     box.append(less, input, more); row.append(text, box);
-    show = () => { input.value = String(S.p[k]); less.disabled = more.disabled = input.disabled; };
+    show = () => { input.max = String(top()); input.value = String(S.p[k]); less.disabled = input.disabled; more.disabled = input.disabled || k === 'inner' && S.p.inner >= S.p.rows; };
   } else {
     const range = Object.assign(document.createElement('input'), { type: 'range', min, max, step });
     Object.assign(input, { type: 'number', min, max, step }); input.setAttribute('aria-label', `${text}, typed`);
@@ -243,7 +246,11 @@ for (const s of SLIDERS) {
     show = () => { input.value = range.value = String(S.p[k]); range.disabled = input.disabled; };
   }
   row.classList.add('set');
-  sync.push(() => { input.disabled = !!S.p.preset && !lockable() && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); show(); row.hidden = !!own && !S.p[own]; });   // the hinged base sets the tent
+  sync.push(() => {
+    const add = canAddThumbs(S.p);
+    input.disabled = !!S.p.preset && !lockable() && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); show();
+    row.hidden = !!own && !S.p[own] || (k === 'addThumbs' ? !add : k === 'thumbs' ? add : false);
+  });   // the hinged base sets the tent
   fold.append(row);
 }
 folds['Case and bottom'].querySelector('summary')!.after($('#screwBox'));

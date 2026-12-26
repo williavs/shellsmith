@@ -42,7 +42,7 @@ export const DEFAULTS = {
   preset: '',                                           // a key of PRESETS, or '' for the layout generated from the hand
   wired: 'hand' as 'hand' | 'pcb',                      // hand-wired, or on the board's own PCB (pcbs.ts)
   index: 72, middle: 80, ring: 74, pinky: 58,           // finger lengths, crease to tip: placeholders, measure yours
-  cols: 6, rows: 3, thumbs: 3, pitch: 19.05,
+  cols: 6, rows: 3, inner: 0, thumbs: 3, thumbRows: 1, addThumbs: 0, pitch: 19.05,
   splay: 4, tent: 14, tilt: 0, bowl: 0, dish: 0,        // bowl / dish: degrees each row / column turns toward the fingers (a Dactyl is 15 / 5)
                            // tent 14 / tilt 0: Rempel 2007
   thumbX: -6, thumbY: -3, thumbRot: 10, thumbFan: 12, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0,
@@ -62,7 +62,7 @@ export const SLIDERS: (string | [Num, string, number, number, number])[] = [
   'Your hand (mm)',
   ['index', 'Index finger', 50, 100, 1], ['middle', 'Middle finger', 50, 110, 1], ['ring', 'Ring finger', 50, 100, 1], ['pinky', 'Pinky', 35, 90, 1],
   'Keys',
-  ['cols', 'Columns', 3, 6, 1], ['rows', 'Rows', 2, 4, 1], ['thumbs', 'Thumb keys', 0, 5, 1], ['pitch', 'Key spacing', 17, 22, 0.05],
+  ['cols', 'Columns', 3, 8, 1], ['rows', 'Rows', 2, 4, 1], ['inner', 'Inner keys', 0, 4, 1], ['thumbs', 'Thumb keys', 0, 5, 1], ['addThumbs', 'Thumb keys', 0, 5, 1], ['thumbRows', 'Thumb rows', 1, 3, 1], ['pitch', 'Key spacing', 17, 22, 0.05],
   'Shape (degrees)',
   ['splay', 'Splay', 0, 15, 0.5], ['tent', 'Tent', 0, 40, 1], ['tilt', 'Tilt', -15, 25, 1],
   ['bowl', 'Bowl, rows', -25, 25, 1], ['dish', 'Bowl, columns', -12, 12, 0.5],
@@ -89,10 +89,28 @@ export const onPcb = (p: Params) => p.wired === 'pcb' && !!PCBS[p.preset];
 /** What a PCB fixes: its keys are where its footprints are, at its own spacing, on its own switch. It is built flat, so its screws run
  *  square through it (the hinged base tents it), and the plate stops 0.5 short of it (a Choc PCB is only 2.2 under the plate's top). */
 export const PCB_FIXED: string[] = ['bowl', 'dish', 'thumbX', 'thumbY', 'thumbRot', 'pitch', 'tent', 'tilt', 'plate'];
+/** Split boards with no thumb keys of their own (Let's Split, Helix): `addThumbs` adds a thumb arc without leaving the board. */
+export function thumbless(preset: string): boolean {
+  const pre = PRESETS[preset];
+  if (!pre || pre.one) return false;
+  const pc = PCBS[preset], u = pc?.pitch, ks = pc ? pre.keys.map((k, i) => [pc.keys[i][0] / u[0], pc.keys[i][1] / u[1], k[2], k[3], k[4]]) : pre.keys;
+  const colX: number[] = [], colOf = ks.map(([x]) => { const c = colX.findIndex(v => Math.abs(v - x) < 0.3); return c < 0 ? colX.push(x) - 1 : c; });
+  const tall = colX.map((_, c) => colOf.filter(v => v === c).length), most = Math.max(...tall);
+  const floor = Math.min(...colX.flatMap((_, c) => tall[c] >= most - 1 ? [Math.min(...ks.filter((_, i) => colOf[i] === c).map(k => k[1]))] : []));
+  return !ks.some(([, y, , , flagged]) => !!flagged || y < floor - 0.45);
+}
+export const canAddThumbs = (p: Params) => !!p.preset && !onPcb(p) && thumbless(p.preset);
+/** Thumb-arc controls that work on a thumbless board with `addThumbs` without unlocking it into a fitted layout. */
+export const THUMB_ARC: string[] = ['addThumbs', 'thumbRows', 'thumbFan', 'thumbDrop', 'thumbTilt', 'thumbRoll'];
 export function settle(p: Params): Params {
-  if (!onPcb(p)) return p;
-  const b = PCBS[p.preset], sw = SWITCHES[b.sw];
-  return { ...p, sw: b.sw, bowl: 0, dish: 0, thumbX: 0, thumbY: 0, thumbRot: 0, tent: 0, tilt: 0, pitch: b.pitch[0], plate: Math.min(DEFAULTS.plate, Math.round((sw.pcb! - 0.5) * 10) / 10) };     // pcbs.ts only names switches that have a pcb depth
+  if (onPcb(p)) {
+    const b = PCBS[p.preset], sw = SWITCHES[b.sw];
+    return { ...p, addThumbs: 0, inner: 0, sw: b.sw, bowl: 0, dish: 0, thumbX: 0, thumbY: 0, thumbRot: 0, tent: 0, tilt: 0, pitch: b.pitch[0], plate: Math.min(DEFAULTS.plate, Math.round((sw.pcb! - 0.5) * 10) / 10) };     // pcbs.ts only names switches that have a pcb depth
+  }
+  const addThumbs = p.addThumbs && !canAddThumbs(p) ? 0 : p.addThumbs;
+  const inner = p.preset ? 0 : Math.min(Math.max(0, Math.round(p.inner)), p.rows);
+  if (addThumbs !== p.addThumbs || inner !== p.inner) return { ...p, addThumbs, inner };
+  return p;
 }
 
 /** Where a key's two stabilizer housings sit, along its width from its centre (mm); none for a key that takes none. */
@@ -101,7 +119,7 @@ export const stabsOf = (k: Key, sw: string) => sw !== 'mx' || k.thumb || (k.w ??
 export type Key = { id: number; x: number; y: number; r: number; m: number[]; thumb?: boolean; w?: number; h?: number; up?: number; side?: number; knob?: boolean };
 /** The sliders a preset replaces. */
 /** The sliders that shape the fitted layout only: a board preset has its own key positions (its thumb cluster still takes Across / Up-down / Turn). */
-export const HAND: string[] = ['index', 'middle', 'ring', 'pinky', 'cols', 'rows', 'thumbs', 'splay', 'thumbFan', 'thumbDrop', 'thumbTilt', 'thumbRoll'];
+export const HAND: string[] = ['index', 'middle', 'ring', 'pinky', 'cols', 'rows', 'inner', 'thumbs', 'thumbRows', 'splay', 'thumbFan', 'thumbDrop', 'thumbTilt', 'thumbRoll'];
 /** port: an opening out of the case. Along the part's own +z: a round hole that many mm across, or -1 for a window 1 mm inside its outline.
  *  -4 / -5 / -6: that window as a grill of slots / round holes / honeycomb (a speaker, a fan, a vent); a part flipped face down opens through the bottom plate.
  *  -2 / -3: out past one end or the other of its long side, -7 / -8: past one side or the other; the part's own outline seen from there
@@ -113,7 +131,7 @@ export type Part = { id: number; name: string; points: Float32Array; glass?: Flo
 export type Mesh = { pos: Float32Array; idx: Uint32Array };
 
 /** Which finger works each column of the fitted layout, inner column first. */
-export const FINGERS = ['index', 'index', 'middle', 'ring', 'pinky', 'pinky'] as const;
+export const FINGERS = ['index', 'index', 'middle', 'ring', 'pinky', 'pinky', 'pinky', 'pinky'] as const;
 export const STAGGER_K = 0.6;      // ponytail: column stagger = 0.6 x (finger - middle finger). A guess, no study behind it; tune against a printed plate
 const CLOSE = 6;
 export const KNOB = 14;            // ponytail: an EC11 knob's diameter, typical (12 to 15); a key marked knob (an encoder's place on its PCB) gets this, not a cap
@@ -180,16 +198,16 @@ function prune(m: ManifoldToplevel | undefined, all: Key[], given: Params): { ke
  *  the rows and columns sit on arcs whose centres are above the caps, so the cap tops stay a key apart (the Dactyl construction). */
 export function layout(m: ManifoldToplevel, given: Params): Key[] { return prune(m, laidAll(m, given), given).keys; }
 /** The fitted layout nearest a board's keys, what "Fitted to my hand" starts from when it leaves the board: its full columns inner to outer
- *  (a stray key beside them is not a column; past 6, the outer 6: a board's extra inner columns are more index keys), its tallest column's
+ *  (a stray key beside them is not a column; past 8, the outer 8: a board's extra inner columns are more index keys), its tallest column's
  *  rows, its thumbs, and each finger's length worked back from its column's stagger (top key to top key). A split board's only: the fitted layout is two hands.
  *  A board's keys need no manifold (only the fitted layout packs caps), so this runs on the page. */
 export function nearest(p: Params): Partial<Params> {
-  const keys = layout(undefined as never, { ...p, edits: [], gone: [] }), fingers = keys.filter(k => !k.thumb).sort((a, b) => a.x - b.x), all: Key[][] = [];
+  const keys = layout(undefined as never, { ...p, edits: [], gone: [], addThumbs: 0 }), fingers = keys.filter(k => !k.thumb).sort((a, b) => a.x - b.x), all: Key[][] = [];
   for (const k of fingers) { const c = all.at(-1); if (c && k.x - c.at(-1)!.x < p.pitch / 2) c.push(k); else all.push([k]); }
-  const most = Math.max(...all.map(c => c.length)), cols = all.filter(c => c.length >= most - 1).slice(-6);
+  const most = Math.max(...all.map(c => c.length)), cols = all.filter(c => c.length >= most - 1).slice(-8);
   const top = cols.map(c => Math.max(...c.map(k => k.y))), mid = Math.min(2, cols.length - 1);   // from the top key: a short column is short at the bottom (Redox)
   const len = (f: 'index' | 'ring' | 'pinky') => { const dy = top.flatMap((y, c) => FINGERS[c] === f ? [y - top[mid]] : []); return dy.length ? Math.round(p.middle + dy.reduce((a, b) => a + b) / dy.length / STAGGER_K) : p[f]; };
-  return { cols: cols.length, rows: most, thumbs: keys.length - fingers.length, index: len('index'), ring: len('ring'), pinky: len('pinky') };
+  return { cols: cols.length, rows: most, thumbs: canAddThumbs(p) && p.addThumbs ? p.addThumbs : keys.length - fingers.length, index: len('index'), ring: len('ring'), pinky: len('pinky') };
 }
 /** Apply a hand measurement through `sanitize` (state.ts fromLink), zeroing thumbX/Y/Rot only when the thumb measure survived. */
 export function applyHand(now: Params, f: Partial<Params>, thumb: { at: [number, number]; turn: number } | undefined, sanitize: (o: Record<string, unknown>) => Params): Params {
@@ -197,24 +215,36 @@ export function applyHand(now: Params, f: Partial<Params>, thumb: { at: [number,
   const next = sanitize({ ...now, ...f, ...(thumb ? { thumb: [r(thumb.at[0]), r(thumb.at[1]), r(thumb.turn)] } : {}) });
   return thumb && next.thumb.length ? { ...next, thumbX: 0, thumbY: 0, thumbRot: 0 } : next;
 }
-// an arc from under the inner column (or from a measured thumb, its resting key at home + at), stepping toward the other hand on its own plane
-function thumbArc(a: Key, home: Key, p: Params, down: number): Key[] {
-  if (!p.thumbs) return [];
-  const [cw] = SWITCHES[p.sw].keycap, step = p.pitch + cw * Math.tan(rad(p.thumbFan) / 2);
+// an arc from under the inner column (or from a measured thumb, its resting key at home + at), stepping toward the other hand on its own plane.
+// Further thumbRows step one pitch toward the wrist along each key's own -y (concentric arcs); row 0's chord widens so the innermost row keeps 1 mm cap clearance.
+function thumbArc(a: Key, home: Key, p: Params, down: number, count = p.thumbs, base = 0): Key[] {
+  if (!count) return [];
+  const rows = Math.max(1, Math.round(p.thumbRows));
+  const [cw] = SWITCHES[p.sw].keycap, step = p.pitch + cw * Math.tan(rad(p.thumbFan) / 2) + 2 * (rows - 1) * p.pitch * Math.sin(rad(p.thumbFan) / 2);
   const arc = (x: number, y: number, r0: number): Key[] => {
-    const out: Key[] = [];
+    const row0: { x: number; y: number; r: number }[] = [];
     let t = { x, y, r: r0 };
     const own = chain(move(x, y, a.m[14] - p.thumbDrop), rz(r0), rx(p.thumbTilt), ry(-p.thumbRoll), rz(-r0), move(-x, -y, 0));
-    for (let i = 0; i < p.thumbs; i++) {
-      out.push(framed(chain(own, move(t.x, t.y, 0), rz(t.r)), t.r, { thumb: true }));
+    for (let i = 0; i < count; i++) {
+      row0.push(t);
       const r = t.r + p.thumbFan, d = rad((t.r + r) / 2);
       t = { x: t.x - Math.cos(d) * step, y: t.y - Math.sin(d) * step, r };
+    }
+    if (rows === 1) return row0.map(q => framed(chain(own, move(q.x, q.y, 0), rz(q.r)), q.r, { thumb: true }));
+    const out: Key[] = [];
+    for (let r = 0; r < rows; r++) for (let i = 0; i < count; i++) {
+      const q = row0[i];
+      out.push(framed(chain(own, move(q.x, q.y, 0), rz(q.r), move(0, -r * p.pitch, 0)), q.r, {
+        thumb: true,
+        ...(r > 0 ? { up: base + (r - 1) * count + i } : {}),
+        ...(i > 0 ? { side: base + r * count + i - 1 } : {}),
+      }));
     }
     return out;
   };
   let bx = a.x, by = a.y - p.pitch, br = a.r;
-  if (p.thumb?.length === 3) {                                       // derive the first key from the turned arc so Turn pivots about the resting key
-    const rest = Math.floor((p.thumbs - 1) / 2);
+  if (!p.preset && p.thumb?.length === 3) {                          // derive the first key from the turned arc so Turn pivots about the resting key
+    const rest = Math.floor((count - 1) / 2);
     br = p.thumb[2] - rest * p.thumbFan;
     const off = arc(0, 0, br + p.thumbRot)[rest];
     bx = home.x + p.thumb[0] - off.x; by = home.y + p.thumb[1] - off.y;
@@ -287,13 +317,30 @@ function laid(m: ManifoldToplevel, given: Params): Key[] {
     let down = 0;
     const own = (keys: Key[], t: boolean) => keys.filter((_, i) => isThumb[i] === t), between = (keys: Key[]) => !!broken(keys, p) && !broken(own(keys, true), p) && !broken(own(keys, false), p);
     if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) while (down < 30 && between(put(out, down))) down += 0.25;
-    return put(out, down);
+    const base = put(out, down);
+    if (!p.addThumbs) return base;
+    // a split board with no thumbs of its own: put the fitted layout's thumb arc under the bottom key of its inner column, keeping every board key in place
+    const minX = Math.min(...base.map(k => k.x));
+    const anchor = base.filter(k => k.x - minX < p.pitch / 2).reduce((lo, k) => k.y < lo.y ? k : lo);
+    const [cw, ch] = SWITCHES[p.sw].keycap;
+    const caps = (ks: Key[], grow = 0) => m.CrossSection.union(ks.map(k => m.CrossSection.square([cw + grow + ((k.w ?? 1) - 1) * p.pitch, ch + grow + ((k.h ?? 1) - 1) * p.pitch], true).rotate(k.r).translate([k.x, k.y])));
+    const thumbs = (d: number) => thumbArc(anchor, anchor, p, d, p.addThumbs, base.length);
+    let td = 0;
+    if (m) while (!caps(thumbs(td), 1).intersect(caps(base, 1)).isEmpty()) td += 0.25;
+    if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) {
+      const hit = (ts: Key[]) => !!broken([...base, ...ts], p) && !broken(ts, p) && !broken(base, p);
+      while (td < 30 && hit(thumbs(td))) td += 0.25;
+    }
+    return [...base, ...thumbs(td)];
   }
   const [cw, ch] = SWITCHES[p.sw].keycap;
   const caps = (ks: Key[], grow = 0) => m.CrossSection.union(ks.map(k => m.CrossSection.square([cw + grow, ch + grow], true).rotate(k.r).translate([k.x, k.y])));
   const mid = Math.min(2, p.cols - 1), home = Math.min(1, p.rows - 1), convex = p.bowl < -0.5 || p.dish < -0.5;
   const col = (i: number, x: number): Key[] => {
-    const r = -p.splay * (i - 2), across = chain(move(Math.abs(p.dish) > 0.5 ? x - (i - mid) * p.pitch : 0, STAGGER_K * (p[FINGERS[i]] - p.middle), 0), arc(-p.dish * (i - mid), ry, move(x, 0, 0), p.dish), rz(r));
+    // past 40 deg (cols 7-8 at steep dish) continue along the tangent, as presets' bend() does, so outer columns never tip past vertical under tent
+    const deg = -p.dish * (i - mid), lim = Math.max(-40, Math.min(40, deg));
+    const dishM = deg === lim ? arc(deg, ry, move(x, 0, 0), p.dish) : chain(arc(lim, ry, move(x, 0, 0), p.dish), move((deg - lim) / deg * (i - mid) * p.pitch, 0, 0));
+    const r = -p.splay * (i - 2), across = chain(move(Math.abs(p.dish) > 0.5 ? x - (i - mid) * p.pitch : 0, STAGGER_K * (p[FINGERS[i]] - p.middle), 0), dishM, rz(r));
     return Array.from({ length: p.rows }, (_, j) => framed(mul(across, arc(p.bowl * (j - home), rx, move(0, (j - home) * p.pitch, 0), p.bowl)), r, { up: j + 1 < p.rows ? i * p.rows + j + 1 : undefined, side: i + 1 < p.cols ? (i + 1) * p.rows + j : undefined }));
   };
   const xs: number[] = [], cols: Key[][] = [];
@@ -305,14 +352,39 @@ function laid(m: ManifoldToplevel, given: Params): Key[] {
     while (hit(col(i, x))) x += dir * 0.25;
     cols[i] = col(i, xs[i] = x);
   }
-  const keys = cols.flat(), a = keys[0], thumbs = (down: number) => thumbArc(a, cols[Math.min(1, p.cols - 1)][home], p, down);
+  const keys = cols.flat(), nIn = Math.min(Math.max(0, Math.round(p.inner)), p.rows);
+  // optional partial inner column beside col 0 on the index finger, level with the top rows; its ids come after all thumbs
+  let innerPos: Key[] = [];
+  if (nIn) {
+    const fromRow = p.rows - nIn;
+    const mkInner = (x: number): Key[] => {
+      const deg = -p.dish * (-1 - mid), lim = Math.max(-40, Math.min(40, deg));
+      const dishM = deg === lim ? arc(deg, ry, move(x, 0, 0), p.dish) : chain(arc(lim, ry, move(x, 0, 0), p.dish), move((deg - lim) / deg * (-1 - mid) * p.pitch, 0, 0));
+      const r = -p.splay * (-1 - 2), across = chain(move(Math.abs(p.dish) > 0.5 ? x - (-1 - mid) * p.pitch : 0, STAGGER_K * (p.index - p.middle), 0), dishM, rz(r));
+      return Array.from({ length: nIn }, (_, k) => {
+        const j = fromRow + k;
+        return framed(mul(across, arc(p.bowl * (j - home), rx, move(0, (j - home) * p.pitch, 0), p.bowl)), r, { side: j });
+      });
+    };
+    let x = xs[0] - p.pitch;
+    const hit = (ks: Key[]) => !caps(ks, 1).intersect(caps(keys, 1)).isEmpty()
+      || convex && ks.some(a => keys.some(b => overlap(bodyOf(a, p), bodyOf(b, p))));
+    while (hit(mkInner(x))) x -= 0.25;
+    innerPos = mkInner(x);
+  }
+  const fingers = nIn ? [...keys, ...innerPos] : keys;
+  const a = keys[0], thumbs = (down: number) => thumbArc(a, cols[Math.min(1, p.cols - 1)][home], p, down, p.thumbs, keys.length);
   let down = 0;
-  while (p.thumbs && !caps(thumbs(down), 1).intersect(caps(keys, 1)).isEmpty()) down += 0.25;
+  while (p.thumbs && !caps(thumbs(down), 1).intersect(caps(fingers, 1)).isEmpty()) down += 0.25;
   if (p.thumbs && convex) {
-    const between = (ts: Key[]) => !!broken([...keys, ...ts], p) && !broken(ts, p) && !broken(keys, p);
+    const between = (ts: Key[]) => !!broken([...fingers, ...ts], p) && !broken(ts, p) && !broken(fingers, p);
     while (down < 30 && between(thumbs(down))) down += 0.25;
   }
-  return [...keys, ...thumbs(down)];
+  const ts = thumbs(down);
+  if (!nIn) return [...keys, ...ts];
+  const inBase = keys.length + ts.length;
+  innerPos.forEach((k, i) => { if (i + 1 < nIn) k.up = inBase + i + 1; });
+  return [...keys, ...ts, ...innerPos];
 }
 
 // ---- keys that stop working: caps, at rest or pressed, into each other, or the room the case clears over a cap (a column straight up its own

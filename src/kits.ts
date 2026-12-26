@@ -109,11 +109,11 @@ const has = (shelf: string) => parts.some(q => q.src === shelf);
 const WIRED = () => whole() ? 'Wired, USB-C (KB2040)' : 'Wired split (KB2040 + TRS jack)';
 /** The setup in now, read off its parts (a link reopened has the parts, not the name). */
 function inUse() {
+  if (pending > 0 && active) return active.startsWith('Wired') ? WIRED() : active === DECK ? WIRELESS[500] : active;
   if (has('5302 KB2040')) return WIRED();
   if (has(FEATHER)) return WIRELESS[has('258 1200mAh lipo') ? 1200 : 500];                // the deck's own set, off the deck, is the plain wireless one
   if (has('4481 ItsyBitsy nRF52840')) return 'Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)';
   if (has('4410 Micro Lipo USBC')) return 'Battery power for your own controller (USB-C charger, 500 mAh)';
-  if (pending > 0 && active) return active.startsWith('Wired') ? WIRED() : active === DECK ? WIRELESS[500] : active;
 }
 /** The board or its wiring changed: the setup in goes back in on the new seats (a split's wired one gains its jack, a one-piece's loses it);
  *  with none, the board's usual one. */
