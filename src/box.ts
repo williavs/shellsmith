@@ -208,7 +208,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     M.cylinder(FLANGE, c.df / 2, c.df / 2, 48),
     M.cylinder(over + 1 + FLANGE + FLANGE_AIR, c.d / 2, c.d / 2, 48),
     M.cylinder(CAP_PIN + 0.2, c.w / 2, c.w / 2, 48).translate([0, 0, -CAP_PIN]),
-  ]).translate([c.cx, c.cy, H - FLANGE - FLANGE_AIR]))), warn) : undefined;
+  ]).translate([c.cx, c.cy, H - FLANGE - FLANGE_AIR])))) : undefined;
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
-  return { loose, body: mesh(body, warn), bottom: mesh(lid, warn), ...(caps && { caps }), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
+  return { loose, body: mesh(body), bottom: mesh(lid), ...(caps && { caps }), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
 }

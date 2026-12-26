@@ -361,13 +361,11 @@ export function broken(keys: Key[], p: Params): string | undefined {
 }
 
 const f32Buf = new ArrayBuffer(4), f32View = new Float32Array(f32Buf), u32View = new Uint32Array(f32Buf);
-/** Next representable float32 from `x` in direction `dir` (±1), at least 2 µm / 1e-6 away from 0 so STEP WELD (1e-6) cannot re-merge it. */
+/** Next representable float32 from `x` in direction `dir` (±1), at least 2 µm away when float32 ULP < 1 µm (|x| < 8.4) so STEP WELD (1e-6) cannot re-merge it. */
 function stepF32(x: number, dir: number, steps = 1): number {
   f32View[0] = x;
-  if (Math.abs(f32View[0]) < 1e-3) return Math.fround(f32View[0] + dir * steps * 2e-6);
-  const neg = (u32View[0] >>> 31) !== 0;
-  if ((dir > 0) !== neg) u32View[0] += steps;
-  else u32View[0] -= steps;
+  if (Math.abs(f32View[0]) < 8.4) return Math.fround(f32View[0] + dir * steps * 2e-6);
+  u32View[0] += (dir > 0) !== ((u32View[0] >>> 31) !== 0) ? steps : -steps;
   return f32View[0];
 }
 
@@ -495,41 +493,31 @@ function cleanF32(posIn: Float32Array, idx: Uint32Array, sepSign = -1): Mesh {
         }
         if (dead.size) tris = tris.filter((_, t) => !dead.has(t));
       }
-      // Any remaining live duplicate coordinates cannot be welded without creating 4-face non-manifold edges: separate them by 1 float32 ULP along their vertex normal.
-      if (sepSign !== 0) {
-        const live = new Uint8Array(nVert);
-        for (const c of tris) { live[c[0]] = 1; live[c[1]] = 1; live[c[2]] = 1; }
-        const rem: number[][] = [], taken = new Set<string>(), dupSet = new Set<number>();
-        for (let v = 0; v < nVert; v++) if (live[v]) taken.add(`${pos[v * 3]},${pos[v * 3 + 1]},${pos[v * 3 + 2]}`);
-        for (const vs of groups.values()) {
-          const lv = vs.filter(v => live[v]);
-          if (lv.length > 1) { rem.push(lv); for (const v of lv) dupSet.add(v); }
+      // Any remaining live duplicate coordinates cannot be welded without creating 4-face non-manifold edges: separate by 1 float32 ULP along vertex normal.
+      const live = new Uint8Array(nVert);
+      for (const c of tris) { live[c[0]] = 1; live[c[1]] = 1; live[c[2]] = 1; }
+      const rem: number[][] = [], taken = new Set<string>(), dupSet = new Set<number>();
+      for (let v = 0; v < nVert; v++) if (live[v]) taken.add(`${pos[v * 3]},${pos[v * 3 + 1]},${pos[v * 3 + 2]}`);
+      for (const vs of groups.values()) { const lv = vs.filter(v => live[v]); if (lv.length > 1) { rem.push(lv); lv.forEach(v => dupSet.add(v)); } }
+      if (rem.length) {
+        lastCleanSep = true;
+        pos = posIn.slice();
+        const nx = new Float64Array(nVert), ny = new Float64Array(nVert), nz = new Float64Array(nVert);
+        for (const c of tris) {
+          const [a, b, d] = c;
+          if (!dupSet.has(a) && !dupSet.has(b) && !dupSet.has(d)) continue;
+          const ux = pos[b * 3] - pos[a * 3], uy = pos[b * 3 + 1] - pos[a * 3 + 1], uz = pos[b * 3 + 2] - pos[a * 3 + 2];
+          const vx = pos[d * 3] - pos[a * 3], vy = pos[d * 3 + 1] - pos[a * 3 + 1], vz = pos[d * 3 + 2] - pos[a * 3 + 2];
+          const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+          for (const v of c) if (dupSet.has(v)) { nx[v] += cx; ny[v] += cy; nz[v] += cz; }
         }
-        if (rem.length) {
-          lastCleanSep = true;
-          pos = posIn.slice();
-          const nx = new Float64Array(nVert), ny = new Float64Array(nVert), nz = new Float64Array(nVert);
-          for (const c of tris) {
-            const a = c[0], b = c[1], d = c[2];
-            if (!dupSet.has(a) && !dupSet.has(b) && !dupSet.has(d)) continue;
-            const ux = pos[b * 3] - pos[a * 3], uy = pos[b * 3 + 1] - pos[a * 3 + 1], uz = pos[b * 3 + 2] - pos[a * 3 + 2];
-            const vx = pos[d * 3] - pos[a * 3], vy = pos[d * 3 + 1] - pos[a * 3 + 1], vz = pos[d * 3 + 2] - pos[a * 3 + 2];
-            const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
-            for (const v of c) if (dupSet.has(v)) { nx[v] += cx; ny[v] += cy; nz[v] += cz; }
-          }
-          for (const lv of rem) for (let i = 1; i < lv.length; i++) {
-            const v = lv[i], n = [nx[v], ny[v], nz[v]];
-            const axes = [0, 1, 2].sort((a, b) => Math.abs(n[b]) - Math.abs(n[a]));
-            let placed = false;
-            for (let steps = 1; steps <= 4 && !placed; steps++) {
-              for (const ax of axes) {
-                const val = stepF32(pos[v * 3 + ax], (n[ax] >= 0 ? 1 : -1) * sepSign, steps);
-                const p3 = [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]];
-                p3[ax] = val;
-                const k = `${p3[0]},${p3[1]},${p3[2]}`;
-                if (!taken.has(k)) { pos[v * 3 + ax] = val; taken.add(k); placed = true; break; }
-              }
-            }
+        for (const lv of rem) for (let i = 1; i < lv.length; i++) {
+          const v = lv[i], n = [nx[v], ny[v], nz[v]], axes = [0, 1, 2].sort((a, b) => Math.abs(n[b]) - Math.abs(n[a]));
+          outer: for (let steps = 1; steps <= 4; steps++) for (const ax of axes) {
+            const val = stepF32(pos[v * 3 + ax], (n[ax] >= 0 ? 1 : -1) * sepSign, steps);
+            const p3 = [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]]; p3[ax] = val;
+            const k = `${p3[0]},${p3[1]},${p3[2]}`;
+            if (!taken.has(k)) { pos[v * 3 + ax] = val; taken.add(k); break outer; }
           }
         }
       }
@@ -643,8 +631,8 @@ export let meshGuardTrips = 0;
 
 /** A solid's triangles, read back as a slicer or CAD reads them: sub-float32 slivers are collapsed in float64 first, loose fins
  *  (under 0.05 mm average thickness, preserving real interior voids) are dropped, and float32-collapsed edges/needles are cleaned.
- *  Guarded read and cleaned plain float32 are checked without boolean XORs; only a fallback winner needing 1-ULP separation pays for XOR. */
-export const mesh = (s: Manifold, _warn?: string[]): Mesh => {
+ *  Candidates are ranked purely by zero-boolean checks (slicerCheck, volume, centred 1st moment, area, piece count) in a strict total order. */
+export const mesh = (s: Manifold): Mesh => {
   const C = s.constructor as new (m: unknown) => Manifold, junk: Manifold[] = [];
   const v0 = s.volume(), maxDV = 0.5;
   const bb = s.boundingBox(), scale = Math.max(...bb.min.map(Math.abs), ...bb.max.map(Math.abs), 1);
@@ -668,9 +656,8 @@ export const mesh = (s: Manifold, _warn?: string[]): Mesh => {
     let nV = 0, nT = 0;
     for (const gm of ms) { nV += gm.vertProperties.length; nT += gm.triVerts.length; }
     const vp = new Float32Array(nV), tv = new Uint32Array(nT);
-    let vo = 0, to = 0, vBase = 0;
-    for (const gm of ms) {
-      vp.set(gm.vertProperties, vo);
+    for (let vo = 0, to = 0, vBase = 0, j = 0; j < ms.length; j++) {
+      const gm = ms[j]; vp.set(gm.vertProperties, vo);
       for (let i = 0; i < gm.triVerts.length; i++) tv[to + i] = gm.triVerts[i] + vBase;
       vo += gm.vertProperties.length; to += gm.triVerts.length; vBase += gm.vertProperties.length / 3;
     }
@@ -678,42 +665,35 @@ export const mesh = (s: Manifold, _warn?: string[]): Mesh => {
     junk.push(c);
     return c;
   };
-  let guarded = true, clean = false, lastMan = pre, trippedRead: Manifold | undefined, preTidy: typeof g | undefined;
-  for (let pass = 0; pass < 4 && !clean; pass++) {
+  let guarded = true, lastMan = pre, trippedRead: Manifold | undefined;
+  for (let pass = 0; pass < 4; pass++) {
     const read = new C(new Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: g.triVerts, tolerance: tol }));
     junk.push(read);
     if (Math.abs(read.volume() - v0) > maxDV) { guarded = false; if (pass === 0 && read.status() === 'NoError') trippedRead = read; break; }
-    const pieces = read.decompose();
+    const pieces = read.decompose(), keep = keepPieces(pieces);
     junk.push(...pieces);
-    const keep = keepPieces(pieces);
-    if (keep.length === pieces.length) {
-      lastMan = read; g = read.getMesh();
-      if (pass) { clean = true; break; }
-    } else if (keep.length) {
+    if (keep.length === pieces.length) { lastMan = read; g = read.getMesh(); if (pass) break; }
+    else if (keep.length) {
       const next = joinPieces(keep, tol);
       if (Math.abs(next.volume() - v0) > maxDV) { guarded = false; break; }
       lastMan = next; g = next.getMesh();
-    } else {
-      guarded = false; break;
-    }
+    } else { guarded = false; break; }
   }
   if (guarded) {
     const tidy = lastMan.simplify(tol);
     junk.push(tidy);
-    if (Math.abs(tidy.volume() - v0) <= maxDV) { preTidy = g; g = tidy.getMesh(); }
+    if (Math.abs(tidy.volume() - v0) <= maxDV) g = tidy.getMesh();
   }
   const sRaw = s.getMesh(), sArea = s.surfaceArea();
   const mS = meshMoments(sRaw.vertProperties, sRaw.triVerts);
   const c0x = v0 ? mS[1] / v0 : 0, c0y = v0 ? mS[2] / v0 : 0, c0z = v0 ? mS[3] / v0 : 0;
   let sKeptPos: number | undefined;
-  const getSKeptPos = () => {
-    if (sKeptPos === undefined) { const ps = s.decompose(); junk.push(...ps); sKeptPos = keepPieces(ps).filter(p => p.volume() > 0).length; }
-    return sKeptPos;
-  };
   const extraPosOf = (o: Manifold) => {
     const ps = o.decompose(); junk.push(...ps);
     const nPos = ps.filter(p => p.volume() > 0).length;
-    return nPos <= 1 ? 0 : Math.max(0, nPos - getSKeptPos());
+    if (nPos <= 1) return 0;
+    if (sKeptPos === undefined) { const sp = s.decompose(); junk.push(...sp); sKeptPos = keepPieces(sp).filter(p => p.volume() > 0).length; }
+    return Math.max(0, nPos - sKeptPos);
   };
   type Scored = { mesh: Mesh; o: Manifold; badEdge: number; stepBad: boolean; valid: boolean; extraPos: number; flat: number; sep: boolean; dv: number; dm: number; da: number; err: number };
   const evalCand = (cand: Mesh, checkPos: boolean, sep: boolean): Scored => {
@@ -735,82 +715,45 @@ export const mesh = (s: Manifold, _warn?: string[]): Mesh => {
     return { mesh: cand, o, badEdge: chk.open + chk.doubled, stepBad: chk.stepBad, valid, extraPos, flat: chk.flat, sep, dv, dm, da, err: dv + dm + cv };
   };
   const done = (out: Mesh) => { for (const p of new Set(junk)) p.delete(); return out; };
-  const fastOk = (sc: Scored) => sc.valid && !sc.badEdge && !sc.stepBad && !sc.flat && !sc.extraPos && sc.dv <= 0.08 && sc.dm <= 0.15 && sc.da <= 200;
-  const c1 = guarded ? cleanF32(g.vertProperties, g.triVerts, -1) : undefined, c1Sep = guarded && lastCleanSep;
-  const sc1 = c1 ? evalCand(c1, false, c1Sep) : undefined;
-  if (sc1 && fastOk(sc1)) return done(c1!);
+  const fastOk = (sc: Scored) => sc.valid && !sc.badEdge && !sc.stepBad && !sc.flat && sc.dv <= 0.25 && sc.dm <= 0.25 && sc.da <= 200;
+  const sc1 = guarded ? evalCand(cleanF32(g.vertProperties, g.triVerts, -1), false, lastCleanSep) : undefined;
+  if (sc1 && fastOk(sc1)) return done(sc1.mesh);
   if (!guarded) meshGuardTrips++;
-  // Plain float32 of the solid, cleaned: cheap zero-boolean check before building fallback candidates.
-  const rawCleaned = cleanF32(sRaw.vertProperties, sRaw.triVerts, -1), rawSep = lastCleanSep;
-  const scRaw = evalCand(rawCleaned, true, rawSep);
-  if (!scRaw.sep && fastOk(scRaw)) return done(rawCleaned);
-  const better = (a: Scored, b: Scored) => {
-    if (a.badEdge !== b.badEdge) return a.badEdge < b.badEdge;
-    if (a.stepBad !== b.stepBad) return !a.stepBad;
-    if (a.valid !== b.valid) return a.valid;
-    if (a.extraPos !== b.extraPos) return a.extraPos < b.extraPos;
-    if ((a.flat === 0) !== (b.flat === 0)) return a.flat === 0;
-    if (a.sep !== b.sep && Math.abs(a.err - b.err) <= 0.5) return !a.sep;
-    if (Math.abs(a.err - b.err) <= 0.08 && a.flat !== b.flat) return a.flat < b.flat;
-    return a.err < b.err;
+  const scRaw = evalCand(cleanF32(sRaw.vertProperties, sRaw.triVerts, -1), true, lastCleanSep);
+  if (!scRaw.sep && !scRaw.extraPos && fastOk(scRaw)) return done(scRaw.mesh);
+  // Strict lexicographic total order: topology clean > STEP clean > valid > no loose fins > no flat tris > error + sep penalty.
+  const rank = (c: Scored) => [c.badEdge, +c.stepBad, +!c.valid, c.extraPos, c.flat, c.err + (c.sep ? 0.5 : 0)];
+  let best = scRaw, bestR = rank(scRaw);
+  const take = (sc: Scored) => {
+    const r = rank(sc);
+    for (let i = 0; i < r.length; i++) if (r[i] !== bestR[i]) { if (r[i] < bestR[i]) { best = sc; bestR = r; } return; }
   };
-  const scored: Scored[] = [scRaw], plusSrc: [Float32Array, Uint32Array][] = [];
-  const addClean = (vp: Float32Array, tv: Uint32Array, forceSep = false) => {
-    const m = cleanF32(vp, tv, -1);
-    scored.push(evalCand(m, true, forceSep || lastCleanSep));
-    if (lastCleanSep) plusSrc.push([vp, tv]);
-  };
-  if (rawSep) plusSrc.push([sRaw.vertProperties, sRaw.triVerts]);
+  if (scRaw.sep) take(evalCand(cleanF32(sRaw.vertProperties, sRaw.triVerts, 1), true, lastCleanSep));
   if (sc1) {
     if (sc1.valid) sc1.extraPos = extraPosOf(sc1.o);
-    scored.push(sc1);
-    if (c1Sep) plusSrc.push([g.vertProperties, g.triVerts]);
-    if (preTidy) addClean(preTidy.vertProperties, preTidy.triVerts);
+    take(sc1);
   } else if (trippedRead) {
     const trS = trippedRead.simplify(tol); junk.push(trS);
     const trg = trS.getMesh();
-    addClean(trg.vertProperties, trg.triVerts);
+    take(evalCand(cleanF32(trg.vertProperties, trg.triVerts, -1), true, lastCleanSep));
   }
-  // 06d66fb's exact read, cleaned.
-  let g06 = sRaw, clean06 = false;
-  for (let pass = 0; pass < 4 && !clean06; pass++) {
-    const read = new C(new Mesh({ numProp: g06.numProp, vertProperties: g06.vertProperties, triVerts: g06.triVerts })), pieces = read.decompose();
+  // 06d66fb-style read (preserving interior voids via keepPieces/joinPieces), cleaned.
+  let g06 = sRaw;
+  for (let pass = 0; pass < 4; pass++) {
+    const read = new C(new Mesh({ numProp: g06.numProp, vertProperties: g06.vertProperties, triVerts: g06.triVerts })), pieces = read.decompose(), keep = keepPieces(pieces);
     junk.push(read, ...pieces);
-    const keep = pieces.filter(p => 2 * p.volume() > 0.05 * p.surfaceArea());
-    if (pass && keep.length === pieces.length) { clean06 = true; break; }
-    g06 = (keep.length === pieces.length || !keep.length ? read : keep.reduce((a, b) => { const c = a.add(b); junk.push(c); return c; })).getMesh();
+    if (pass && keep.length === pieces.length) break;
+    g06 = (keep.length === pieces.length || !keep.length ? read : joinPieces(keep)).getMesh();
   }
-  const tidy06 = new C(new Mesh({ numProp: g06.numProp, vertProperties: g06.vertProperties, triVerts: g06.triVerts })).simplify(1e-4);
-  junk.push(tidy06); g06 = tidy06.getMesh();
-  addClean(g06.vertProperties, g06.triVerts);
-  if (scRaw.valid && (!rawSep || scRaw.extraPos || scRaw.flat || scRaw.stepBad)) {
-    const ps = scRaw.o.decompose(); junk.push(...ps);
-    const kp = keepPieces(ps);
-    const oKeep = kp.length === ps.length || !kp.length ? scRaw.o : joinPieces(kp);
-    const oSimp = oKeep.simplify(1e-4); junk.push(oSimp);
+  const m06 = new C(new Mesh({ numProp: g06.numProp, vertProperties: g06.vertProperties, triVerts: g06.triVerts })), tidy06 = m06.simplify(1e-4);
+  junk.push(m06, tidy06); g06 = tidy06.getMesh();
+  take(evalCand(cleanF32(g06.vertProperties, g06.triVerts, -1), true, lastCleanSep));
+  if (scRaw.valid) {
+    const ps = scRaw.o.decompose(), kp = keepPieces(ps); junk.push(...ps);
+    const oSimp = (kp.length === ps.length || !kp.length ? scRaw.o : joinPieces(kp)).simplify(1e-4);
+    junk.push(oSimp);
     const og = oSimp.getMesh();
-    addClean(og.vertProperties, og.triVerts, rawSep);
-  }
-  let best = scored[0];
-  for (let i = 1; i < scored.length; i++) if (better(scored[i], best)) best = scored[i];
-  // Only when the winning read needed 1-ULP vertex separation (which can self-intersect without shifting signed volume) do we try +1 and pay for boolean XORs.
-  if (best.sep && best.valid) {
-    for (const [vp, tv] of plusSrc) {
-      const mp = cleanF32(vp, tv, 1);
-      const sp = evalCand(mp, true, lastCleanSep);
-      scored.push(sp);
-      if (better(sp, best)) best = sp;
-    }
-    const tier = scored.filter(sc => sc.valid && sc.badEdge === best.badEdge && sc.stepBad === best.stepBad && sc.extraPos === best.extraPos && (sc.flat === 0) === (best.flat === 0));
-    if (tier.length > 1) {
-      let bestXor = Infinity;
-      for (const sc of tier) {
-        const a = s.subtract(sc.o), b = sc.o.subtract(s);
-        junk.push(a, b);
-        const xor = Math.max(0, a.volume()) + Math.max(0, b.volume());
-        if (xor < bestXor) { bestXor = xor; best = sc; }
-      }
-    }
+    take(evalCand(cleanF32(og.vertProperties, og.triVerts, -1), true, scRaw.sep || lastCleanSep));
   }
   return done(best.mesh);
 };
@@ -1107,7 +1050,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (hinged) { bottom = bottom.add(hinged.plate).subtract(hinged.cuts); warn.push(...hinged.warn); }
   const bb = body.boundingBox();
   // (no simplify() here: on this mesh manifold 3.5.5's simplify moved faces and lost 270 mm3 of a Microdox case)
-  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body, warn), bottom: mesh(bottom, warn), plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
+  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body), bottom: mesh(bottom), plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
     ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
 }
 
