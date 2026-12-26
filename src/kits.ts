@@ -120,7 +120,7 @@ function inUse() {
 export const reseat = () => setup(S.p.preset === 'shellsmith/deck' ? DECK : inUse() ?? WIRED());   // the deck's setup is part of that board
 // the keys moved (a slider, a board unlocked into your own layout): the setup moves with them, or it is left standing where the old keys were.
 // One reseat at a time: it reads the keys as they are when it runs, so a slider's many builds need only the one queued
-const keysAt = () => S.last?.keys.map(k => `${k.x.toFixed(1)},${k.y.toFixed(1)}`).join(' ') ?? '';
+const keysAt = () => (S.last?.keys.map(k => `${k.x.toFixed(1)},${k.y.toFixed(1)}`).join(' ') ?? '') + (S.p.soft > 0 ? `|s${S.p.soft}` : '');
 let seatedAt = '';
 onBuilt.push(() => {
   if (S.p.mode === 'box' || pending || !hasSetup() || keysAt() === seatedAt) return;

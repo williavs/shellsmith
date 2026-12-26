@@ -24,7 +24,7 @@ export const piecesOf = (m: ManifoldToplevel, q: Part) => {
 export const hullOf = (m: ManifoldToplevel, q: Part) => q.hull ??= m.Manifold.union(piecesOf(m, q));
 
 /** size: the grill hole size (smaller where the window cannot hold it). wall: the case wall's thickness (a socket's nose stands in it). */
-export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall }: { grill: number; wall: number }) {
+export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall, soft = 0 }: { grill: number; wall: number; soft?: number }) {
   const { Manifold, CrossSection } = m;
   const hulls = parts.map(q => hullOf(m, q).transform(q.matrix as never));
   const none = Manifold.cube(1).subtract(Manifold.cube(1)), tall = (cs: CrossSection) => cs.isEmpty() ? none : cs.extrude(BIG);   // extruding (or trimming) nothing gives an INVALID solid that empties every boolean it touches
@@ -110,16 +110,35 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       return CrossSection.union([isles[0].offset(-0.5), ...isles.slice(1).filter(i => i.area() > 3).map(i => i.offset(0.5))]).extrude(60);
     }
     if (q.port! <= -4 && q.port! >= -6) { const g = grill(q.hull!.project().offset(-1), q.port!); return g.isEmpty() ? none : g.extrude(60); }
-    if (threaded(q)) return rod(q, 60);
+    if (threaded(q)) {
+      if (!soft) return rod(q, 60);
+      // soft: keep exactly SKIN of wall between shoulder and nut, counterboring outward for nut + 10 mm round TRS / barrel plug through flare & roll
+      const { b, onX, s } = facing(q), a = onX ? 0 : 1, at: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+      const cr = Math.max(q.mount![0] / 2 + 3.0, 5.5), keep = Math.min(SKIN, Math.max(0.4, q.mount![1] - CLEAR - 0.4));
+      at[a] = (s > 0 ? b.max[a] : b.min[a]) - s * Math.max(0.2, q.mount![1] - CLEAR - keep);
+      return rod(q, 60).add(Manifold.cylinder(60, cr, cr, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]).translate(at));
+    }
     // out through a wall: stand that end (or side) up, take the outline seen from there plus 1.5 for a plug's body, lay it back down. Out of
     // an end that is the socket's outline, not the board's; out of a side, the whole part's (a slide switch's lever travels along it)
     const { onX, s } = facing(q), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0];
-    if (![-2, -3].includes(q.port!)) return q.hull!.rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
+    if (![-2, -3].includes(q.port!)) {
+      if (!soft) return q.hull!.rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
+      const sideRot = q.hull!.rotate(up), sb = sideRot.boundingBox(), sf = sideRot.project();
+      return sf.offset(1.5).extrude(sb.max[2] + 60).add(sf.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, sb.max[2]])).rotate(up.map(v => -v) as V3);
+    }
     // a socket set back from the wall (a board stacked under a bigger one: the wall forms at that one) has a pocket from its face out, as wide
     // as a plug's grip: a USB-C plug's is 12.35 x 6.5 at most (USB-C spec), 1.7 and 1.6 round its 8.94 x 3.26 socket, so 2.2 with air, square
     // cornered as the grip is. A socket at the wall has its face outside it already: the pocket starts past the case and changes nothing
-    const tip = nose(q).rotate(up), face = tip.project(), z = tip.boundingBox().max[2];
-    return face.offset(1.5).extrude(60).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
+    const tip = nose(q).rotate(up), face = tip.project(), tb = tip.boundingBox(), z = tb.max[2];
+    if (!soft) return face.offset(1.5).extrude(60).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
+    // soft: ensure a real USB-C (12.4 x 6.5) or TRS (10 round) plug passes cleanly from socket face out through the flared wall and roll
+    const from = Math.min(0, tb.min[2]), fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1];
+    const fcx = (fb.min[0] + fb.max[0]) / 2, fcy = (fb.min[1] + fb.max[1]) / 2;
+    const plugCS = Math.max(fw, fh) >= 1.5 * Math.min(fw, fh)
+      ? CrossSection.square([fw >= fh ? Math.max(fw + 4.4, 13.0) : Math.max(fw + 4.4, 7.2), fw >= fh ? Math.max(fh + 4.4, 7.2) : Math.max(fh + 4.4, 13.0)], true).translate([fcx, fcy])
+      : CrossSection.circle(Math.max(Math.hypot(fw, fh) / 2 + 2.2, 5.4), 32).translate([fcx, fcy]);
+    const pocketCS = face.offset(2.2, 'Miter', 2.2).add(plugCS);
+    return face.offset(1.5).extrude(z - from + 60).translate([0, 0, from]).add(pocketCS.extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
   };
   const poly = (plan: number[]) => {
     const pts: [number, number][] = [];
@@ -137,7 +156,13 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       if (cs.isEmpty()) return none;
       const tip = cs.extrude(Math.max(0.5, bit.hi - bit.lo)).translate([0, 0, bit.lo]).rotate(up), face = tip.project(), tb = tip.boundingBox();
       const from = Math.min(tb.min[2], tb.max[2] - wall - 2);
-      return face.offset(1.5).extrude(60).translate([0, 0, from]).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, tb.max[2]])).rotate(up.map(v => -v) as V3);
+      if (!soft) return face.offset(1.5).extrude(60).translate([0, 0, from]).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, tb.max[2]])).rotate(up.map(v => -v) as V3);
+      const fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1];
+      const fcx = (fb.min[0] + fb.max[0]) / 2, fcy = (fb.min[1] + fb.max[1]) / 2;
+      const plugCS = Math.max(fw, fh) >= 1.5 * Math.min(fw, fh)
+        ? CrossSection.square([fw >= fh ? Math.max(fw + 4.4, 13.0) : Math.max(fw + 4.4, 7.2), fw >= fh ? Math.max(fh + 4.4, 7.2) : Math.max(fh + 4.4, 13.0)], true).translate([fcx, fcy])
+        : CrossSection.circle(Math.max(Math.hypot(fw, fh) / 2 + 2.2, 5.4), 32).translate([fcx, fcy]);
+      return face.offset(1.5).extrude(tb.max[2] - from + 60).translate([0, 0, from]).add(face.offset(2.2, 'Miter', 2.2).add(plugCS).extrude(60).translate([0, 0, tb.max[2]])).rotate(up.map(v => -v) as V3);
     }
     if (bit.kind === 'light' || bit.kind === 'mic' || bit.kind === 'sensor') {
       const [cx, cy] = center(bit.plan), r = bit.kind === 'light' ? 0.8 : bit.kind === 'mic' ? 0.6 : 1;

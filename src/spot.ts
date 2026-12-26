@@ -1,5 +1,6 @@
 // Where a part goes when it is added: the cheapest place that gives it what it wants (kind.ts says what that is).
 import * as THREE from 'three';
+import { PRESETS } from './boards';
 import { SWITCHES, stabsOf, type Key } from './geom';
 import { S, parts, type Spot } from './state';
 
@@ -150,11 +151,13 @@ export function inKeys(mesh: THREE.Mesh) {
   return allKeys().some(k => b.max.z > floorOf(k) - 0.5 && !apart(k));
 }
 
-export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind }: Spot) {
+export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount }: Spot) {
   const box = mesh.geometry.boundingBox!, size = box.getSize(new THREE.Vector3()), pitch = S.p.pitch;
   const keys = allKeys();
   const M = new THREE.Matrix4().fromArray(S.last!.plate), v = new THREE.Vector3();
-  const body = bodyOf(), edge = pitch / 2 + S.p.gap + 0.6 + S.p.wall;   // edge: from a key's centre to the outside of the wall behind it
+  const softOut = S.p.soft > 0 ? S.p.soft * (S.p.hinge && !PRESETS[S.p.preset]?.one ? 1 : 0.4) : 0;
+  const mountOut = S.p.soft > 0 && mount ? Math.max(0, mount[1] - 1.2) : 0;
+  const body = bodyOf(), edge = pitch / 2 + S.p.gap + 0.6 + S.p.wall + softOut + mountOut;   // edge: from a key's centre to the outside of the wall behind it
   // how high it can hang under some keys: 1 mm under the switches
   const hang = (under: Key[]) => Math.min(...under.map(floorOf)) - 1 - box.max.z;
   const room = (at: P[], z: number) => Math.min(...at.map(([a, b]) => v.set(a, b, z + box.min.z).applyMatrix4(M).z));   // how far off the floor it would hang there, as the case stands
@@ -175,13 +178,15 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind }: Spot
   if (behind !== undefined) {                                       // a deck's parts: one row behind the keys, fronts on a line 2 mm off the caps, long side across; a socket looks out the back
     const xs = keys.map(k => k.x), lo = Math.min(...xs), h = wall ? long : Math.min(size.x, size.y);
     mesh.rotation.set(0, 0, wall ? face : size.y > size.x ? Math.PI / 2 : 0);
-    mesh.position.set(lo + behind * (Math.max(...xs) - lo), Math.max(...keys.map(k => k.y)) + pitch / 2 + 2 + h / 2, beside);
+    mesh.position.set(lo + behind * (Math.max(...xs) - lo), Math.max(...keys.map(k => k.y)) + pitch / 2 + 2 + h / 2 + (wall ? softOut : 0), beside);
     return;
   }
 
   if (to) {                                                         // a seat it was given: beside the keys it sits just under the plate, under them it hangs below the switches
     // its footprint is the catalog part's, not the board's own: where a corner would foul a switch it moves toward the other half, up to 14 mm
-    const [x0, y, turn] = to, w = turn ? long : wide, h = turn ? wide : long, ends = (x: number) => [...corners(x, y, w, h), [x, y] as P];
+    const [rawX, rawY, turn] = to, push = wall && to[3] === undefined ? softOut : 0;
+    const x0 = rawX - Math.round(Math.sin(turn * Math.PI / 2)) * push, y = rawY + Math.round(Math.cos(turn * Math.PI / 2)) * push;
+    const w = turn ? long : wide, h = turn ? wide : long, ends = (x: number) => [...corners(x, y, w, h), [x, y] as P];
     const fouls = (at: P[]) => at.some(([a, b]) => keys.some(k => Math.abs(k.x - a) < body && Math.abs(k.y - b) < body));
     // on its own PCB (a 4th number: how high over the board) it is soldered where the footprint is and does not shift: on the board beside
     // the keys; under them it hangs below the switches' pins like any part there

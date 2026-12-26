@@ -85,6 +85,52 @@ const boards = () => (['m2', 'm25', 'm3'] as const).flatMap(size => {
 const hardware = () => [plate(), ...boards()].filter(Boolean).join('\n') || 'No screws.';
 onBuilt.push(() => { $('#screwNote').textContent = hardware(); });                         // what the build found room for
 
+// case style: Plain (soft = 0) or Soft (soft = 4..12, default 8). A new keyboard starts Soft when tented or bowled; an open design keeps its style
+let styleLocked = location.hash.length >= 2, autoRim: number | undefined, lastSoft = S.p.soft >= 4 ? S.p.soft : 8;
+const caseStyle = $<HTMLSelectElement>('#caseStyle'), flowRow = $('#flowRow'), flowNum = $<HTMLInputElement>('#flowNum'), flowRange = $<HTMLInputElement>('#flowRange');
+const wantsSoft = (p: Params) => p.mode !== 'box' && (p.tent !== 0 || p.bowl !== 0 || p.dish !== 0);
+const applyStyleDefault = () => {
+  if (styleLocked || parts.length || S.p.mode === 'box') return;
+  if (wantsSoft(S.p)) {
+    S.p.soft = 8;
+    if (S.p.rim === 0) { autoRim = 0; S.p.rim = 3; }
+  } else {
+    S.p.soft = 0;
+    if (autoRim !== undefined && S.p.rim === 3) S.p.rim = autoRim;
+    autoRim = undefined;
+  }
+};
+caseStyle.onchange = () => {
+  styleLocked = true;
+  if (caseStyle.value === 'soft') {
+    S.p.soft = lastSoft >= 4 && lastSoft <= 12 ? lastSoft : 8;
+    if (S.p.rim === 0) { autoRim = 0; S.p.rim = 3; } else autoRim = undefined;
+  } else {
+    if (S.p.soft > 0) lastSoft = S.p.soft;
+    S.p.soft = 0;
+    if (autoRim !== undefined && S.p.rim === 3) S.p.rim = autoRim;
+    autoRim = undefined;
+  }
+  sync.forEach(f => f());
+  if (hasSetup()) reseat(); else rebuild();
+};
+const setFlow = (v: number) => {
+  styleLocked = true;
+  const clamped = Math.min(12, Math.max(4, Math.round(v) || 8));
+  lastSoft = clamped;
+  flowNum.value = flowRange.value = String(clamped);
+  if (clamped !== S.p.soft) { S.p.soft = clamped; sync.forEach(f => f()); rebuild(); }
+};
+flowRange.oninput = () => setFlow(+flowRange.value);
+flowNum.onchange = () => setFlow(+flowNum.value);
+sync.push(() => {
+  const on = S.p.soft > 0;
+  if (on) lastSoft = S.p.soft;
+  caseStyle.value = on ? 'soft' : 'plain';
+  flowRow.hidden = !on;
+  flowNum.value = flowRange.value = String(on ? S.p.soft : lastSoft);
+});
+
 const preset = $<HTMLSelectElement>('#preset');
 preset.add(new Option('Fitted to my hand', ''));
 for (const [k, v] of Object.entries(PRESETS).sort((a, b) => a[1].name.localeCompare(b[1].name))) preset.add(new Option(v.name.replace(' (flattened)', ''), k));
@@ -106,6 +152,7 @@ function choose(v: string, seat = true) {
   // what the last board's body set (the typedeck's wrist rest, hinge and floor) goes back to the default first: it was that board's, not yours
   Object.assign(S.p, Object.fromEntries(Object.keys(BODY[S.p.preset] ?? {}).map(k => [k, DEFAULTS[k as keyof Params]])));
   Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, thumbFan: DEFAULTS.thumbFan, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0, thumbRows: DEFAULTS.thumbRows, addThumbs: 0, inner: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [], ...(shape ? { addThumbs: 0, thumbRows: DEFAULTS.thumbRows, inner: 0 } : {}) });   // keys moved or removed by hand belong to the old keys
+  applyStyleDefault();
   clearHand();
   clearWhys.forEach(f => f());
   refitLift();
@@ -184,7 +231,7 @@ onBuilt.push(r => {
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
 const COUNTS = new Set<keyof Params>(['cols', 'rows', 'inner', 'thumbs', 'addThumbs', 'thumbRows']);
-const set = (k: keyof Params, v: number) => { if (willUnlock(S.p, k)) unlock(); if (COUNTS.has(k)) { S.p.edits = []; S.p.gone = []; }   // the keys are counted anew: a hand move or removal would land on another key
+const set = (k: keyof Params, v: number) => { styleLocked = true; if (k === 'rim') autoRim = undefined; if (willUnlock(S.p, k)) unlock(); if (COUNTS.has(k)) { S.p.edits = []; S.p.gone = []; }   // the keys are counted anew: a hand move or removal would land on another key
   (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); if (REFIT.has(k)) refitLift(); sync.forEach(f => f()); rebuild(); };
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
@@ -288,7 +335,8 @@ sync.push(() => {
 const thumbNote = () => { $('#thumbNote').hidden = S.p.thumb.length !== 3 || !!S.p.preset || !S.p.thumbs || !!S.last && !S.last.keys.some(k => k.thumb); };
 onBuilt.push(thumbNote);
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs
-sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw'].map(id => segment($<HTMLSelectElement>(id)))));
+sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw', '#caseStyle'].map(id => segment($<HTMLSelectElement>(id)))));
+caseStyle.nextElementSibling?.addEventListener('click', () => { styleLocked = true; });
 // every other select: its own soft chrome over it, the same way
 // a tactile button straight in, the sizes the assortment kits carry: one per pick, standing up through the top like any knob
 const tact = $<HTMLSelectElement>('#tact');
@@ -322,7 +370,7 @@ sync.forEach(f => f());
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
 onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
-$('#reset').onclick = () => { clearHand(); clearWhys.forEach(f => f()); refit = false; S.p = { ...DEFAULTS, mode: S.p.mode }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts) stays: switching that is Make's, with its own ask
+$('#reset').onclick = () => { clearHand(); clearWhys.forEach(f => f()); refit = false; styleLocked = false; autoRim = undefined; S.p = { ...DEFAULTS, mode: S.p.mode }; applyStyleDefault(); S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts) stays: switching that is Make's, with its own ask
 // undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
 function back() {
   const was = undo();
@@ -330,6 +378,8 @@ function back() {
   clearHand();
   clearWhys.forEach(f => f());
   refit = false;
+  autoRim = undefined;
+  styleLocked = true;
   const o = JSON.parse(was), now = JSON.parse(decodeURIComponent(location.hash.slice(1)));
   if (JSON.stringify(o.parts) !== JSON.stringify(now.parts)) { location.hash = encodeURIComponent(was); location.reload(); return; }
   S.p = fromLink(o); S.reframe = S.p.preset !== now.preset; sync.forEach(f => f()); rebuild();

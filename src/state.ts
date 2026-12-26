@@ -14,7 +14,7 @@ type Half = { body: Mesh; bottom: Mesh; plate: number[]; need?: number; needBy?:
 export type Built = Half & { n: number; error?: string; keys: Key[]; all?: Key[]; size: number[]; ms: number; left?: Half; caps?: Mesh; lifts?: number[][]; screws: number[][]; reach?: number; standoffs?: { size: 'm2' | 'm25' | 'm3'; reach: number }[] };
 export type Placed = { id: number; name: string; mesh: THREE.Mesh; full: THREE.BufferGeometry; solids?: Solid[]; headers: boolean; points: Float32Array; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; under?: number; low?: Float32Array; li: HTMLElement; port: number; loose: boolean; side: number; mount?: number[]; stem?: number; top?: number; src?: string; drop: () => void };
 /** port / loose / side: see Part. top: where its upper face sits. src: its name on the shelf, so the link can bring it back. at: a saved position + quaternion. to: a seat to take, [x, y, quarter turns]. behind: in the row behind the keys, this far across them (0 to 1). stem: it stands up through the top (a knob, a stick): the height its stem starts at, in its own frame. */
-export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number; behind?: number; headers?: boolean; off?: number };
+export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number; behind?: number; headers?: boolean; off?: number; mount?: number[] };
 
 export const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 
@@ -41,6 +41,10 @@ export function fromLink(o: Record<string, unknown> = link): Params {
   if (Array.isArray(o.gone)) p.gone = [...new Set(o.gone.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 200))].slice(0, 200);
   if (!p.preset && Array.isArray(o.thumb) && o.thumb.length === 3 && o.thumb.every(Number.isFinite) && o.thumb[0] >= -110 && o.thumb[0] <= 30 && o.thumb[1] >= -110 && o.thumb[1] <= 20 && o.thumb[2] >= -40 && o.thumb[2] <= 110) p.thumb = [...o.thumb];
   if ((typeof o.lift === 'number' || typeof o.lift === 'string') && Number.isFinite(Number(o.lift)) && Number(o.lift) > 0) p.lift = Math.min(300, Number(o.lift));   // match SLIDERS' string acceptance, refuse booleans/objects
+  if ((typeof o.soft === 'number' || typeof o.soft === 'string') && String(o.soft).trim() !== '' && Number.isFinite(Number(o.soft))) {
+    const v = Number(o.soft);
+    p.soft = v <= 0 ? 0 : Math.min(12, Math.max(4, Math.round(v)));
+  }
   return p;
 }
 /** p: the shape. last: the newest build. picked: the part in hand. reframe: aim the camera at the next build (first load, new layout). */

@@ -73,7 +73,7 @@ export const SLIDERS: (string | [Num, string, number, number, number])[] = [
   'Key plate',
   ['plate', 'Thickness', 2, 6, 0.2], ['rim', 'Well depth', 0, 10, 0.5], ['gap', 'Key to wall', 0.5, 5, 0.25],
   'Case and bottom',
-  ['soft', 'Flow', 0, 12, 1], ['wall', 'Wall', 1.6, 4, 0.2], ['floor', 'Bottom plate', 1.2, 4, 0.2], ['lip', 'Lip height', 0, 6, 0.5], ['fit', 'Lip slack', 0.1, 0.6, 0.05], ['cradle', 'Part seats', 0, 1, 1], ['screws', 'Screws', 0, 8, 1], ['insert', 'Heat-set inserts', 0, 1, 1], ['grill', 'Grill holes', 1.2, 5, 0.2], ['clips', 'Wire clips', 0, 8, 1],
+  ['wall', 'Wall', 1.6, 4, 0.2], ['floor', 'Bottom plate', 1.2, 4, 0.2], ['lip', 'Lip height', 0, 6, 0.5], ['fit', 'Lip slack', 0.1, 0.6, 0.05], ['cradle', 'Part seats', 0, 1, 1], ['screws', 'Screws', 0, 8, 1], ['insert', 'Heat-set inserts', 0, 1, 1], ['grill', 'Grill holes', 1.2, 5, 0.2], ['clips', 'Wire clips', 0, 8, 1],
   'Wrist rest',
   ['rest', 'Depth', 20, 100, 10], ['restDrop', 'Under the caps', 0, 8, 0.5],
   'Enclosure',
@@ -1040,8 +1040,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // under each nose the wall is left out of the case, from the floor up, and belongs to the bottom plate instead: the case still lifts straight off
   const noses = grown.flatMap((g, i) => {
     if (shy[i] === g) return [];
-    const q = parts[i], n = W(threaded(q) ? g.subtract(shy[i]).add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : g.subtract(shy[i]));
-    return n.isEmpty() ? [] : [{ plan: n.project(), top: n.boundingBox().max[2] }];
+    const q = parts[i], raw = threaded(q) ? g.subtract(shy[i]).add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : g.subtract(shy[i]), n = W(raw);
+    return n.isEmpty() ? [] : [{ plan: n.project(), top: n.boundingBox().max[2], plateTop: raw.boundingBox().max[2] }];
   });
   // close wider until a detached cluster joins the rest. Closing can shut an inlet's narrow mouth and leave its wide inside as a hole in
   // the outline (Draculad, between its thumbs and the grid): a hole there gets no skin, deck or wall, so it is filled, and decked
@@ -1057,11 +1057,15 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     if (soft) {
       if (one) {
         const allPts = tiles.flatMap((_, i) => [...tops[i], ...bots[i]].map(([x, y]): [number, number] => [x, y]));
-        const o = CrossSection.union([need.offset(p.wall, 'Round'), roofW, CrossSection.hull([allPts])]);
-        return filled(o.offset(soft, 'Round', 2, 48)).simplify(0.04).offset(-softReach, 'Round', 2, 32).add(need).simplify(0.03);
+        const keysOut = CrossSection.union([roofW, CrossSection.hull([allPts])]).offset(soft, 'Round', 2, 48);
+        const o = CrossSection.union([keysOut, need.offset(softReach, 'Round', 2, 32)]);
+        return filled(o).simplify(0.04).offset(-softReach, 'Round', 2, 32).add(need).simplify(0.03);
       }
-      const o = CrossSection.union([need.offset(p.wall, 'Round'), roofW, ...[true, false].flatMap(t => tiles.some(k => !!k.thumb === t) ? [CrossSection.hull([wrapped(t)])] : [])]);
-      return filled(o.offset(SWEEP, 'Round', 2, 64).offset(soft - SWEEP, 'Round', 2, 64)).simplify(0.04).offset(-softReach, 'Round', 2, 32).add(need).simplify(0.03);
+      const baseKeys = CrossSection.union([roofW, ...[true, false].flatMap(t => tiles.some(k => !!k.thumb === t) ? [CrossSection.hull([wrapped(t)])] : [])]);
+      const o = parts.length
+        ? CrossSection.union([baseKeys.offset(soft, 'Round', 2, 48), need.offset(softReach, 'Round', 2, 32)]).offset(SWEEP, 'Round', 2, 64).offset(-SWEEP, 'Round', 2, 64)
+        : baseKeys.offset(SWEEP, 'Round', 2, 64).offset(soft - SWEEP, 'Round', 2, 64);
+      return filled(o).simplify(0.04).offset(-softReach, 'Round', 2, 32).add(need).simplify(0.03);
     }
     for (const r of [CLOSE, 10, 16]) { const c = need.offset(r, 'Round').offset(-r, 'Round'); if (c.decompose().length === 1) return filled(c); }
     return filled(need.offset(24, 'Round').offset(-24, 'Round'));
@@ -1091,14 +1095,18 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       return [{ f: (x: number, y: number) => fn(x, y) + up, xs, ys }];
     });
     const lean = rim / n[2], floorZ = p.lip + 3.5;
+    const smin = (xs: Float64Array, ys: Float64Array, x: number, y: number, tau = 2.2) => {
+      let lo = Infinity;
+      for (let i = 0; i < xs.length; i++) { const d = Math.hypot(xs[i] - x, ys[i] - y, 1); if (d < lo) lo = d; }
+      let s = 0;
+      for (let i = 0; i < xs.length; i++) { const d = Math.hypot(xs[i] - x, ys[i] - y, 1); s += Math.exp((lo - d) / tau); }
+      return lo - tau * Math.log(s);
+    };
     const rawUnclamped = fits.length === 1
       ? (x: number, y: number) => fits[0].f(x, y) + lean
       : (x: number, y: number) => {
           const f0 = fits[0], f1 = fits[1];
-          let d0 = Infinity, d1 = Infinity;
-          for (let i = 0; i < f0.xs.length; i++) { const dx = f0.xs[i] - x, dy = f0.ys[i] - y, d2 = dx * dx + dy * dy; if (d2 < d0) d0 = d2; }
-          for (let i = 0; i < f1.xs.length; i++) { const dx = f1.xs[i] - x, dy = f1.ys[i] - y, d2 = dx * dx + dy * dy; if (d2 < d1) d1 = d2; }
-          d0 = Math.sqrt(d0); d1 = Math.sqrt(d1);
+          const d0 = smin(f0.xs, f0.ys, x, y), d1 = smin(f1.xs, f1.ys, x, y);
           const lo = d0 < d1 ? d0 : d1, w0 = Math.exp((lo - d0) / 9), w1 = Math.exp((lo - d1) / 9);
           return (f0.f(x, y) * w0 + f1.f(x, y) * w1) / (w0 + w1) + lean;
         };
@@ -1113,7 +1121,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       let z = raw(x, y), add = 0;
       for (let i = 0; i < bumps.length; i++) {
         const dx = x - bumps[i][0], dy = y - bumps[i][1], d2 = dx * dx + dy * dy;
-        if (d2 < 400) { const v = bumps[i][2] * Math.exp(-d2 / 32); if (v > add) add = v; }
+        if (d2 < 3200) { const v = bumps[i][2] * Math.exp(-d2 / 200); if (v > add) add = v; }
       }
       return z + add;
     };
@@ -1278,17 +1286,6 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     return !through;
   });
   parts.forEach((q, i) => { if (grownW[i].intersect(keyPlate).volume() > 1) warn.push(`${label(q.name)} sits in the key plate: move it clear of the keys.`); });
-  // a part that rises over the plate's top and asks for no opening up through it (a controller standing on its PCB's sockets) gets a cover:
-  // its footprint grown by a wall, up to a wall over its top. Under the cover its room is open all the way down, as the case lifts straight
-  // off over it (a floor under it would also seal it in, and a sealed cavity's skin comes apart from the case). A socket's way out still cuts its side
-  // A part under the keys' plate (a board whose keys sit in wells puts its parts there) is inside the case already: a cover over it stands
-  // in the hollow under the plate, touching nothing, and falls out as a piece of its own (the Glove80's jack: 14 pieces)
-  const covers = parts.flatMap((q, i) => {
-    const top = grown[i].boundingBox().max[2], plan = grown[i].project();
-    if (top <= 0 || faceUp(q.port) || q.stem !== undefined || grownW[i].subtract(underSkin).volume() < 0.05 * grownW[i].volume()) return [];
-    return [{ shell: W(plan.offset(p.wall, 'Round').extrude(top + p.wall + TOP).translate([0, 0, -TOP])), room: W(plan.extrude(top + BIG).translate([0, 0, -BIG])) }];
-  });
-
   // soft: build ONE closed outer solid (curved top cap + tangent quarter-round roll + band + inward flare + flat foot cap at z = 0),
   // then hollow it by at least TOP perpendicularly under the deck and below the skin under the keys, and open the pocket down to the skin
   // only build a vertical cap-clearance column for keys where the top surface reaches near or above the cap's underside at rest
@@ -1299,6 +1296,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     return [Manifold.hull([...pts, ...pts.map(([x, y, z]): V3 => [x, y, z + 40])])];
   }) : [];
   let softOuterRef: Manifold | undefined;
+  let softBelowDeck: Manifold | undefined;
   let softLowClip = false;
   const softShell = () => {
     const ROLL_N = 8, FLARE_N = tuck > 0 ? 7 : 1, NK = ROLL_N + 3 + FLARE_N;
@@ -1458,19 +1456,14 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     // hollow ceiling under the deck: planar = single plane trim; curved = G = 5 mm grid dropped perpendicularly by TOP * sqrt(1 + |∇topAt|^2)
     // translate tall(innerW) down by -2 so the cavity opens cleanly through softOuter's z = -0.3 skirt (no zero-thickness membrane at z = 0)
     const innerCol = tall(innerW).translate([0, 0, -2]);
-    const underDeck = () => {
-      if (planarTop) {
-        const sc = Math.hypot(1, gx0, gy0), nx0 = -gx0 / sc, ny0 = -gy0 / sc, nz0 = 1 / sc;
-        const offP = nx0 * omx + ny0 * omy + nz0 * (z00 - TOP * sc);
-        return innerCol.trimByPlane([-nx0, -ny0, -nz0], -offP);
-      }
-      const bb = innerW.bounds(), G = 5, x0 = bb.min[0] - G, y0 = bb.min[1] - G;
+    const buildCeiling = (bb: { min: number[]; max: number[] }, drop: number) => {
+      const G = 5, x0 = bb.min[0] - G, y0 = bb.min[1] - G;
       const nx = Math.ceil((bb.max[0] - x0) / G) + 2, ny = Math.ceil((bb.max[1] - y0) / G) + 2;
       const V: number[] = [], T: number[] = [], id = (i: number, j: number, lo: number) => (j * nx + i) * 2 + lo;
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
         const x = x0 + i * G, y = y0 + j * G, z = topAt(x, y);
         const gx = topAt(x + 0.5, y) - topAt(x - 0.5, y), gy = topAt(x, y + 0.5) - topAt(x, y - 0.5);
-        V.push(x, y, z - (TOP + 0.2) * Math.hypot(1, gx, gy), x, y, -BIG);
+        V.push(x, y, z - drop * Math.hypot(1, gx, gy), x, y, -BIG);
       }
       for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) {
         T.push(id(i, j, 0), id(i + 1, j, 0), id(i + 1, j + 1, 0), id(i, j, 0), id(i + 1, j + 1, 0), id(i, j + 1, 0),
@@ -1479,7 +1472,20 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       const side = (ax: number, ay: number, bx: number, by: number) => T.push(id(ax, ay, 1), id(bx, by, 1), id(bx, by, 0), id(ax, ay, 1), id(bx, by, 0), id(ax, ay, 0));
       for (let i = 0; i + 1 < nx; i++) { side(i, 0, i + 1, 0); side(i + 1, ny - 1, i, ny - 1); }
       for (let j = 0; j + 1 < ny; j++) { side(nx - 1, j, nx - 1, j + 1); side(0, j + 1, 0, j); }
-      return new Manifold(new m.Mesh({ numProp: 3, vertProperties: new Float32Array(V), triVerts: new Uint32Array(T) })).intersect(innerCol);
+      return new Manifold(new m.Mesh({ numProp: 3, vertProperties: new Float32Array(V), triVerts: new Uint32Array(T) }));
+    };
+    const underDeck = () => {
+      if (planarTop) {
+        const sc = Math.hypot(1, gx0, gy0), nx0 = -gx0 / sc, ny0 = -gy0 / sc, nz0 = 1 / sc;
+        const offP = nx0 * omx + ny0 * omy + nz0 * (z00 - TOP * sc);
+        if (noses.length) {
+          const dKeep = Math.min(TOP, 1.5), offN = nx0 * omx + ny0 * omy + nz0 * (z00 - dKeep * sc);
+          softBelowDeck = tall(outerW.offset(2)).translate([0, 0, -2]).trimByPlane([-nx0, -ny0, -nz0], -offN);
+        }
+        return innerCol.trimByPlane([-nx0, -ny0, -nz0], -offP);
+      }
+      if (noses.length) softBelowDeck = buildCeiling(ob, Math.min(TOP, 1.5));
+      return buildCeiling(innerW.bounds(), TOP + 0.2).intersect(innerCol);
     };
     const low = underDeck();
     // only keys whose tilted cap column reaches outside roofM need a floor backing under them (overBot already covers everything inside roofM)
@@ -1494,17 +1500,75 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const baseSolid = softOuter.subtract(Manifold.union([hollow, pocketCut]));
     return mends.length ? baseSolid.add(Manifold.union(mends).intersect(tall(pocket!))) : baseSolid;
   };
-  const walls = Manifold.union([...(soft ? [softShell()] : plainParts), ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
+  const softBody = soft ? softShell() : undefined;
+  // a part that rises over the plate's top and asks for no opening up through it (a controller standing on its PCB's sockets) gets a cover:
+  // its footprint grown by a wall, up to a wall over its top. Under the cover its room is open all the way down, as the case lifts straight
+  // off over it (a floor under it would also seal it in, and a sealed cavity's skin comes apart from the case). A socket's way out still cuts its side
+  // A part under the keys' plate (a board whose keys sit in wells puts its parts there) is inside the case already: a cover over it stands
+  // in the hollow under the plate, touching nothing, and falls out as a piece of its own (the Glove80's jack: 14 pieces)
+  const covers = parts.flatMap((q, i) => {
+    if (faceUp(q.port) || q.stem !== undefined) return [];
+    if (!soft) {
+      const top = grown[i].boundingBox().max[2], plan = grown[i].project();
+      if (top <= 0 || grownW[i].subtract(underSkin).volume() < 0.05 * grownW[i].volume()) return [];
+      return [{ shell: W(plan.offset(p.wall, 'Round').extrude(top + p.wall + TOP).translate([0, 0, -TOP])), room: W(plan.extrude(top + BIG).translate([0, 0, -BIG])) }];
+    }
+    if (grownW[i].subtract(softOuterRef!.translate([0, 0, -Math.min(p.wall, TOP)])).volume() < 0.05) return [];
+    const bb = grownW[i].boundingBox(), planW = grownW[i].project(), cPlan = planW.offset(p.wall, 'Round').intersect(footW);
+    const loZ = Math.max(0, Math.min(bb.min[2], ...[[bb.min[0], bb.min[1]], [bb.max[0], bb.min[1]], [bb.max[0], bb.max[1]], [bb.min[0], bb.max[1]]].map(([x, y]) => topAt(x, y) - TOP - 1)));
+    const hiZ = bb.max[2] + p.wall;
+    if (cPlan.isEmpty() || hiZ <= loZ) return [];
+    return [{ shell: cPlan.extrude(hiZ - loZ).translate([0, 0, loZ]), room: planW.extrude(bb.max[2] + BIG).translate([0, 0, -BIG]) }];
+  });
+  // soft: panel-mount parts recessed inside hollow (e.g. inside the 30 mm thumb/finger sweep) get a SKIN-thick nut bulkhead hanging from the soft deck
+  const nutWalls = soft ? parts.flatMap(q => {
+    if (!threaded(q)) return [];
+    const b = q.hull!.boundingBox(), onX = (q.port! > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), sgn = q.port === -2 || q.port === -7 ? 1 : -1, a = onX ? 0 : 1;
+    const mid: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+    const r = q.mount![0] / 2 + 2.5, keep = Math.min(1.2, Math.max(0.4, q.mount![1] - CLEAR - 0.4));
+    const start = (sgn > 0 ? b.max[a] : b.min[a]) - sgn * (q.mount![1] - CLEAR);
+    mid[a] = start;
+    const disc = W(Manifold.cylinder(keep, r, r, 32).rotate(onX ? [0, 90 * sgn, 0] : [-90 * sgn, 0, 0]).translate(mid).transform(q.matrix as never));
+    return [Manifold.hull([disc, disc.translate([0, 0, 40])]).intersect(softOuterRef!)];
+  }) : [];
+  const walls = Manifold.union([...(soft ? [softBody!, ...nutWalls] : plainParts), ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
   // a short-plunger button whose body cavity leaves under 0.8 mm of deck roof (like a 5 mm tactile switch, whose grown body top lands on z = 0)
   // breaks cleanly through the deck top (to level + 1) instead of leaving a zero-thickness or unprintable skin
   const button = (q: Part) => q.stem !== undefined && q.matrix[10] > 0.999;
   const cutGrown = grownW.map((gw, i) => {
     const q = parts[i];
-    if (!button(q)) return gw;
-    const [b, s] = piecesOf(m, q).map(c => c.transform(q.matrix as never)), bb = b.boundingBox(), extra = level + 1 - (bb.max[2] + CLEAR);
-    if (bb.max[2] + CLEAR <= level - 0.8 || extra <= 0 || bb.min[2] - CLEAR >= level) return gw;
-    return W(b.minkowskiSum(Manifold.cube([2 * CLEAR, 2 * CLEAR, 2 * CLEAR + extra]).translate([-CLEAR, -CLEAR, -CLEAR])).add(s.minkowskiSum(Manifold.cube(2 * CLEAR, true))));
+    if (!button(q)) {
+      if (soft && q.stem === undefined) {
+        const down = Manifold.hull([gw, gw.translate([0, 0, -BIG])]);
+        if (!threaded(q)) return down;
+        const rW = W(rod(q, q.mount![1] + 0.5).transform(q.matrix as never));
+        return down.add(Manifold.hull([rW, rW.translate([0, 0, -BIG])]));
+      }
+      return gw;
+    }
+    const [b, s] = piecesOf(m, q).map(c => c.transform(q.matrix as never));
+    if (!soft) {
+      const bb = b.boundingBox(), extra = level + 1 - (bb.max[2] + CLEAR);
+      if (bb.max[2] + CLEAR <= level - 0.8 || extra <= 0 || bb.min[2] - CLEAR >= level) return gw;
+      return W(b.minkowskiSum(Manifold.cube([2 * CLEAR, 2 * CLEAR, 2 * CLEAR + extra]).translate([-CLEAR, -CLEAR, -CLEAR])).add(s.minkowskiSum(Manifold.cube(2 * CLEAR, true))));
+    }
+    const bW = W(b), sW = W(s), bbW = bW.boundingBox(), sbW = sW.boundingBox();
+    const deckZ = Math.max(topAt((sbW.min[0] + sbW.max[0]) / 2, (sbW.min[1] + sbW.max[1]) / 2), topAt(bbW.min[0], bbW.min[1]), topAt(bbW.max[0], bbW.min[1]), topAt(bbW.max[0], bbW.max[1]), topAt(bbW.min[0], bbW.max[1]));
+    const extraStem = Math.max(0, (Math.max(deckZ + 6, bbW.max[2] + 35) - sbW.max[2]) / n[2]);
+    const stemCut = W(extraStem > 0 ? s.minkowskiSum(Manifold.cube([2 * CLEAR, 2 * CLEAR, 2 * CLEAR + extraStem]).translate([-CLEAR, -CLEAR, -CLEAR])) : s.minkowskiSum(Manifold.cube(2 * CLEAR, true)));
+    const shortPlunger = s.boundingBox().max[2] - b.boundingBox().max[2] < 4;
+    const openBody = bbW.max[2] + CLEAR > deckZ - 0.8 || (shortPlunger && sbW.max[2] < deckZ - 0.2);
+    const extraBody = openBody ? Math.max(0, (deckZ + 2 - (bbW.max[2] + CLEAR)) / n[2]) : 0;
+    const bodyCut = W(extraBody > 0 && bbW.min[2] - CLEAR < deckZ
+      ? b.minkowskiSum(Manifold.cube([2 * CLEAR, 2 * CLEAR, 2 * CLEAR + extraBody]).translate([-CLEAR, -CLEAR, -CLEAR]))
+      : b.minkowskiSum(Manifold.cube(2 * CLEAR, true)));
+    const stemLift = W(s.minkowskiSum(Manifold.cube(2 * CLEAR, true)));
+    return Manifold.union([Manifold.hull([bodyCut, bodyCut.translate([0, 0, -BIG])]), stemCut, Manifold.hull([stemLift, stemLift.translate([0, 0, -BIG])])]);
   });
+  const noseCut = (cs: CrossSection, k: { top: number; plateTop: number }) => {
+    const clean = cs.offset(-0.35, 'Round').offset(0.35, 'Round');
+    return clean.isEmpty() ? none : clean.extrude(k.top).trimByPlane([-n[0], -n[1], -n[2]], -at - k.plateTop).intersect(softBelowDeck!);
+  };
   const cut = Manifold.union([walls, ...fixings.map(f => f.boss)]).subtract(Manifold.union([
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
     W(Manifold.union(keys.flatMap(k => [
@@ -1513,7 +1577,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       box(k, cap(k, 1), 0.01, 40),                                                               // nothing stands where the cap travels
     ]))),
     ...capCols,
-    ...cutGrown, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(n => n.plan.extrude(n.top)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
+    ...cutGrown, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(k => soft ? noseCut(k.plan, k) : k.plan.extrude(k.top)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
   ])).trimByPlane([0, 0, 1], 0);
   // ponytail: the cap-travel cut shaves loose shards off webs and tile margins, and coincident faces leave crumbs. Keep the case, drop
   // what is under 1 % of it, and say so when a dropped piece is big enough to be a real part of the design.
@@ -1536,15 +1600,35 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const posts = screws.flatMap(f => f.post ? [f.post] : []);                                      // under a PCB's holes
   if (posts.length) bottom = bottom.add(Manifold.union(posts));
   if (down.length || screws.length) bottom = bottom.subtract(Manifold.union([...down, ...screws.map(f => f.hole)]));
-  const open = (s: Manifold) => ports.length + fixings.length ? s.subtract(Manifold.union([...ports.map(W), ...fixings.map(f => f.room)])) : s;   // the openings run through the lip, and it stands clear of every screw boss still in body (including any rejected on the last pass)
+  const open = (s: Manifold) => ports.length + fixings.length + (soft ? grownW.length + 1 : 0) ? s.subtract(Manifold.union([...ports.map(W), ...fixings.map(f => f.room), ...(soft ? [...grownW, body.trimByPlane([0, 0, -1], -p.lip - 0.5)] : [])])) : s;   // the openings run through the lip, and it stands clear of every screw boss still in body (including any rejected on the last pass)
   // the lip, less the openings; a run of it under 6 mm long (between two sockets, or a socket and a screw) is a shard, not a lip
   if (p.lip) bottom = bottom.add(Manifold.union([none, ...open(mouth.subtract(mouth.offset(-1.5)).extrude(p.lip)).decompose().filter(l => l.volume() > 6 * 1.5 * p.lip)]));
-  if (noses.length) bottom = bottom.add(Manifold.union(noses.map(n => n.plan.offset(-p.fit).extrude(n.top))).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies)])));
+  const noseTabs = noses.length && soft ? (() => {
+    const raw = Manifold.union(noses.map(k => noseCut(k.plan.offset(-p.fit), k)));
+    if (raw.isEmpty()) return none;
+    const nb = raw.boundingBox(), nBox = Manifold.cube([nb.max[0] - nb.min[0] + 4, nb.max[1] - nb.min[1] + 4, nb.max[2] + 4]).translate([nb.min[0] - 2, nb.min[1] - 2, -1]);
+    return Manifold.union([none, ...raw.intersect(softOuterRef!.intersect(nBox)).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies), body.intersect(nBox), ...fixings.map(f => f.room)])).decompose().filter(l => l.boundingBox().min[2] < 0.01)]);
+  })() : none;
+  if (noses.length) bottom = bottom.add(soft ? noseTabs : Manifold.union(noses.map(n => n.plan.offset(-p.fit).extrude(n.top))).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies)])));
   // a seat under every held part: a pad and four corner posts, each whole or absent (seats.ts). Seats keep 0.6 off the lip, so the wall,
   // the openings through it and the wall tabs are never theirs to cut
   // in a convex bowl the outer skin dips below the deck/parts, so seats also clear overBot (everything above the skin's underside) or the case jams lifting straight off
-  const room = tall(mouth.offset(-0.6)), fixed = [...fixings.map(f => f.room), W(bodies), body, ...(convex ? [overBot] : [])];
-  const seats = p.cradle ? parts.flatMap((q, i) => q.loose || button(q) ? [] : seat(m, q.hull!.boundingBox(), mul(plate, q.matrix), room, Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))) : [];
+  const noseKeepOut = soft && !noseTabs.isEmpty() ? [noseTabs.project().offset(0.4, 'Round').extrude(BIG).translate([0, 0, -1])] : [];
+  const room = tall(mouth.offset(-0.6));
+  const seatFixed = soft ? (() => {
+    const heldIdx = parts.flatMap((q, i) => q.loose || button(q) ? [] : [i]);
+    if (!p.cradle || !heldIdx.length) return none;
+    const partsBox = Manifold.union(heldIdx.map(i => {
+      const bb = W(hulls[i]).boundingBox();
+      const pad = 4 + Math.ceil(bb.max[2] * Math.sqrt(Math.max(0, 1 - n[2] * n[2])) / Math.max(0.2, n[2]));
+      return Manifold.cube([bb.max[0] - bb.min[0] + 2 * pad, bb.max[1] - bb.min[1] + 2 * pad, bb.max[2] + 6]).translate([bb.min[0] - pad, bb.min[1] - pad, -1]);
+    }));
+    const nearBody = body.intersect(partsBox);
+    const list = [...fixings.map(f => f.room), W(bodies), nearBody, ...(convex ? [overBot, nearBody.translate([0, 0, 1.5])] : []), ...ports.map(W), ...noseKeepOut];
+    return Manifold.union(list).intersect(partsBox);
+  })() : none;
+  const fixed = [...fixings.map(f => f.room), W(bodies), body, ...(convex ? [overBot] : [])];
+  const seats = p.cradle ? parts.flatMap((q, i) => q.loose || button(q) ? [] : seat(m, q.hull!.boundingBox(), mul(plate, q.matrix), room, soft ? Manifold.union([seatFixed, ...grownW.filter((_, j) => j !== i)]) : Manifold.union([...fixed, ...grownW.filter((_, j) => j !== i)]))) : [];
   // a button or knob standing up through the plate gets a post straight up from the bottom plate to its real underside, so a press pushes against it (mount.ts)
   const postRoom = tall(mouth).translate([0, 0, -0.5]);
   const props = parts.flatMap((q, i) => {
@@ -1581,14 +1665,16 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     return [];
   });
   // seat() trims bottoms at z = 0 (coplanar with bottom's top face); overlap 0.01 mm into the floor so they fuse cleanly
-  const stands = [...seats.map(s => s.warp(v => { if (v[2] < 1e-4) v[2] = -0.01; })), ...props];
+  const stands = [...(soft ? seats.filter(s => s.boundingBox().min[2] < 0.01) : seats).map(s => s.warp(v => { if (v[2] < 1e-4) v[2] = -0.01; })), ...props];
   if (stands.length) bottom = bottom.add(Manifold.union(stands));
+  if (soft && screws.length) bottom = bottom.subtract(Manifold.union(screws.map(f => f.hole)));
 
   // wire clips on the open floor: clear of the switches where they hang within a clip's height, of every part, and of the screws
   if (p.clips) {
     const low = W(bodies).trimByPlane([0, 0, -1], -CLIP.tall - 2);
     const lowBody = soft && softLowClip ? body.trimByPlane([0, 0, -1], -CLIP.tall - 1) : none;
-    const taken = CrossSection.union([...(low.isEmpty() ? [] : [low.project()]), ...(lowBody.isEmpty() ? [] : [lowBody.project()]), ...grownW.map(g => g.project()), ...stands.map(g => g.project()), ...screws.map(f => f.room.project())]);
+    const lowPorts = soft && ports.length ? Manifold.union(ports.map(W)).trimByPlane([0, 0, -1], -CLIP.tall - 1) : none;
+    const taken = CrossSection.union([...(low.isEmpty() ? [] : [low.project()]), ...(lowBody.isEmpty() ? [] : [lowBody.project()]), ...(lowPorts.isEmpty() ? [] : [lowPorts.project()]), ...grownW.map(g => g.project()), ...stands.map(g => g.project()), ...screws.map(f => f.room.project())]);
     const stood = clipSpots(innerW, taken, p.clips).map(at => clip(m, at));
     if (stood.length) bottom = bottom.add(Manifold.union(stood));
   }
@@ -1597,6 +1683,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (p.hinge && one) warn.push('A one-piece board does not tent on a hinge: the hinged base is for split halves.');
   const hinged = p.hinge && !one ? hinge(m, foot, p.floor, tents) : undefined;
   if (hinged) { bottom = bottom.add(hinged.plate).subtract(soft && screws.length ? Manifold.union([hinged.cuts, ...screws.map(f => f.hole)]) : hinged.cuts); warn.push(...hinged.warn); }
+  if (soft) { const bl = bottom.decompose().sort((a, b) => b.volume() - a.volume()); if (bl.length > 1 && bl.slice(1).every(l => Math.abs(l.volume()) < 1e-2)) bottom = bl[0]; }
   const bb = body.boundingBox();
   // (no simplify() here: on this mesh manifold 3.5.5's simplify moved faces and lost 270 mm3 of a Microdox case)
   return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body), bottom: mesh(bottom), plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),

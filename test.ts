@@ -1671,4 +1671,104 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log(`ok  soft case: ${softCases.length} shapes (bowls, presets, one-piece, PCB, rest, hinge, thin wall, no thumbs)`); }
+{ // soft case: link rule, top surface smoothness (dactyl & glove), and parts (wall sockets + real plugs, panel-mount nut wall, deck-through parts, covers, lift-off, no slits)
+  const from = mark();
+  // 1. Link rule: missing/0/non-positive/invalid -> 0 (Plain); positive clamped to 4..12
+  assert.equal(fromLink({}).soft, 0, 'link without soft is Plain');
+  assert.equal(fromLink({ tent: 18 }).soft, 0, 'tented link without soft is Plain');
+  assert.equal(fromLink({ soft: 0 }).soft, 0);
+  assert.equal(fromLink({ soft: -3 }).soft, 0);
+  assert.equal(fromLink({ soft: 1 }).soft, 4);
+  assert.equal(fromLink({ soft: 8 }).soft, 8);
+  assert.equal(fromLink({ soft: '10' }).soft, 10);
+  assert.equal(fromLink({ soft: 25 }).soft, 12);
+  assert.equal(fromLink({ soft: true as unknown }).soft, 0);
+  assert.equal(fromLink({ soft: '' }).soft, 0);
+  // 2. Top surface smoothness on dactyl and glove (no dihedral > 15 deg on top away from pockets)
+  const mul4 = (a: number[], b: number[]) => { const o = Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
+  const pt4 = (M: number[], x: number, y: number, z: number): [number, number, number] => [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]];
+  const withinP = (polys: [number, number][][], x: number, y: number) => {
+    let ins = false;
+    for (const poly of polys) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) ins = !ins;
+    }
+    return ins;
+  };
+  for (const [nm, ov] of [
+    ['dactyl', { cols: 6, rows: 4, thumbs: 4, bowl: 15, dish: 5, splay: 0, tent: 15, thumbDrop: 6, thumbTilt: 8, thumbRoll: 15, soft: 8, rim: 2 }],
+    ['glove', { preset: 'zmk/glove80', tent: 10, bowl: 12, dish: 4, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 3 }],
+  ] as [string, Partial<Params>][]) {
+    const f = mark(), p = settle({ ...DEFAULTS, ...ov }), r = build(m, p, []), sw = SWITCHES[p.sw];
+    const kPolys = r.keys.map(k => {
+      const M = mul4(r.plate, k.m), w = sw.keycap[0] + 1.6, h = sw.keycap[1] + 1.6;
+      return m.CrossSection.hull([[[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([a, b]) => [0, 1].map((z): [number, number] => { const v = pt4(M, a * w / 2, b * h / 2, z); return [v[0], v[1]]; }))]);
+    });
+    const partsP = [false, true].flatMap(t => { const ps = kPolys.filter((_, i) => !!r.keys[i].thumb === t); return ps.length ? [m.CrossSection.union(ps).offset(3, 'Round', 2, 24).offset(-3, 'Round', 2, 24)] : []; });
+    const pocketExcl = (partsP.length > 1 ? m.CrossSection.union(partsP).offset(1.2, 'Round', 2, 16).offset(-1.2, 'Round', 2, 16) : partsP[0]).offset(0.5, 'Round').toPolygons() as [number, number][][];
+    const innerRim = r.solid.project().offset(-(Math.min(p.soft * 0.6, 5) + 0.05), 'Round').toPolygons() as [number, number][][];
+    const { pos: vp, idx: tv } = r.body, nt = tv.length / 3;
+    const fnx = new Float64Array(nt), fny = new Float64Array(nt), fnz = new Float64Array(nt);
+    const edges = new Map<string, number[]>();
+    for (let t = 0; t < nt; t++) {
+      const a = tv[3 * t] * 3, b = tv[3 * t + 1] * 3, c = tv[3 * t + 2] * 3;
+      const ux = vp[b] - vp[a], uy = vp[b + 1] - vp[a + 1], uz = vp[b + 2] - vp[a + 2], vx = vp[c] - vp[a], vy = vp[c + 1] - vp[a + 1], vz = vp[c + 2] - vp[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
+      if (l > 0) { fnx[t] = nx / l; fny[t] = ny / l; fnz[t] = nz / l; }
+      const vs = [tv[3 * t], tv[3 * t + 1], tv[3 * t + 2]];
+      for (let k = 0; k < 3; k++) { const u = vs[k], v = vs[(k + 1) % 3], key = u < v ? `${u}_${v}` : `${v}_${u}`; const arr = edges.get(key); if (arr) arr.push(t); else edges.set(key, [t]); }
+    }
+    let maxDeg = 0;
+    for (const [key, tris] of edges) {
+      if (tris.length !== 2) continue;
+      const [t1, t2] = tris;
+      if (fnz[t1] < 0.5 || fnz[t2] < 0.5) continue;
+      const [u, v] = key.split('_').map(Number);
+      const mx = (vp[u * 3] + vp[v * 3]) / 2, my = (vp[u * 3 + 1] + vp[v * 3 + 1]) / 2, mz = (vp[u * 3 + 2] + vp[v * 3 + 2]) / 2;
+      if (mz < 4 || withinP(pocketExcl, mx, my) || !withinP(innerRim, mx, my)) continue;
+      const deg = Math.acos(Math.max(-1, Math.min(1, fnx[t1] * fnx[t2] + fny[t1] * fny[t2] + fnz[t1] * fnz[t2]))) * 180 / Math.PI;
+      if (deg > maxDeg) maxDeg = deg;
+    }
+    assert.ok(maxDeg <= 15, `${nm}: top dihedral ${maxDeg.toFixed(1)} > 15 deg`);
+    release(f);
+  }
+  // 3. Parts in soft cases: USB-C + panel-mount TRS + tactile button + OLED + LED + tall cover
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const cylP = (r: number, z: number) => Array.from({ length: 16 }, (_, i) => [r * Math.cos(i * Math.PI / 8), r * Math.sin(i * Math.PI / 8), z]).flat();
+  const atP = (x: number, y: number, z: number, rot = 0) => [Math.cos(rot), Math.sin(rot), 0, 0, -Math.sin(rot), Math.cos(rot), 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const kbS: Part = { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: atP(-5.7, 50, -6.4, Math.PI) };
+  const trsS: Part = { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: atP(-12.5, 18, -8, Math.PI / 2) };
+  const btnS: Part = { id: 3, name: 'Tactile switch', stem: 1.0, under: -2.5, points: new Float32Array([...cubeP(-3, 3, -3, 3, -2.5, 1.0), ...cylP(1.6, 1.0), ...cylP(1.6, 2.5)]), matrix: atP(-19.7, 28, -2, 0) };
+  const oledS: Part = { id: 4, name: 'OLED', port: -1, points: new Float32Array(cubeP(-10, 10, -6, 6, -2, 2)), matrix: atP(15, 84, -3, 0) };
+  const tallS: Part = { id: 5, name: 'Tall module', port: 0, points: new Float32Array(cubeP(-8, 8, -6, 6, -4, 4)), matrix: atP(45, 84, 4, 0) };
+  const pCorne: Params = { ...DEFAULTS, preset: 'crkbd/rev1', tent: 14, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 3 };
+  const rParts = build(m, pCorne, [kbS, trsS, btnS, oledS, tallS]);
+  assert.deepEqual(rParts.warn, [], `soft corne parts warn: ${rParts.warn}`);
+  assert.equal(rParts.solid.decompose().length, 1, 'soft parts body not 1 lump');
+  assert.equal(rParts.base.decompose().length, 1, 'soft parts base not 1 lump');
+  assert.ok(rParts.base.intersect(rParts.solid).volume() < 1e-3, 'soft parts body/base overlap');
+  // USB-C 12.4 x 6.5 x 25 plug clear
+  const usbPlug = m.Manifold.cube([12.4, 25, 6.5], true).translate([0, -17.1 - 12.8, 0.75]).transform(kbS.matrix as never).transform(rParts.plate as never);
+  assert.ok(usbPlug.intersect(rParts.solid).volume() < 1e-3, 'USB-C plug blocked in soft case');
+  // TRS 10 mm round x 25 plug clear + SKIN nut wall present
+  const trsPlug = m.Manifold.cylinder(25, 5, 5, 32).rotate([-90, 0, 0]).translate([0, 9.85 + CLEAR + 1.2 + 0.3, 0]).transform(trsS.matrix as never).transform(rParts.plate as never);
+  assert.ok(trsPlug.intersect(rParts.solid).volume() < 1e-3, 'TRS 10 mm plug blocked in soft case');
+  const nutProbe = m.Manifold.cylinder(0.6, 4.15, 4.15, 24).subtract(m.Manifold.cylinder(0.8, 3.45, 3.45, 24).translate([0, 0, -0.1])).translate([0, 0, -0.3]).rotate([-90, 0, 0]).translate([0, 9.85 + CLEAR + 0.6, 0]).transform(trsS.matrix as never).transform(rParts.plate as never);
+  assert.ok(nutProbe.intersect(rParts.solid.add(rParts.base)).volume() > 0.3 * nutProbe.volume(), 'TRS nut wall missing in soft case');
+  // Button stem & OLED window open straight through curved soft top
+  const btnProbe = m.Manifold.cylinder(30, 1.2, 1.2, 16).translate([0, 0, 2.8]).transform(btnS.matrix as never).transform(rParts.plate as never);
+  assert.ok(btnProbe.intersect(rParts.solid).volume() < 1e-3, 'button buried under soft top');
+  const oledProbe = m.Manifold.cylinder(30, 1, 1, 16).translate([0, 0, 2.3]).transform(oledS.matrix as never).transform(rParts.plate as never);
+  assert.ok(oledProbe.intersect(rParts.solid).volume() < 1e-3, 'OLED window blocked in soft case');
+  // Straight-up lift-off over bottom and parts (stepped solid for panel-mount TRS)
+  const trsReal = m.Manifold.cylinder(23.7, 4.6, 4.6, 24).rotate([-90, 0, 0]).translate([0, -13.85, 0]).add(m.Manifold.cylinder(4, 3.15, 3.15, 24).rotate([-90, 0, 0]).translate([0, 9.85, 0]));
+  const realParts = [kbS, trsS, btnS, oledS, tallS].map(q => (q === trsS ? trsReal : hullOf(m, q)).transform(q.matrix as never).transform(rParts.plate as never));
+  for (const up of [1, 4, 12, 30, 60]) {
+    const lifted = rParts.solid.translate([0, 0, up]);
+    assert.ok(lifted.intersect(rParts.base).volume() < 1e-3, `soft parts jams on base at +${up} mm`);
+    for (let i = 0; i < realParts.length; i++) assert.ok(lifted.intersect(realParts[i]).volume() < 1e-3, `soft parts jams on part ${i} at +${up} mm`);
+  }
+  release(from);
+  console.log('ok  soft case: link rule, smooth top <= 15 deg, parts (USB-C/TRS plugs, nut wall, button/OLED/cover, lift-off)'); }
 console.log('all checks passed');
