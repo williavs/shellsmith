@@ -1,7 +1,7 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
 import * as THREE from 'three';
-import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, THUMB_ARC, applyHand, canAddThumbs, nearest, onPcb, settle, type Mesh, type Params } from './geom';
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, THUMB_ARC, THUMB_CTRL, applyHand, broken, canAddThumbs, hasThumbs, layout, nearest, onPcb, settle, tipped, type Mesh, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
@@ -29,13 +29,13 @@ import type { Limit } from './limits';
 // how far each layout slider goes before the keys stop working (limits.ts), worked out off the main thread after every change
 const LIM: Record<string, Limit | undefined> = {}, held: ((l?: Limit) => void)[] = [];
 const limiter = new Worker(new URL('./limitsWorker.ts', import.meta.url), { type: 'module' });
-let asked = 0;
-limiter.onmessage = (e: MessageEvent<{ n: number; lim: Record<string, Limit> }>) => { if (e.data.n !== asked) return; for (const k in LIM) delete LIM[k]; Object.assign(LIM, e.data.lim); held.forEach(f => f()); };
+let asked = 0, limDone = 0;
+limiter.onmessage = (e: MessageEvent<{ n: number; lim: Record<string, Limit> }>) => { if (e.data.n !== asked) return; limDone = e.data.n; for (const k in LIM) delete LIM[k]; Object.assign(LIM, e.data.lim); held.forEach(f => f()); };
 
 onBuilt.push(showBuilt, dress, draw, r => document.body.classList.toggle('hinged', !!r.hinge), () => { $('#empty').hidden = S.p.mode !== 'box' || parts.length > 0; });
 
 const BOX_SCREWS = 4;
-const sync: (() => void)[] = [() => Object.assign(S.p, settle(S.p))];   // first: what a PCB fixes (flat, its pitch, MX) is set before anything shows it
+const sync: (() => void)[] = [() => { Object.assign(S.p, settle(S.p)); if (lockable()) Object.assign(S.p, counts(fromLink({ ...S.p, ...counts(nearest({ ...S.p, addThumbs: 0 })) }))); }];   // first: PCB-fixed values and the board's own key counts (never addThumbs) are set before anything shows them
 const sw = $<HTMLSelectElement>('#sw');
 for (const [k, v] of Object.entries(SWITCHES)) sw.add(new Option(v.label, k));
 sw.onchange = () => { S.p.sw = sw.value as Params['sw']; rebuild(); };
@@ -106,7 +106,6 @@ function choose(v: string, seat = true) {
   // what the last board's body set (the typedeck's wrist rest, hinge and floor) goes back to the default first: it was that board's, not yours
   Object.assign(S.p, Object.fromEntries(Object.keys(BODY[S.p.preset] ?? {}).map(k => [k, DEFAULTS[k as keyof Params]])));
   Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, thumbFan: DEFAULTS.thumbFan, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0, thumbRows: DEFAULTS.thumbRows, addThumbs: 0, inner: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [], ...(shape ? { addThumbs: 0, thumbRows: DEFAULTS.thumbRows, inner: 0 } : {}) });   // keys moved or removed by hand belong to the old keys
-  if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // the count controls show the board's own
   clearHand();
   refitLift();
   S.reframe = true;
@@ -126,7 +125,6 @@ function unlock() {
   clearHand();
   refitLift();
 }
-if (lockable()) S.p = fromLink({ ...S.p, ...counts(nearest(S.p)) });   // a link from before the counts followed the board
 $('#relock').onclick = () => choose(S.p.from);
 let refused: number[] | undefined;   // the thumb mark the design could not take: the measure reopens with it, so it can be moved
 const clearHand = () => { $('#handNote').hidden = true; refused = undefined; };
@@ -187,7 +185,35 @@ onBuilt.push(r => {
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
 const COUNTS = new Set<keyof Params>(['cols', 'rows', 'inner', 'thumbs', 'addThumbs', 'thumbRows']);
-const set = (k: keyof Params, v: number) => { if (lockable() && HAND.includes(k) && !(canAddThumbs(S.p) && THUMB_ARC.includes(k))) unlock(); if (COUNTS.has(k)) { S.p.edits = []; S.p.gone = []; }   // the keys are counted anew: a hand move or removal would land on another key
+const willUnlock = (k: keyof Params) => lockable() && HAND.includes(k) && !(canAddThumbs(S.p) && THUMB_ARC.includes(k));
+const curKeys = () => { const p = settle(S.p); return p.gone.length && S.last ? S.last.keys : layout(undefined, p); };
+/** Check a count change directly before applying it, so a fast click never lands on a broken shape that was not broken before. */
+function checkCount(k: keyof Params, v: number): [number, string?] {
+  const cur = S.p[k] as number;
+  if (v === cur || S.p.mode === 'box' || !COUNTS.has(k)) return [v];
+  if (broken(curKeys(), settle(S.p))) return [v];
+  const base = willUnlock(k)
+    ? (() => { const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS, keep = canAddThumbs(S.p) && S.p.addThumbs > 0; return fromLink({ ...S.p, ...nearest(S.p), preset: '', from: S.p.preset, edits: [], gone: [], splay: 0, addThumbs: 0, inner: 0, ...(keep ? {} : { thumb, thumbX, thumbY, thumbRot }) }); })()
+    : { ...S.p, edits: [], gone: [] };
+  const d = v > cur ? 1 : -1;
+  for (let s = cur + d; d > 0 ? s <= v : s >= v; s += d) {
+    const p = settle({ ...base, [k]: s }), w = broken(layout(undefined, p), p);
+    if (w) return [s - d, w];
+  }
+  return [v];
+}
+/** Direct upright check for tent/tilt while the background limits worker is still catching up. */
+function checkTurn(k: 'tent' | 'tilt', v: number): [number, string?] {
+  const cur = S.p[k] as number, ks = curKeys();
+  if (v === cur || broken(ks, settle(S.p))) return [v];
+  const d = v > cur ? 1 : -1;
+  for (let s = cur + d; d > 0 ? s <= v : s >= v; s += d) {
+    const w = tipped(ks, settle({ ...S.p, [k]: s }));
+    if (w) return [s - d, w];
+  }
+  return [v];
+}
+const set = (k: keyof Params, v: number) => { if (willUnlock(k)) unlock(); if (COUNTS.has(k)) { S.p.edits = []; S.p.gone = []; }   // the keys are counted anew: a hand move or removal would land on another key
   (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); if (REFIT.has(k)) refitLift(); sync.forEach(f => f()); rebuild(); };
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
@@ -227,28 +253,50 @@ for (const s of SLIDERS) {
   } else if (count) {
     Object.assign(input, { type: 'number', min, max, step }); input.setAttribute('aria-label', text);
     const box = Object.assign(document.createElement('span'), { className: 'count' }), less = button('−', '', `Fewer ${text.toLowerCase()}`), more = button('+', '', `More ${text.toLowerCase()}`);
+    const why = Object.assign(document.createElement('small'), { className: 'why' });
+    let whyAt: [number, string] | undefined;
+    const showWhy = (c: number, w?: string) => { whyAt = w ? [c, w] : undefined; why.textContent = w ? `Stops at ${c}: ${w}.` : ''; };
+    const hold = (v: number) => {
+      const l = limDone === asked ? LIM[k] : undefined;
+      if (l) { const c = Math.min(l.hi, Math.max(l.lo, v)); showWhy(c, c === v ? undefined : c < v ? l.high : l.low); return c; }
+      const [c, w] = checkCount(k, v);
+      showWhy(c, w);
+      return c;
+    };
+    held.push(() => { if (!whyAt) return; const l = LIM[k], [c, w] = whyAt; if (!l || !(c === l.hi && l.high === w || c === l.lo && l.low === w)) showWhy(0); });
     const top = () => k === 'inner' ? S.p.rows : max;
-    const by = (d: number) => { const v = Math.min(top(), Math.max(min, Math.round(+input.value) + d)); input.value = String(v); if (v !== S.p[k]) set(k, v); };
+    const by = (d: number) => { const v = hold(Math.min(top(), Math.max(min, Math.round(+input.value) + d))); input.value = String(v); if (v !== S.p[k]) set(k, v); };
     less.onclick = () => by(-1); more.onclick = () => by(1); input.onchange = () => by(0);
-    box.append(less, input, more); row.append(text, box);
-    show = () => { input.max = String(top()); input.value = String(S.p[k]); less.disabled = input.disabled; more.disabled = input.disabled || k === 'inner' && S.p.inner >= S.p.rows; };
+    box.append(less, input, more); row.append(text, box, why);
+    show = () => { input.max = String(top()); input.value = String(S.p[k]); less.disabled = input.disabled; more.disabled = input.disabled || k === 'inner' && S.p.inner >= S.p.rows; if (input.disabled) showWhy(0); };
   } else {
     const range = Object.assign(document.createElement('input'), { type: 'range', min, max, step });
     Object.assign(input, { type: 'number', min, max, step }); input.setAttribute('aria-label', `${text}, typed`);
     // past its limit it stops, and says why; the track shades what is out of reach
     const why = Object.assign(document.createElement('small'), { className: 'why' });
-    const hold = (v: number) => { const l = LIM[k]; if (!l) return v; const c = Math.min(l.hi, Math.max(l.lo, v)); why.textContent = c === v ? '' : `Stops at ${c}: ${c < v ? l.high : l.low}.`; return c; };
+    let whyAt: [number, string] | undefined;
+    const showWhy = (c: number, w?: string) => { whyAt = w ? [c, w] : undefined; why.textContent = w ? `Stops at ${c}: ${w}.` : ''; };
+    const hold = (v: number) => {
+      const l = limDone === asked ? LIM[k] : undefined;
+      if (l) { const c = Math.min(l.hi, Math.max(l.lo, v)); showWhy(c, c === v ? undefined : c < v ? l.high : l.low); return c; }
+      if (k === 'tent' || k === 'tilt') { const [c, w] = checkTurn(k, v); showWhy(c, w); return c; }
+      return v;
+    };
     const go = (v: number) => { v = hold(v); input.value = range.value = String(v); if (v !== S.p[k]) set(k, v); };
     range.oninput = () => go(+range.value);
     input.onchange = () => go(Math.min(max, Math.max(min, +input.value || 0)));
-    held.push(() => { const l = LIM[k], at = (v: number) => `${(v - min) / (max - min) * 100}%`; range.style.setProperty('--lo', at(l?.lo ?? min)); range.style.setProperty('--hi', at(l?.hi ?? max)); });
+    held.push(() => {
+      const l = LIM[k], at = (v: number) => `${(v - min) / (max - min) * 100}%`;
+      range.style.setProperty('--lo', at(l?.lo ?? min)); range.style.setProperty('--hi', at(l?.hi ?? max));
+      if (whyAt) { const [c, w] = whyAt; if (!l || !(c === l.hi && l.high === w || c === l.lo && l.low === w)) showWhy(0); }
+    });
     row.append(text, input, range, why); row.classList.add('slide');
-    show = () => { input.value = range.value = String(S.p[k]); range.disabled = input.disabled; };
+    show = () => { input.value = range.value = String(S.p[k]); range.disabled = input.disabled; if (input.disabled) showWhy(0); };
   }
   row.classList.add('set');
   sync.push(() => {
     const add = canAddThumbs(S.p);
-    input.disabled = !!S.p.preset && !lockable() && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k); show();
+    input.disabled = !!S.p.preset && !lockable() && HAND.includes(k) || k === 'tent' && !!S.p.hinge && !whole() || onPcb(S.p) && PCB_FIXED.includes(k) || !hasThumbs(S.p) && THUMB_CTRL.includes(k); show();
     row.hidden = !!own && !S.p[own] || (k === 'addThumbs' ? !add : k === 'thumbs' ? add : false);
   });   // the hinged base sets the tent
   fold.append(row);

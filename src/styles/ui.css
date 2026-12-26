@@ -78,7 +78,7 @@ section[data-step] > h2 { font-size: var(--heading); font-weight: bold; margin: 
 /* one setting per line: name, its control */
 .set { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-height: 28px; }
 .set.slide input[type=range] { grid-column: 1 / -1; background: linear-gradient(to right, var(--shade) var(--lo, 0%), var(--dim) var(--lo, 0%) var(--hi, 100%), var(--shade) var(--hi, 100%)); }
-.set.slide .why { grid-column: 1 / -1; color: var(--bad); font-size: var(--text-sm); } .set.slide .why:empty { display: none; }
+.set .why { grid-column: 1 / -1; color: var(--bad); font-size: var(--text-sm); } .set .why:empty { display: none; }
 /* folds: advanced is folded, never removed */
 details.group { border-top: 1px solid var(--line); }
 details.group > summary { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; font-weight: bold; list-style: none; }

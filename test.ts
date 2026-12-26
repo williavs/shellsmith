@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { applyHand, boxIn, build, DEFAULTS, keycaps, layout, meshGuardTrips, nearest, overlap, settle, SWITCHES, type Params, type Part } from './src/geom.ts';
+import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, SWITCHES, THUMB_CTRL, tipped, type Params, type Part } from './src/geom.ts';
 import { fromLink } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
@@ -1527,6 +1527,39 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   checkWiring(rCf2.keys, corneFit.pitch, 'corne fitted + inner 2');
   // huge matrix (8 cols + inner 4 + 5x3 thumbs = 51 keys): QMK and ZMK bind every key once and never throw
   checkWiring(layout(m, { ...DEFAULTS, cols: 8, rows: 4, inner: 4, thumbs: 5, thumbRows: 3, splay: 0 }), DEFAULTS.pitch, '51-key layout');
+  // hasThumbs() and limits() skip thumb controls when there are no thumb keys; board-own counts ignore addThumbs
+  assert.equal(hasThumbs({ ...DEFAULTS, thumbs: 0 }), false);
+  assert.equal(hasThumbs({ ...DEFAULTS, thumbs: 3 }), true);
+  assert.equal(hasThumbs({ ...ls0, addThumbs: 0 }), false);
+  assert.equal(hasThumbs({ ...ls0, addThumbs: 3 }), true);
+  assert.equal(hasThumbs({ ...ls0, wired: 'pcb' }), false);
+  assert.equal(hasThumbs({ ...BOARD, preset: 'crkbd/rev1' }), true);
+  assert.equal(hasThumbs({ ...BOARD, preset: 'planck/rev6' }), false);
+  assert.equal(nearest({ ...ls3, addThumbs: 0 }).thumbs, 0, 'board-own counts must ignore addThumbs');
+  assert.equal(nearest(ls3).thumbs, 3, 'unlock nearest still carries addThumbs');
+  const limNoThumbs = await limits(m, { ...DEFAULTS, thumbs: 0 }, () => false);
+  const limLs0 = await limits(m, { ...ls0, addThumbs: 0 }, () => false);
+  const limLs3 = await limits(m, { ...ls0, addThumbs: 3 }, () => false);
+  for (const k of THUMB_CTRL) {
+    assert.equal((limNoThumbs as Record<string, unknown>)[k], undefined, `fitted thumbs=0 walked ${k}`);
+    assert.equal((limLs0 as Record<string, unknown>)[k], undefined, `lets_split addThumbs=0 walked ${k}`);
+  }
+  assert.ok(limLs3 && limLs3.thumbFan && limLs3.thumbDrop, 'lets_split addThumbs=3 must walk thumb-arc sliders');
+  // keys tipped near/past upright are caught by broken() / tipped() (manifold-free) and stopped by limits() on tent, tilt, cols, inner
+  const pastNeg: Params = { ...DEFAULTS, cols: 7, rows: 4, inner: 0, thumbs: 3, splay: 4, tent: 40, bowl: -25, dish: -12 };
+  const pastPos: Params = { ...DEFAULTS, cols: 8, rows: 4, inner: 4, thumbs: 5, thumbRows: 3, pitch: 22, splay: 6, tent: 40, tilt: 15, bowl: 15, dish: 12 };
+  assert.match(broken(layout(undefined, pastNeg), pastNeg) ?? '', /tip past upright/);
+  assert.match(broken(layout(undefined, pastPos), pastPos) ?? '', /tip past upright/);
+  assert.match(tipped(layout(undefined, pastNeg), pastNeg) ?? '', /tip past upright/);
+  const rPastNeg = build(m, pastNeg, []);
+  assert.ok(rPastNeg.warn.some(w => w.includes('tip past upright')), `expected upright warning, got: ${rPastNeg.warn}`);
+  const safeNeg: Params = { ...pastNeg, cols: 6, tent: 32 };
+  const limSafeNeg = await limits(m, safeNeg, () => false);
+  assert.ok(limSafeNeg && limSafeNeg.cols && limSafeNeg.cols.hi === 6 && limSafeNeg.cols.high?.includes('upright'), `cols limit failed: ${JSON.stringify(limSafeNeg?.cols)}`);
+  assert.ok(limSafeNeg && limSafeNeg.tent && limSafeNeg.tent.hi < 40 && limSafeNeg.tent.high?.includes('upright'), `tent limit failed: ${JSON.stringify(limSafeNeg?.tent)}`);
+  const safeIn: Params = { ...pastPos, inner: 0, tent: 38 };
+  const limSafeIn = await limits(m, safeIn, () => false);
+  assert.ok(limSafeIn && limSafeIn.inner && limSafeIn.inner.hi < 4 && limSafeIn.inner.high?.includes('upright'), `inner limit failed: ${JSON.stringify(limSafeIn?.inner)}`);
   release(from);
   console.log('ok  cols 8, thumbRows 2-3, Let\'s Split + 3 thumbs, Corne fitted + inner 2, matrix/QMK/ZMK'); }
 console.log('all checks passed');
