@@ -1,13 +1,14 @@
 // node test.ts [part.step]  -- the one check: the case is one solid, every hole is open, nothing touches a part.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import { createRequire, registerHooks } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import Module from 'manifold-3d';
 import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, SWITCHES, THUMB_CTRL, tipped, type Params, type Part } from './src/geom.ts';
-import { fromLink } from './src/state.ts';
+import { fromLink, parts as stateParts, S as stateS } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -1595,6 +1596,170 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const [gt, gtw] = stopAt(gBase, 'tent', 40);
     assert.ok(gt < 40 && !broken(layout(undefined, { ...gBase, tent: gt }), settle({ ...gBase, tent: gt })), `stopAt with gone failed: gt=${gt}`);
     assert.match(gtw ?? '', /tip past upright/);
+  }
+  { // deck slit check: 0.25 mm plate-normal z-test on body's triangles (no booleans); flags any non-key, non-opening, non-screw
+    // see-through or lowered patch < 12 mm² or narrower than 1 mm (catches nose coplanar slivers & sloped-deck nose extrusions)
+    registerHooks({
+      resolve(specifier, context, nextResolve) {
+        if (specifier.startsWith('.') && !specifier.endsWith('.ts') && !specifier.endsWith('.js') && context.parentURL) {
+          const candidate = resolve(dirname(fileURLToPath(context.parentURL)), specifier + '.ts');
+          if (existsSync(candidate)) return { url: pathToFileURL(candidate).href, shortCircuit: true };
+        }
+        return nextResolve(specifier, context);
+      },
+    });
+    const { spot } = await import('./src/spot.ts');
+    const partFrom = (id: number, name: string, port: number, mesh: THREE.Mesh, mount?: number[]): Part => {
+      mesh.updateMatrix();
+      return { id, name, port, mount, points: mesh.geometry.attributes.position.array as Float32Array, matrix: mesh.matrix.toArray() };
+    };
+    const findSlits = (r: ReturnType<typeof build>, p: Params, ps: Part[]) => {
+      const step = 0.25, { pos, idx } = r.body, M = r.plate, nv = pos.length / 3;
+      const pPos = new Float32Array(pos.length);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < nv; i++) {
+        const dx = pos[i * 3] - M[12], dy = pos[i * 3 + 1] - M[13], dz = pos[i * 3 + 2] - M[14];
+        const x = M[0] * dx + M[1] * dy + M[2] * dz, y = M[4] * dx + M[5] * dy + M[6] * dz, z = M[8] * dx + M[9] * dy + M[10] * dz;
+        pPos[i * 3] = x; pPos[i * 3 + 1] = y; pPos[i * 3 + 2] = z;
+        if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      const x0 = Math.floor(minX / step) * step - step, y0 = Math.floor(minY / step) * step - step;
+      const nx = Math.ceil((maxX - x0) / step) + 2, ny = Math.ceil((maxY - y0) / step) + 2, N = nx * ny;
+      const zMax = new Float32Array(N).fill(-1e9);
+      const raster = (vp: Float32Array | number[], ti: Uint32Array | number[], out: Float32Array | Uint8Array, isMask: boolean) => {
+        for (let t = 0; t < ti.length; t += 3) {
+          const a = ti[t] * 3, b = ti[t + 1] * 3, c = ti[t + 2] * 3;
+          const ax = vp[a], ay = vp[a + 1], az = vp[a + 2], bx = vp[b], by = vp[b + 1], bz = vp[b + 2], cx = vp[c], cy = vp[c + 1], cz = vp[c + 2];
+          const denom = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+          if (Math.abs(denom) < 1e-10) continue;
+          const ix0 = Math.max(0, Math.floor((Math.min(ax, bx, cx) - x0) / step)), ix1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx, cx) - x0) / step));
+          const iy0 = Math.max(0, Math.floor((Math.min(ay, by, cy) - y0) / step)), iy1 = Math.min(ny - 1, Math.ceil((Math.max(ay, by, cy) - y0) / step));
+          for (let iy = iy0; iy <= iy1; iy++) {
+            const py = y0 + (iy + 0.5) * step;
+            for (let ix = ix0; ix <= ix1; ix++) {
+              const px = x0 + (ix + 0.5) * step;
+              const w0 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / denom, w1 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / denom;
+              if (w0 >= -1e-6 && w1 >= -1e-6 && w0 + w1 <= 1 + 1e-6) {
+                const k = iy * nx + ix;
+                if (isMask) out[k] = 1; else { const pz = w0 * az + w1 * bz + (1 - w0 - w1) * cz; if (pz > out[k]) out[k] = pz; }
+              }
+            }
+          }
+        }
+      };
+      raster(pPos, idx, zMax, false);
+      const water = new Float32Array(N).fill(1e9), done = new Uint8Array(N), heapH = new Float32Array(N + 4), heapK = new Int32Array(N + 4);
+      let hs = 0;
+      const push = (h: number, k: number) => { let i = ++hs; while (i > 1) { const q = i >> 1; if (heapH[q] <= h) break; heapH[i] = heapH[q]; heapK[i] = heapK[q]; i = q; } heapH[i] = h; heapK[i] = k; };
+      const pop = () => { const k = heapK[1], h = heapH[hs], kk = heapK[hs--]; let i = 1; for (;;) { let c = i << 1; if (c > hs) break; if (c + 1 <= hs && heapH[c + 1] < heapH[c]) c++; if (h <= heapH[c]) break; heapH[i] = heapH[c]; heapK[i] = heapK[c]; i = c; } if (hs) { heapH[i] = h; heapK[i] = kk; } return k; };
+      for (let ix = 0; ix < nx; ix++) for (const k of [ix, (ny - 1) * nx + ix]) { water[k] = zMax[k]; done[k] = 1; push(water[k], k); }
+      for (let iy = 1; iy < ny - 1; iy++) for (const k of [iy * nx, iy * nx + nx - 1]) { water[k] = zMax[k]; done[k] = 1; push(water[k], k); }
+      while (hs > 0) {
+        const k = pop(), wk = water[k], ix = k % nx, iy = (k - ix) / nx;
+        for (let dy = -1; dy <= 1; dy++) { const jy = iy + dy; if (jy < 0 || jy >= ny) continue;
+          for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const jx = ix + dx; if (jx < 0 || jx >= nx) continue;
+            const nk = jy * nx + jx; if (!done[nk]) { done[nk] = 1; const nw = zMax[nk] > wk ? zMax[nk] : wk; water[nk] = nw; push(nw, nk); } } }
+      }
+      const excl = new Uint8Array(N), ks = r.all ?? r.keys, kc = SWITCHES[p.sw].keycap;
+      for (const k of ks) {
+        const hw = Math.max(k.knob ? 18.5 : ((k.w ?? 1) - 1) * p.pitch + kc[0] + 1.5, (k.w ?? 1) * p.pitch + 0.5) / 2;
+        const hh = Math.max(k.knob ? 18.5 : ((k.h ?? 1) - 1) * p.pitch + kc[1] + 1.5, (k.h ?? 1) * p.pitch + 0.5) / 2;
+        const K = k.m, det = K[0] * K[5] - K[1] * K[4]; if (Math.abs(det) < 1e-6) continue;
+        let kx0 = Infinity, kx1 = -Infinity, ky0 = Infinity, ky1 = -Infinity;
+        for (const sx of [-hw, hw]) for (const sy of [-hh, hh]) for (const sz of [-p.plate, 0]) {
+          const px = K[0] * sx + K[4] * sy + K[8] * sz + K[12], py = K[1] * sx + K[5] * sy + K[9] * sz + K[13];
+          if (px < kx0) kx0 = px; if (px > kx1) kx1 = px; if (py < ky0) ky0 = py; if (py > ky1) ky1 = py;
+        }
+        for (let iy = Math.max(0, Math.floor((ky0 - y0) / step)); iy <= Math.min(ny - 1, Math.ceil((ky1 - y0) / step)); iy++) {
+          const py = y0 + (iy + 0.5) * step;
+          for (let ix = Math.max(0, Math.floor((kx0 - x0) / step)); ix <= Math.min(nx - 1, Math.ceil((kx1 - x0) / step)); ix++) {
+            const px = x0 + (ix + 0.5) * step, dx = px - K[12], dy = py - K[13];
+            if (Math.abs((K[5] * dx - K[4] * dy) / det) <= hw + 0.5 && Math.abs((-K[1] * dx + K[0] * dy) / det) <= hh + 0.5) excl[iy * nx + ix] = 1;
+          }
+        }
+      }
+      const op = openings(m, ps, p), tmp = new Uint8Array(N);
+      for (const o of op.opens) if (o.up) { const gm = o.solid.getMesh(); raster(gm.vertProperties, gm.triVerts, tmp, true); }
+      for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) if (tmp[iy * nx + ix])
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const jx = ix + dx, jy = iy + dy; if (jx >= 0 && jx < nx && jy >= 0 && jy < ny) excl[jy * nx + jx] = 1; }
+      const n0 = M[8], n1 = M[9], n2 = M[10], at = n0 * M[12] + n1 * M[13] + n2 * M[14];
+      for (const sc of r.screws) {
+        const wx = sc[0], wy = sc[1], wz = (at - n0 * wx - n1 * wy) / (n2 || 1), dx = wx - M[12], dy = wy - M[13], dz = wz - M[14];
+        const px = M[0] * dx + M[1] * dy + M[2] * dz, py = M[4] * dx + M[5] * dy + M[6] * dz;
+        for (let iy = Math.max(0, Math.floor((py - 3.5 - y0) / step)); iy <= Math.min(ny - 1, Math.ceil((py + 3.5 - y0) / step)); iy++)
+          for (let ix = Math.max(0, Math.floor((px - 3.5 - x0) / step)); ix <= Math.min(nx - 1, Math.ceil((px + 3.5 - x0) / step)); ix++)
+            if ((x0 + (ix + 0.5) * step - px) ** 2 + (y0 + (iy + 0.5) * step - py) ** 2 <= 12.25) excl[iy * nx + ix] = 1;
+      }
+      const minKeyZ = ks.length ? Math.min(0, ...ks.map(k => k.m[14])) : 0, minKeyY = ks.length ? Math.min(...ks.map(k => k.y)) : -Infinity;
+      const dep = new Uint8Array(N), vis = new Uint8Array(N), cid = new Int32Array(N).fill(-1);
+      for (let k = 0; k < N; k++) if (water[k] >= minKeyZ - 0.15 && water[k] - zMax[k] > 0.2) dep[k] = 1;
+      const slits: { area: number; x: number; y: number; misses: number }[] = [];
+      let nextId = 0;
+      for (let k = 0; k < N; k++) {
+        if (!dep[k] || excl[k] || vis[k]) continue;
+        const my = nextId++, cells = [k]; vis[k] = 1; cid[k] = my;
+        let cx0 = Infinity, cx1 = -Infinity, cy0 = Infinity, cy1 = -Infinity, misses = 0, minZ = Infinity, maxWater = -Infinity, maxStep = 0;
+        for (let h = 0; h < cells.length; h++) {
+          const c = cells[h], ix = c % nx, iy = (c - ix) / nx, px = x0 + (ix + 0.5) * step, py = y0 + (iy + 0.5) * step, zc = zMax[c];
+          if (px < cx0) cx0 = px; if (px > cx1) cx1 = px; if (py < cy0) cy0 = py; if (py > cy1) cy1 = py;
+          if (water[c] > maxWater) maxWater = water[c];
+          if (zc < -1e8) misses++; else if (zc < minZ) minZ = zc;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const jx = ix + dx, jy = iy + dy; if (jx < 0 || jx >= nx || jy < 0 || jy >= ny) continue;
+            const nk = jy * nx + jx;
+            if (dep[nk] && !excl[nk] && !vis[nk]) { vis[nk] = 1; cid[nk] = my; cells.push(nk); }
+            else if (!dep[nk] && zc > -1e8 && zMax[nk] > -1e8) maxStep = Math.max(maxStep, zMax[nk] - zc);
+          }
+        }
+        if (p.rest > 0 && cy0 < minKeyY - p.pitch / 2) continue;
+        if (!misses && p.rim > 0 && Math.abs(minZ) < 0.08 && maxWater > 0.5) continue;
+        if (!misses && minZ >= p.rim - 0.15 && (maxStep < 0.25 || p.bowl !== 0 || p.dish !== 0)) continue;
+        if (cells.length === 1) {
+          const ix = k % nx, iy = (k - ix) / nx; let extNear = false;
+          for (let dy = -2; dy <= 2 && !extNear; dy++) for (let dx = -2; dx <= 2; dx++) { const jx = ix + dx, jy = iy + dy; if (jx >= 0 && jx < nx && jy >= 0 && jy < ny && water[jy * nx + jx] < minKeyZ - 0.15) { extNear = true; break; } }
+          if (extNear) continue;
+        }
+        const area = cells.length * step * step;
+        let has1mm = false;
+        if (area >= 0.75) for (const c of cells) {
+          const ix = c % nx, iy = (c - ix) / nx; if (ix < 1 || iy < 1 || ix + 2 >= nx || iy + 2 >= ny) continue;
+          let ok = true;
+          for (let dy = -1; dy <= 2 && ok; dy++) for (let dx = -1; dx <= 2; dx++) if (!((dx === -1 || dx === 2) && (dy === -1 || dy === 2)) && cid[(iy + dy) * nx + (ix + dx)] !== my) { ok = false; break; }
+          if (ok) { has1mm = true; break; }
+        }
+        if (area < 12 || !has1mm) slits.push({ area: +area.toFixed(2), x: +((cx0 + cx1) / 2).toFixed(2), y: +((cy0 + cy1) / 2).toFixed(2), misses });
+      }
+      return slits;
+    };
+    const ring = (rx: number, rz: number, y: number) => Array.from({ length: 24 }, (_, i) => [rx * Math.cos(i * Math.PI / 12), y, rz * Math.sin(i * Math.PI / 12)]).flat();
+    const trsPts = new Float32Array([...ring(1.5, 1.5, -13.8), ...ring(4.4, 4.0, -6.8), ...ring(4.6, 4.0, 9.8), ...ring(3.15, 3.15, 9.8), ...ring(3.15, 3.15, 13.8)]);
+    const trsGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(trsPts, 3)); trsGeo.computeBoundingBox();
+    const kbGeo = new THREE.BoxGeometry(34.2, 17.8, 4.8); kbGeo.computeBoundingBox();
+    for (const [tag, pCase] of [
+      ['crkbd/rev1@t14', { ...BOARD, preset: 'crkbd/rev1', tent: 14 }],
+      ['ferris/sweep@t14', { ...BOARD, preset: 'ferris/sweep', tent: 14 }],
+      ['sofle/rev1@t14', { ...BOARD, preset: 'sofle/rev1', tent: 14 }],
+      ['splitkb/kyria/rev3@t25', { ...BOARD, preset: 'splitkb/kyria/rev3', tent: 25 }],
+    ] as [string, Params][]) {
+      const tf = mark();
+      stateParts.length = 0; stateS.p = settle(pCase);
+      const r0 = build(m, stateS.p, []); stateS.last = { ...r0, n: 1, size: r0.size, ms: 0, screws: [] } as never;
+      const id = stateS.p.preset;
+      const kb = new THREE.Mesh(kbGeo); kb.rotation.order = 'ZYX';
+      spot(kb, { port: -3, to: seat(id, PRESETS[id].keys, r0.all ?? r0.keys, stateS.p.pitch, 'mcu') }); kb.updateMatrix();
+      stateParts.push({ id: 1, name: '5302 KB2040', mesh: kb, port: -3 } as never);
+      const trs = new THREE.Mesh(trsGeo); trs.rotation.order = 'ZYX';
+      spot(trs, { port: -2, to: seat(id, PRESETS[id].keys, r0.all ?? r0.keys, stateS.p.pitch, 'jack') }); trs.updateMatrix();
+      stateParts.push({ id: 2, name: '3692 TRS Jack', mesh: trs, port: -2, mount: [6.3, 4] } as never);
+      const ps = [partFrom(1, '5302 KB2040', -3, kb), partFrom(2, '3692 TRS Jack', -2, trs, [6.3, 4])];
+      const rKit = build(m, stateS.p, ps);
+      assert.deepEqual(rKit.warn, [], `${tag}: warned ${rKit.warn}`);
+      const slits = findSlits(rKit, stateS.p, ps);
+      assert.deepEqual(slits, [], `${tag}: deck slits found: ${JSON.stringify(slits)}`);
+      release(tf);
+    }
+    stateParts.length = 0;
+    console.log('ok  deck slit check: Corne t14, Ferris t14, Sofle t14, Kyria t25 have zero slits');
   }
   release(from);
   console.log('ok  cols 8, thumbRows 2-3, Let\'s Split + 3 thumbs, Corne fitted + inner 2, matrix/QMK/ZMK'); }

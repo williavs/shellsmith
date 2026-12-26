@@ -962,7 +962,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (stuck) warn.push(`The keys do not work: ${stuck}. ${stuck.includes('upright') ? 'Use less tent, tilt or bowl.' : 'Move the thumb cluster, or the keys you moved, apart.'}`);
 
   // ---- plate frame: the switches, and every part as its convex hull and its opening (openings.ts)
-  const { hulls, grown, ports, shy, rod, threaded, none, tall } = openings(m, parts, p);
+  const { hulls, grown, ports, shy, nosePlanes, rod, threaded, none, tall } = openings(m, parts, p);
   // on its own PCB: the board's real outline at its depth, and the room its sockets and pins take under it, count as switch body
   const board = onPcb(p) ? new CrossSection([PCBS[p.preset].outline as [number, number][]], 'EvenOdd') : undefined;
   const pcbHi = -(sw.pcb ?? 0), pcbLo = pcbHi - PCB.thick, slab = (cs: CrossSection, lo: number, hi: number) => cs.extrude(hi - lo).translate([0, 0, lo]);
@@ -992,6 +992,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const W = (s: Manifold) => s.transform(plate as never);
   const grownW = grown.map(W), n = [plate[8], plate[9], plate[10]], at = n[0] * plate[12] + n[1] * plate[13] + n[2] * plate[14];
   const under = (cs: CrossSection, z: number) => cs.isEmpty() ? none : tall(cs).trimByPlane([-n[0], -n[1], -n[2]], -at - z);   // the column, up to plate level z
+  const noseCol = (cs: CrossSection, k: { top: number; z: number }) => cs.isEmpty() ? none : cs.extrude(k.z).trimByPlane([-n[0], -n[1], -n[2]], -at - k.top);
 
   // the SKIN: a plate tile under every kept or blank key, in the key's own frame, and webs hulled between neighbours' edges, so it follows a bowl.
   // Tiles reach past the keys on the layout's outer sides by the margin plus the wall, which that strip carries.
@@ -1039,8 +1040,11 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // under each nose the wall is left out of the case, from the floor up, and belongs to the bottom plate instead: the case still lifts straight off
   const noses = grown.flatMap((g, i) => {
     if (shy[i] === g) return [];
-    const q = parts[i], n = W(threaded(q) ? g.subtract(shy[i]).add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : g.subtract(shy[i]));
-    return n.isEmpty() ? [] : [{ plan: n.project(), top: n.boundingBox().max[2] }];
+    const q = parts[i], raw = g.subtract(shy[i]), keep = nosePlanes(q).map(({ u, d }) => raw.trimByPlane(u, d)).filter(s => !s.isEmpty());
+    if (threaded(q)) keep.push(rod(q, q.mount![1] + 0.5).transform(q.matrix as never));
+    if (!keep.length) return [];
+    const nP = Manifold.union(keep), nW = W(nP);
+    return nW.isEmpty() ? [] : [{ plan: nW.project(), top: nP.boundingBox().max[2], z: nW.boundingBox().max[2] }];
   });
   // close wider until a detached cluster joins the rest. Closing can shut an inlet's narrow mouth and leave its wide inside as a hole in
   // the outline (Draculad, between its thumbs and the grid): a hole there gets no skin, deck or wall, so it is filled, and decked
@@ -1133,7 +1137,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const button = (q: Part) => q.stem !== undefined && q.matrix[10] > 0.999;
   const cutGrown = grownW.map((gw, i) => {
     const q = parts[i];
-    if (!button(q)) return gw;
+    if (!button(q)) return shy[i] !== grown[i] && !threaded(q) && q.stem === undefined ? Manifold.hull([gw, gw.translate([0, 0, -BIG])]) : gw;
     const [b, s] = piecesOf(m, q).map(c => c.transform(q.matrix as never)), bb = b.boundingBox(), extra = level + 1 - (bb.max[2] + CLEAR);
     if (bb.max[2] + CLEAR <= level - 0.8 || extra <= 0 || bb.min[2] - CLEAR >= level) return gw;
     return W(b.minkowskiSum(Manifold.cube([2 * CLEAR, 2 * CLEAR, 2 * CLEAR + extra]).translate([-CLEAR, -CLEAR, -CLEAR])).add(s.minkowskiSum(Manifold.cube(2 * CLEAR, true))));
@@ -1145,7 +1149,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       ...stabs(k).flatMap(x => [stab(k, x, 0, -TOP - 1, 1), stab(k, x, 2, -TOP - sw.below, -sw.lip)]),          // a stabilizer's hole and pocket, the same way
       box(k, cap(k, 1), 0.01, 40),                                                               // nothing stands where the cap travels
     ]))),
-    ...cutGrown, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(n => n.plan.extrude(n.top)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
+    ...cutGrown, ...covers.map(c => c.room), ...plateSafe.map(W), ...noses.map(k => noseCol(k.plan, k)), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
   ])).trimByPlane([0, 0, 1], 0);
   // ponytail: the cap-travel cut shaves loose shards off webs and tile margins, and coincident faces leave crumbs. Keep the case, drop
   // what is under 1 % of it, and say so when a dropped piece is big enough to be a real part of the design.
@@ -1167,7 +1171,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const open = (s: Manifold) => ports.length + fixings.length ? s.subtract(Manifold.union([...ports.map(W), ...fixings.map(f => f.room)])) : s;   // the openings run through the lip, and it stands clear of every screw boss still in body (including any rejected on the last pass)
   // the lip, less the openings; a run of it under 6 mm long (between two sockets, or a socket and a screw) is a shard, not a lip
   if (p.lip) bottom = bottom.add(Manifold.union([none, ...open(mouth.subtract(mouth.offset(-1.5)).extrude(p.lip)).decompose().filter(l => l.volume() > 6 * 1.5 * p.lip)]));
-  if (noses.length) bottom = bottom.add(Manifold.union(noses.map(n => n.plan.offset(-p.fit).extrude(n.top))).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies)])));
+  if (noses.length) bottom = bottom.add(Manifold.union([none, ...Manifold.union(noses.map(k => noseCol(k.plan.offset(-p.fit), k))).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies)])).decompose().filter(l => l.boundingBox().min[2] < 0.01)]));
   // a seat under every held part: a pad and four corner posts, each whole or absent (seats.ts). Seats keep 0.6 off the lip, so the wall,
   // the openings through it and the wall tabs are never theirs to cut
   // in a convex bowl the outer skin dips below the deck/parts, so seats also clear overBot (everything above the skin's underside) or the case jams lifting straight off
