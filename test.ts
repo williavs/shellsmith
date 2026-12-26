@@ -802,6 +802,25 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     assert.ok(checkFile('lily58_default_kit', stl(r.body, false)).ok, 'lily58 default kit body failed check()');
     release(from);
   }
+  { // u46: design #274 exports with 0 doubled edges; design #4 (hinge 1) keeps its 8.163 mm³ interior void
+    const from = mark();
+    const oled = new Float32Array(cube(-12, 12, -7, 7, 0, 4)), slide = new Float32Array(cube(-5.85, 5.85, -4, 4, -2, 2));
+    const at = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+    const r274 = build(m, { ...DEFAULTS, preset: '', sw: 'low', screw: 'm3', index: 81, middle: 69, ring: 54, pinky: 81, cols: 4, rows: 3, thumbs: 4, pitch: 21.3, splay: 7, tent: 2, tilt: 0, bowl: 11, dish: 0, thumbFan: 25, thumbDrop: 21, thumbTilt: 0, thumbRoll: 1, plate: 5.2, rim: 3, gap: 2.5, wall: 3.6, floor: 2, lip: 0, fit: 0.4, screws: 8, insert: 1, grill: 1.6, clips: 3, thumb: [-10.7, -25.6, 70] },
+      [{ id: 1, name: 'OLED 128x32', port: -1, points: oled, matrix: at(-29.393310616935103, 55.825282216214106, -10.2) }, { id: 2, name: 'Slide switch', port: -8, points: slide, matrix: at(2.6066893830648965, 55.825282216214106, -10.2) }]);
+    const chk274 = checkFile('u46_274', stl(r274.body, false));
+    assert.ok(chk274.ok, `u46 #274 body failed check: ${chk274.issues.join('; ')}`);
+    toStep(r274.body, false, 'u46_274');
+    const r4 = build(m, { ...DEFAULTS, preset: 'boardsource/microdox/v2', sw: 'mx', screw: 'm2', tent: 7, tilt: -15, bowl: 6, dish: 0, thumbX: 0, thumbY: 0, thumbRot: 20, plate: 3.6, rim: 8.5, gap: 4.5, wall: 3, floor: 3.6, lip: 2.5, fit: 0.15, screws: 3, insert: 0, grill: 4.8, clips: 1, hinge: 1, tentLo: 27, tentHi: 32, tentSteps: 5 },
+      [{ id: 1, name: 'OLED 128x32', port: -1, points: oled, matrix: at(19.5, 105.70992050745548, -8.6) }, { id: 2, name: 'Slide switch', port: -8, points: slide, matrix: at(51.5, 105.70992050745548, -8.6) }]);
+    const chk4 = checkFile('u46_4_base', stl(r4.bottom, false));
+    assert.ok(chk4.ok, `u46 #4 base failed check: ${chk4.issues.join('; ')}`);
+    const me4 = new m.Mesh({ numProp: 3, vertProperties: r4.bottom.pos, triVerts: r4.bottom.idx }); me4.merge();
+    const o4 = new m.Manifold(me4), xor4 = Math.max(0, r4.base.subtract(o4).volume()) + Math.max(0, o4.subtract(r4.base).volume());
+    assert.ok(o4.decompose().some(p => p.volume() < -7 && p.volume() > -9), `u46 #4 base lost its ~8.16 mm³ void: pieces ${o4.decompose().map(p => p.volume().toFixed(2))}`);
+    assert.ok(xor4 < 1, `u46 #4 base merged-read XOR ${xor4.toFixed(2)} mm³`);
+    release(from);
+  }
   console.log('ok  mesh export matches solid volume within 1 mm³ and passes check() across 6 off-volume builds, 9 key removals, bottom-plate micro-segments, STEP face merging, and u20 repairs');
 }
 { // the fitted layout nearest a board (main.ts unlock): full columns only, the stagger read from each column's top key
