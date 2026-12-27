@@ -134,7 +134,8 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       ? CrossSection.square([fw >= fh ? Math.max(fw + 4.4, 13.0) : Math.max(fw + 4.4, 7.2), fw >= fh ? Math.max(fh + 4.4, 7.2) : Math.max(fh + 4.4, 13.0)], true).translate([fcx, fcy])
       : CrossSection.circle(Math.max(Math.hypot(fw, fh) / 2 + 2.2, 5.4), 32).translate([fcx, fcy]);
     const pocketCS = face.offset(2.2, 'Miter', 2.2).add(plugCS);
-    return face.offset(1.5).extrude(z - from + 60).translate([0, 0, from]).add(pocketCS.extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
+    const pStart = Math.max(from, z - 2);
+    return face.offset(1.5).extrude(z - from + 60).translate([0, 0, from]).add(pocketCS.extrude(z - pStart + 60).translate([0, 0, pStart])).rotate(up.map(v => -v) as V3);
   };
   const poly = (plan: number[]) => {
     const pts: [number, number][] = [];

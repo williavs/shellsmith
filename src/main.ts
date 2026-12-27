@@ -85,14 +85,14 @@ const boards = () => (['m2', 'm25', 'm3'] as const).flatMap(size => {
 const hardware = () => [plate(), ...boards()].filter(Boolean).join('\n') || 'No screws.';
 onBuilt.push(() => { $('#screwNote').textContent = hardware(); });                         // what the build found room for
 
-// case style: Plain (soft = 0) or Soft (soft = 4..12, default 8). A new keyboard starts Soft when tented or bowled; an open design keeps its style
+// case style: Plain (soft = 0) or Classic / Organic / Poly (soft = 4..12, default 8). A new keyboard starts Organic when tented or bowled; an open design keeps its style
 let styleLocked = location.hash.length >= 2, autoRim: number | undefined, lastSoft = S.p.soft >= 4 ? S.p.soft : 8;
 const caseStyle = $<HTMLSelectElement>('#caseStyle'), flowRow = $('#flowRow'), flowNum = $<HTMLInputElement>('#flowNum'), flowRange = $<HTMLInputElement>('#flowRange');
 const wantsSoft = (p: Params) => p.mode !== 'box' && (p.tent !== 0 || p.bowl !== 0 || p.dish !== 0);
 const applyStyleDefault = () => {
   if (styleLocked || parts.length || S.p.mode === 'box') return;
   if (wantsSoft(S.p)) {
-    S.p.soft = 8;
+    S.p.soft = 8; S.p.finish = 'organic';
     if (S.p.rim === 0) { autoRim = 0; S.p.rim = 3; }
   } else {
     S.p.soft = 0;
@@ -102,14 +102,17 @@ const applyStyleDefault = () => {
 };
 caseStyle.onchange = () => {
   styleLocked = true;
-  if (caseStyle.value === 'soft') {
-    S.p.soft = lastSoft >= 4 && lastSoft <= 12 ? lastSoft : 8;
-    if (S.p.rim === 0) { autoRim = 0; S.p.rim = 3; } else autoRim = undefined;
-  } else {
+  const v = caseStyle.value;
+  if (v === 'plain') {
     if (S.p.soft > 0) lastSoft = S.p.soft;
     S.p.soft = 0;
     if (autoRim !== undefined && S.p.rim === 3) S.p.rim = autoRim;
     autoRim = undefined;
+  } else {
+    const wasPlain = S.p.soft === 0;
+    S.p.finish = v as Params['finish'];
+    S.p.soft = lastSoft >= 4 && lastSoft <= 12 ? lastSoft : 8;
+    if (wasPlain) { if (S.p.rim === 0) { autoRim = 0; S.p.rim = 3; } else autoRim = undefined; }
   }
   sync.forEach(f => f());
   if (hasSetup()) reseat(); else rebuild();
@@ -126,7 +129,7 @@ flowNum.onchange = () => setFlow(+flowNum.value);
 sync.push(() => {
   const on = S.p.soft > 0;
   if (on) lastSoft = S.p.soft;
-  caseStyle.value = on ? 'soft' : 'plain';
+  caseStyle.value = on ? S.p.finish : 'plain';
   flowRow.hidden = !on;
   flowNum.value = flowRange.value = String(on ? S.p.soft : lastSoft);
 });
@@ -370,7 +373,7 @@ sync.forEach(f => f());
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
 onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
-$('#reset').onclick = () => { clearHand(); clearWhys.forEach(f => f()); refit = false; styleLocked = false; autoRim = undefined; S.p = { ...DEFAULTS, mode: S.p.mode }; applyStyleDefault(); S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts) stays: switching that is Make's, with its own ask
+$('#reset').onclick = () => { const { soft, finish } = S.p; clearHand(); clearWhys.forEach(f => f()); refit = false; autoRim = undefined; S.p = { ...DEFAULTS, mode: S.p.mode, soft, finish }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts and case style) stays: switching that is Make's, with its own ask
 // undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
 function back() {
   const was = undo();

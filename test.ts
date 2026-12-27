@@ -1705,7 +1705,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
       return m.CrossSection.hull([[[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([a, b]) => [0, 1].map((z): [number, number] => { const v = pt4(M, a * w / 2, b * h / 2, z); return [v[0], v[1]]; }))]);
     });
     const partsP = [false, true].flatMap(t => { const ps = kPolys.filter((_, i) => !!r.keys[i].thumb === t); return ps.length ? [m.CrossSection.union(ps).offset(3, 'Round', 2, 24).offset(-3, 'Round', 2, 24)] : []; });
-    const pocketExcl = (partsP.length > 1 ? m.CrossSection.union(partsP).offset(1.2, 'Round', 2, 16).offset(-1.2, 'Round', 2, 16) : partsP[0]).offset(0.5, 'Round').toPolygons() as [number, number][][];
+    const pocketExcl = (partsP.length > 1 ? m.CrossSection.union(partsP).offset(1.2, 'Round', 2, 16).offset(-1.2, 'Round', 2, 16) : partsP[0]).offset(2.7, 'Round').toPolygons() as [number, number][][];   // pocket (+0.8 rounded corner) + 1.4 bevel rim + 0.5 margin
     const innerRim = r.solid.project().offset(-(Math.min(p.soft * 0.6, 5) + 0.05), 'Round').toPolygons() as [number, number][][];
     const { pos: vp, idx: tv } = r.body, nt = tv.length / 3;
     const fnx = new Float64Array(nt), fny = new Float64Array(nt), fnz = new Float64Array(nt);
@@ -1854,4 +1854,80 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  soft case: outline rule (conc >= 20, conv >= soft - 0.5, switches <= bare + 1) and tab rule (>= 3 mm wide, >= wall thick, clean lift-off)'); }
+{ // three finishes (organic, classic, poly): link rules, geometry, hinged poly, parts & plugs per finish
+  const from = mark();
+  assert.equal(fromLink({ soft: 8, finish: 'classic' }).finish, 'classic');
+  assert.equal(fromLink({ soft: 8, finish: 'poly' }).finish, 'poly');
+  assert.equal(fromLink({ soft: 8, finish: 'organic' }).finish, 'organic');
+  assert.equal(fromLink({ soft: 8, finish: 'ribbed' }).finish, 'organic');
+  assert.equal(fromLink({ soft: 8 }).finish, 'organic');
+  assert.equal(fromLink({ finish: 'poly' }).soft, 0);
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const atP = (x: number, y: number, z: number, rot = 0) => [Math.cos(rot), Math.sin(rot), 0, 0, -Math.sin(rot), Math.cos(rot), 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const kbPts = new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]);
+  const trsPts = new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]);
+  for (const finish of ['organic', 'classic', 'poly'] as const) {
+    const f = mark(), p = settle({ ...DEFAULTS, preset: 'crkbd/rev1', tent: 14, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 3, finish });
+    const kb: Part = { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-5.7, 50, -6.4, Math.PI) };
+    const trs: Part = { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atP(-12.5, 18, -8, Math.PI / 2) };
+    const r = build(m, p, [kb, trs]);
+    assert.deepEqual(r.warn, [], `${finish}: unexpected warn ${r.warn}`);
+    assert.equal(r.solid.decompose().length, 1, `${finish}: body not 1 lump`);
+    assert.equal(r.base.decompose().length, 1, `${finish}: base not 1 lump`);
+    assert.ok(checkFile(`${finish}_body.stl`, stl(r.body, false), [400, 400, 400]).ok, `${finish}: body STL check failed`);
+    assert.ok(checkFile(`${finish}_bot.stl`, stl(r.bottom, false), [400, 400, 400]).ok, `${finish}: bottom STL check failed`);
+    assert.ok(r.base.intersect(r.solid).volume() < 1e-3, `${finish}: body/base overlap`);
+    for (const dz of [1, 5, 25]) assert.ok(r.solid.translate([0, 0, dz]).intersect(r.base).volume() < 1e-3, `${finish}: lift jam at +${dz}`);
+    const both = r.solid.add(r.base);
+    const usbPlug = m.Manifold.cube([12.4, 25, 6.5], true).translate([0, -17.1 - 12.8, 0.75]).transform(kb.matrix as never).transform(r.plate as never);
+    assert.ok(usbPlug.intersect(both).volume() < 1e-3, `${finish}: USB-C plug blocked by body+bottom`);
+    const trsPlug = m.Manifold.cylinder(25, 5, 5, 32).rotate([-90, 0, 0]).translate([0, 9.85 + CLEAR + 1.2 + 0.3, 0]).transform(trs.matrix as never).transform(r.plate as never);
+    assert.ok(trsPlug.intersect(both).volume() < 1e-3, `${finish}: TRS plug blocked by body+bottom`);
+    // flush bottom-plate wall piece (<= 0.05 mm at 20 sampled points over the outer face) + merged < 4 mm slots on classic + plug check against body+bottom
+    const ps = settle({ ...DEFAULTS, tent: 18, soft: 8, rim: 4, finish }), bareS = build(m, ps, []);
+    const sParts: Part[] = finish === 'classic'
+      ? [{ id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-31.1, 19.8, -12.2, Math.PI) },
+         { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atP(-16.5, 25.9, -13.8, 0) }]
+      : [{ id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-19.1, 15.0, -12.2, Math.PI) },
+         { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atP(-34.5, 21.1, -13.8, 0) }];
+    const rs = build(m, ps, sParts), bothS = rs.solid.add(rs.base);
+    assert.deepEqual(rs.warn, [], `${finish} std flush: unexpected warn ${rs.warn}`);
+    const uPlugS = m.Manifold.cube([12.4, 25, 6.5], true).translate([0, -17.1 - 12.8, 0.75]).transform(sParts[0].matrix as never).transform(rs.plate as never);
+    assert.ok(uPlugS.intersect(bothS).volume() < 1e-3, `${finish} std: USB-C plug blocked by body+bottom`);
+    const tPlugS = m.Manifold.cylinder(25, 5, 5, 32).rotate([-90, 0, 0]).translate([0, 9.85 + CLEAR + 1.2 + 0.3, 0]).transform(sParts[1].matrix as never).transform(rs.plate as never);
+    assert.ok(tPlugS.intersect(bothS).volume() < 1e-3, `${finish} std: TRS plug blocked by body+bottom`);
+    const fill = (cs: any) => new m.CrossSection((cs.toPolygons() as [number, number][][]).filter(q => q.reduce((s, a, i) => s + a[0] * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * a[1], 0) > 1), 'Positive');
+    const footS = fill(rs.base.trimByPlane([0, 0, -1], 0.05).project());
+    const wallCut = ps.wall + (finish === 'poly' ? 0.15 * ps.soft * 0.6 : 0);
+    const wallTabs = rs.base.trimByPlane([0, 0, 1], 0.1).subtract(footS.offset(-wallCut, 'Round').extrude(200).translate([0, 0, -1])).decompose().filter(l => l.volume() > 5);
+    assert.ok(wallTabs.length >= 1, `${finish} std: expected flush wall piece on bottom plate`);
+    if (finish === 'classic') assert.equal(wallTabs.length, 1, `classic std: close slots (< 4 mm) should merge into 1 piece, got ${wallTabs.length}`);
+    for (const l of wallTabs) {
+      const lb = l.boundingBox();
+      let maxDev = 0, hits = 0;
+      const x0 = lb.min[0] + 0.6, x1 = lb.max[0] - 0.6, z0 = 0.6, z1 = Math.min(lb.max[2] - 0.8, 18);
+      for (let ix = 0; ix < 5; ix++) for (let iz = 0; iz < 4; iz++) {
+        const x = x0 + (x1 - x0) * ix / 4, z = z0 + (z1 - z0) * iz / 3;
+        const ray = m.Manifold.cube([0.1, 40, 0.1], true).translate([x, 30, z]);
+        const th = l.intersect(ray), wh = bareS.solid.intersect(ray);
+        if (!th.isEmpty() && !wh.isEmpty()) { hits++; maxDev = Math.max(maxDev, Math.abs(th.boundingBox().max[1] - wh.boundingBox().max[1])); }
+      }
+      assert.ok(hits >= 16 && maxDev <= 0.05, `${finish} std: wall piece not flush (hits=${hits}, maxDev=${maxDev.toFixed(4)} > 0.05 mm)`);
+    }
+    if (finish === 'classic') {
+      // straight walls: outer silhouette matches foot silhouette closely
+      const projA = fill(r.solid.project()).area(), footA = fill(r.base.slice(-0.05)).area();
+      assert.ok(Math.abs(projA - footA) < 0.02 * projA, `classic: foot (${footA.toFixed(0)}) should match straight wall (${projA.toFixed(0)})`);
+    }
+    if (finish === 'poly') {
+      // hinged poly must build cleanly (regression for FLARE_N when tuck === 0)
+      const hp = build(m, settle({ ...DEFAULTS, preset: 'crkbd/rev1', hinge: 1, floor: 3, tent: 0, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 4, finish: 'poly' }), []);
+      assert.deepEqual(hp.warn, [], `hinged poly warn: ${hp.warn}`);
+      assert.ok(checkFile('poly_hinged.stl', stl(hp.body, false), [400, 400, 400]).ok, 'hinged poly STL failed');
+    }
+    release(f);
+  }
+  release(from);
+  console.log('ok  three finishes (organic, classic, poly): link rules, STL, plugs, classic straight wall, hinged poly'); }
 console.log('all checks passed');

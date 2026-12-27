@@ -155,7 +155,8 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount 
   const box = mesh.geometry.boundingBox!, size = box.getSize(new THREE.Vector3()), pitch = S.p.pitch;
   const keys = allKeys();
   const M = new THREE.Matrix4().fromArray(S.last!.plate), v = new THREE.Vector3();
-  const softOut = S.p.soft > 0 ? S.p.soft * (S.p.hinge && !PRESETS[S.p.preset]?.one ? 1 : 0.4) : 0;
+  const straight = S.p.finish === 'classic' || (S.p.hinge && !PRESETS[S.p.preset]?.one);
+  const softOut = S.p.soft > 0 ? S.p.soft * (straight ? 1 : 0.4) : 0;
   const mountOut = S.p.soft > 0 && mount ? Math.max(0, mount[1] - 1.2) : 0;
   const body = bodyOf(), edge = pitch / 2 + S.p.gap + 0.6 + S.p.wall + softOut + mountOut;   // edge: from a key's centre to the outside of the wall behind it
   // how high it can hang under some keys: 1 mm under the switches

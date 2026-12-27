@@ -37,6 +37,7 @@ export const DEFAULTS = {
   mode: 'kb' as 'kb' | 'box',                           // a keyboard, or an enclosure round parts (box.ts)
   shape: 'hug' as 'hug' | 'box', lid: 'screws' as 'screws' | 'snap' | 'press' | 'slide',   // the enclosure's outline and how it closes
   headroom: 3, radius: 4, tol: 0,                       // enclosure: air over the tallest part, outer corner radius, the printer's error (fit.ts)
+  finish: 'organic' as 'organic' | 'classic' | 'poly',   // how a soft case is finished: flowing, straight-walled with a small radius, or flat facets
   sw: 'low' as keyof typeof SWITCHES,
   screw: 'm2' as keyof typeof SCREWS,                   // the bottom plate's screw size (screws.ts)
   preset: '',                                           // a key of PRESETS, or '' for the layout generated from the hand
@@ -1053,27 +1054,35 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // a soft case: the fingers and the thumbs each wrapped in one clean line (one-piece boards: one hull, no thumb sweep),
   // the notch between them drawn as a wide sweep, and the whole let out by `soft`. A hinged base needs a straight outer wall (`tuck = 0`).
   const one = !!PRESETS[p.preset]?.one;                          // a one-piece board has no outer edge to tent on: it would tip over sideways
-  const soft = p.soft, roll = Math.min(soft * 0.6, 5), tuck = p.hinge && !one ? 0 : soft * 0.6, SWEEP = 30;
-  const softReach = (tuck > 0 ? tuck : roll) + p.wall;           // straight hinge wall stays wall + roll thick so the top roll stays outside innerW
+  const facet = p.soft > 0 && p.finish === 'poly', classic = p.finish === 'classic';
+  const soft = p.soft, roll = classic ? 2 : Math.min(soft * 0.6, 5), tuck = p.hinge && !one || classic ? 0 : soft * 0.6, SWEEP = classic ? 12 : 30;
+  const softReach = (tuck > 0 ? tuck : roll) + p.wall, polyInset = facet && tuck > 0 ? 0.15 * tuck : 0;   // straight hinge/classic wall stays wall + roll thick; poly's inward crease reaches 1.15*tuck
   const wrapped = (thumb: boolean) => tiles.flatMap((k, i) => !!k.thumb === thumb ? [...tops[i], ...bots[i]].map(([x, y]): [number, number] => [x, y]) : []);
   const close = (need: CrossSection, extra: CrossSection[] = []) => {
     if (soft) {
-      const extras = [...partNeeds, ...extra], pad = softReach - soft + 0.35;
-      const toIn = (o: CrossSection, seg = 48) => filled(o).simplify(0.02).offset(-softReach, 'Round', 2, seg);
+      const extras = [...partNeeds, ...extra], pad = (facet ? softReach + polyInset + 2 : softReach) - soft + 0.35;
+      const toIn = (o: CrossSection, seg = 48) => facet
+        ? filled(o).simplify(4).offset(2, 'Miter', 2).offset(-softReach, 'Miter', 2)
+        : filled(o).simplify(0.02).offset(-softReach, 'Round', 2, seg);
       const hasT = tiles.some(k => k.thumb), hasF = tiles.some(k => !k.thumb);
       if (one || PRESETS[p.preset]?.slab || !hasT || !hasF) {
         let H = CrossSection.hull([tiles.flatMap((_, i) => [...tops[i], ...bots[i]].map(([x, y]): [number, number] => [x, y]))]);
-        let curIn = toIn(H.offset(soft, 'Round', 2, 24), 24), grew = false;
+        let curIn = toIn(H.offset(soft, 'Round', 2, 24), 24);
         for (const fp of extras) {
           if (fp.subtract(curIn).area() < 1e-3) continue;
           H = CrossSection.hull([H, pad > 0 ? fp.offset(pad, 'Round', 2, 16) : fp]);
-          curIn = toIn(H.offset(soft, 'Round', 2, 24), 24); grew = true;
+          curIn = toIn(H.offset(soft, 'Round', 2, 24), 24);
         }
-        return toIn(H.offset(soft, 'Round', 2, 48), 48).add(need).simplify(0.02);
+        let fin = toIn(H.offset(soft, 'Round', 2, 48), 48);
+        if (facet && extras.length && need.subtract(fin).area() >= 1e-3) {
+          H = CrossSection.hull([H, need.subtract(fin).offset(Math.max(1.5, pad), 'Round', 2, 16)]);
+          fin = toIn(H.offset(soft, 'Round', 2, 48), 48);
+        }
+        return fin.add(need).simplify(facet ? 0.05 : 0.02);
       }
-      const baseR = Math.max(SWEEP, soft + 22);
+      const baseR = classic ? SWEEP : Math.max(SWEEP, soft + 20.5);
       const makeO = (hf: CrossSection, ht: CrossSection, R: number, seg = 64) => {
-        const u = CrossSection.union([hf, ht]);
+        const u = CrossSection.union([roofW, hf, ht]);
         for (let r = R; r <= 400; r += 30) {
           const c = filled(u.offset(r, 'Round', 2, seg).offset(soft - r, 'Round', 2, seg));
           if (c.decompose().length === 1) return c;
@@ -1086,8 +1095,12 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         for (const fp of extras) {
           if (fp.subtract(curIn).area() < 1e-3) continue;
           const fpH = pad > 0 ? fp.offset(pad, 'Round', 2, 16) : fp;
-          const HfA = CrossSection.hull([Hf, fpH]), oA = makeO(HfA, Ht, sweepR, 24), growA = oA.area() - o.area();
-          const HtB = CrossSection.hull([Ht, fpH]), oB = makeO(Hf, HtB, sweepR, 24), growB = oB.area() - o.area();
+          const HfA = CrossSection.hull([Hf, fpH]), oA = makeO(HfA, Ht, sweepR, 24);
+          const HtB = CrossSection.hull([Ht, fpH]), oB = makeO(Hf, HtB, sweepR, 24);
+          // forbid a cluster hull from tunneling across the other cluster and poking out its far side as a lump
+          const crossA = HfA.subtract(Ht).decompose().length > 1, crossB = HtB.subtract(Hf).decompose().length > 1;
+          const growA = crossA && !crossB ? Infinity : oA.area() - o.area();
+          const growB = crossB && !crossA ? Infinity : oB.area() - o.area();
           let oC: CrossSection | undefined, bestR = sweepR, growC = Infinity;
           const fullO = CrossSection.hull([Hf, Ht]).offset(soft, 'Round', 2, 24);
           if (fp.subtract(toIn(fullO, 24)).area() < 1e-3) {
@@ -1112,7 +1125,14 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
           curIn = toIn(o, 24);
         }
       }
-      return toIn(makeO(Hf, Ht, sweepR, 64), 48).add(need).simplify(0.02);
+      let fin = toIn(makeO(Hf, Ht, sweepR, 64), 48);
+      if (facet && extras.length && need.subtract(fin).area() >= 1e-3) {
+        const leak = need.subtract(fin).offset(Math.max(1.5, pad), 'Round', 2, 16);
+        const HfA = CrossSection.hull([Hf, leak]), HtB = CrossSection.hull([Ht, leak]);
+        const fA = toIn(makeO(HfA, Ht, sweepR, 64), 48), fB = toIn(makeO(Hf, HtB, sweepR, 64), 48);
+        fin = (HtB.subtract(Hf).decompose().length > 1 || fA.area() <= fB.area()) ? fA : fB;
+      }
+      return fin.add(need).simplify(facet ? 0.05 : 0.02);
     }
     for (const r of [CLOSE, 10, 16]) { const c = need.offset(r, 'Round').offset(-r, 'Round'); if (c.decompose().length === 1) return filled(c); }
     return filled(need.offset(24, 'Round').offset(-24, 'Round'));
@@ -1181,7 +1201,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       return Math.max(z, p.lip + 0.8 + (TOP + 0.3) * Math.hypot(1, gx, gy));
     };
   };
-  const topAt = soft ? topOf() : () => 0;
+  const smoothTop = soft ? topOf() : () => 0;
+  // poly: the same top as flat triangles, read off a coarse grid laid a little high so it still clears every key
+  const PG = 17, gridZ = new Map<string, number>(), gz = (i: number, j: number) => { const k = `${i},${j}`; let v = gridZ.get(k); if (v === undefined) gridZ.set(k, v = smoothTop(i * PG, j * PG) + 0.6); return v; };
+  const topAt = !facet ? smoothTop : (x: number, y: number) => { const i = Math.floor(x / PG), j = Math.floor(y / PG), u = x / PG - i, v = y / PG - j; return u > v ? gz(i, j) + u * (gz(i + 1, j) - gz(i, j)) + v * (gz(i + 1, j + 1) - gz(i + 1, j)) : gz(i, j) + v * (gz(i, j + 1) - gz(i, j)) + u * (gz(i + 1, j + 1) - gz(i, j + 1)); };
   // the bottom plate's screws: bosses against the wall, wherever nothing hangs within their height of the floor
   // (switches and openings only count where they hang that low; a part counts at any height, since the case has to lift off over it).
   // Where a boss found room only outside the outline (a flat case), the outline grows an ear round it
@@ -1190,7 +1213,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const pcbHoles = board ? PCBS[p.preset].holes.map(([x, y]): [number, number] => [x, y]) : [];
   const holed = pcbHoles.length ? spread(pcbHoles.filter(h => !off.some(o => Math.hypot(o[0] - h[0], o[1] - h[1]) < 0.01)), p.screws, 0) : undefined;
   const closedNeed = soft ? close(need) : undefined;
-  const pick = (allowEar = !soft, base = closedNeed ?? close(need)) => holed ? [] : screwSpots(base, CrossSection.union([...(hung.isEmpty() ? [] : [hung.project()]), ...grownW.map(g => g.project()), ...off.map(at => CrossSection.circle(SCREWS[p.screw].r, 16).translate(at)),
+  const wallPorts = soft ? ports.filter((_, i) => [-2, -3, -7, -8].includes(parts.filter(q => q.port)[i].port!)).map(q => W(q).project()) : [];
+  const pick = (allowEar = !soft, base = closedNeed ?? close(need)) => holed ? [] : screwSpots(base, CrossSection.union([...(hung.isEmpty() ? [] : [hung.project()]), ...grownW.map(g => g.project()), ...wallPorts, ...off.map(at => CrossSection.circle(SCREWS[p.screw].r, 16).translate(at)),
     ...(board ? [W(pcb!).project()] : [])]), p.screws, SCREWS[p.screw], p.wall, allowEar ? (board ? SCREWS[p.screw].r + 0.6 : undefined) : -into(SCREWS[p.screw], p.wall));
   // an ear is the hull of the boss's ring and the outline round it, so it squares the corner out instead of standing on it as a lump
   const ear = (at: [number, number]) => CrossSection.hull([CrossSection.circle(into(SCREWS[p.screw], p.wall), 32).translate(at), need.intersect(CrossSection.circle(3 * SCREWS[p.screw].r, 32).translate(at))]);
@@ -1275,7 +1299,58 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     holesW = roofFilled.subtract(roofW);
     mends = holesW.decompose().filter(c => c.area() > 0.02).map(mendHole);
     roofM = holesW.isEmpty() ? roofW : roofW.add(holesW.offset(0.05));
-    outerW = filled(innerW.offset(softReach, 'Round', 2, 48)).simplify(0.03);
+    outerW = facet ? filled(innerW.offset(softReach, 'Miter', 2)).simplify(0.3) : filled(innerW.offset(softReach, 'Round', 2, 48)).simplify(0.03);
+    // poly with parts: keep straight sides >= 8.5 mm by merging short miter-clip/part-made edges into sharp corners (never shrinks into innerW)
+    if (facet && parts.length) {
+      const minIn = innerW.offset(softReach - 0.3, 'Round', 2, 16);
+      const cleanPolySides = (raw: [number, number][]) => {
+        let P = raw.map((q): [number, number] => [q[0], q[1]]);
+        for (let iter = 0; iter < 60 && P.length > 4; iter++) {
+          // first merge collinear vertices (< 3 deg) so true side lengths are measured
+          for (let i = 0; i < P.length && P.length > 4; ) {
+            const a = P[(i + P.length - 1) % P.length], b = P[i], c = P[(i + 1) % P.length];
+            const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1], l = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+            if (l < 1e-9 || Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)) < 0.05) P.splice(i, 1); else i++;
+          }
+          let si = -1, sLen = 9.0;
+          for (let i = 0; i < P.length; i++) {
+            const l = Math.hypot(P[(i + 1) % P.length][0] - P[i][0], P[(i + 1) % P.length][1] - P[i][1]);
+            if (l < sLen) { sLen = l; si = i; }
+          }
+          if (si < 0) break;
+          const nP = P.length, p0 = P[(si + nP - 1) % nP], p1 = P[si], p2 = P[(si + 1) % nP], p3 = P[(si + 2) % nP];
+          const d1x = p1[0] - p0[0], d1y = p1[1] - p0[1], d2x = p3[0] - p2[0], d2y = p3[1] - p2[1];
+          const det = d1x * d2y - d1y * d2x;
+          let replaced = false;
+          if (Math.abs(det) > 1e-6) {
+            const t = ((p2[0] - p1[0]) * d2y - (p2[1] - p1[1]) * d2x) / det;
+            const u = ((p2[0] - p1[0]) * d1y - (p2[1] - p1[1]) * d1x) / det;
+            const qx = p1[0] + t * d1x, qy = p1[1] + t * d1y;
+            if (t >= -0.05 && u <= 0.05 && Math.hypot(qx - (p1[0] + p2[0]) / 2, qy - (p1[1] + p2[1]) / 2) < 16) {
+              const cand = [...P];
+              if (si + 1 < nP) cand.splice(si, 2, [qx, qy]); else { cand[si] = [qx, qy]; cand.shift(); }
+              const cs = new CrossSection([cand], 'Positive');
+              if (cs.decompose().length === 1 && minIn.subtract(cs).area() < 0.2) { P = cand; replaced = true; }
+            }
+          }
+          if (!replaced) {
+            // fallback: drop whichever endpoint keeps minIn covered (preferring larger area)
+            const c1 = P.filter((_, k) => k !== si), c2 = P.filter((_, k) => k !== (si + 1) % nP);
+            const s1 = new CrossSection([c1], 'Positive'), s2 = new CrossSection([c2], 'Positive');
+            const ok1 = s1.decompose().length === 1 && minIn.subtract(s1).area() < 0.5;
+            const ok2 = s2.decompose().length === 1 && minIn.subtract(s2).area() < 0.5;
+            if (ok1 && ok2) P = s1.area() >= s2.area() ? c1 : c2;
+            else if (ok1) P = c1;
+            else if (ok2) P = c2;
+            else break;
+          }
+        }
+        return P;
+      };
+      const cleaned = (outerW.toPolygons() as [number, number][][]).map(cleanPolySides);
+      const candOut = filled(new CrossSection(cleaned, 'Positive'));
+      if (candOut.decompose().length === 1 && minIn.subtract(candOut).area() < 0.5) outerW = candOut;
+    }
     if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
     const inPolys = innerW.toPolygons() as [number, number][][];
     const inSegs: [number, number, number, number][] = [];
@@ -1305,15 +1380,20 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       if (clean.length > 2 && Math.hypot(clean[0][0] - clean[clean.length - 1][0], clean[0][1] - clean[clean.length - 1][1]) < 0.12) clean.pop();
       const ring: [number, number][] = [];
       for (let i = 0; i < clean.length; i++) {
-        const a = clean[i], b = clean[(i + 1) % clean.length], k = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3));
+        const a = clean[i], b = clean[(i + 1) % clean.length], k = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (facet ? 30 : classic ? 3 : 4)));
         for (let j = 0; j < k; j++) ring.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]);
       }
-      const dir = ring.map(([x, y]) => closestDir(x, y));
+      const N = ring.length, dir = ring.map(([x, y], i): [number, number] => {
+        if (!facet) return closestDir(x, y);
+        const a = ring[(i + N - 1) % N], b = ring[(i + 1) % N], lu = Math.hypot(x - a[0], y - a[1]), lv = Math.hypot(b[0] - x, b[1] - y);     // the corner's own miter, so a flat stays flat all the way down
+        const mx = -(y - a[1]) / lu - (b[1] - y) / lv, my = (x - a[0]) / lu + (b[0] - x) / lv, k = 2 / Math.max(0.6, mx * mx + my * my);
+        return [mx * k, my * k];
+      });
       const foot: [number, number][] = tuck > 0 ? ring.map(([x, y], i) => [x + tuck * dir[i][0], y + tuck * dir[i][1]]) : ring;
       return { ring, dir, foot };
     });
     footW = new CrossSection(softRings.map(s => s.foot), 'Positive');
-    innerW = footW.offset(tuck > 0 ? -p.wall : -softReach, 'Round', 2, 32).simplify(0.03);
+    innerW = footW.offset(tuck > 0 ? -(p.wall + (facet ? 0.15 * tuck : 0)) : -softReach, 'Round', 2, 32).simplify(0.03);
   }
 
   // soft pocket: close finger and thumb clusters separately so deep bowls (Glove80) do not grow a stray slot between them,
@@ -1330,7 +1410,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     });
     const roofIn = roofM.offset(-0.1);
     const merged = (partsP.length > 1 ? CrossSection.union(partsP).offset(1.2, 'Round', 2, 16).offset(-1.2, 'Round', 2, 16) : partsP[0]).intersect(roofIn);
-    return merged.offset(-0.8, 'Round', 2, 16).offset(0.8, 'Round', 2, 24).add(CrossSection.union(kPolys).intersect(roofIn)).intersect(roofIn).simplify(0.03);
+    return merged.offset(-0.8, 'Round', 2, 16).offset(0.8, 'Round', 2, 16).add(CrossSection.union(kPolys).intersect(roofIn)).offset(facet ? 0 : 0.8, 'Round', 2, 16).intersect(roofIn).simplify(0.05);
   })() : undefined;
 
   // the wrist rest, part of the case: its top set from the lowest cap top over the desk
@@ -1360,7 +1440,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   let softBelowDeck: Manifold | undefined;
   let softLowClip = false;
   const softShell = () => {
-    const ROLL_N = 8, FLARE_N = tuck > 0 ? 7 : 1, NK = ROLL_N + 3 + FLARE_N;
+    const ROLL_N = facet ? 1 : classic ? 5 : 8, FLARE_N = tuck > 0 ? (facet ? 2 : 7) : 1, NK = ROLL_N + 3 + FLARE_N;
     // check whether topAt is flat (single plane) over outerW: if so, no dense interior grid is needed
     const ob = outerW.bounds(), ox0 = ob.min[0], oy0 = ob.min[1], ox1 = ob.max[0], oy1 = ob.max[1], omx = (ox0 + ox1) / 2, omy = (oy0 + oy1) / 2;
     const z00 = topAt(omx, omy), gx0 = (topAt(omx + 10, omy) - topAt(omx - 10, omy)) / 20, gy0 = (topAt(omx, omy + 10) - topAt(omx, omy - 10)) / 20;
@@ -1412,6 +1492,9 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const outerPieces = softRings.map(({ ring, dir, foot }) => {
       const N = ring.length, pos: number[] = [], tri: number[] = [];
       const topRing: [number, number][] = [];
+      // poly: where the wall's crease stands at each point: a true corner keeps to the middle, the points along a side swing out and in by turns
+      const turnAt = (i: number) => { const a = ring[(i + N - 1) % N], b = ring[i], c = ring[(i + 1) % N]; return Math.abs(Math.atan2((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]), (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]))); };
+      let flip = 0; const swing = ring.map((_, i) => turnAt(i) > 0.12 ? (flip = 0, 0.6) : (flip++ % 2 ? 0.1 : 1.15));
       for (let i = 0; i < N; i++) {
         const [bx, by] = ring[i], [ux, uy] = dir[i], h = topAt(bx, by);
         const band = Math.min(1.5, h * 0.1), rLoc = Math.min(roll, Math.max(0.5, h - band - 0.2)), zBand = Math.max(0.2, h - rLoc - band);
@@ -1424,11 +1507,12 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         pos.push(bx, by, zBand);
         if (tuck > 0) {
           const hFoot = topAt(foot[i][0], foot[i][1]), zEnd = Math.max(0.02, hFoot - h);
-          const span = zEnd > 0.05 ? FLARE_N - 1 : FLARE_N;
+          const span = facet ? 2 : zEnd > 0.05 ? FLARE_N - 1 : FLARE_N;
           const run = hFoot - rLoc - band - zEnd;
           for (let s = 1; s <= FLARE_N; s++) {
             if (s === FLARE_N) { pos.push(foot[i][0], foot[i][1], 0.02); continue; }
-            const f = s / span, d = tuck * Math.sin(f * Math.PI / 2);
+            // poly: the crease wanders in and out, so the wall is triangles
+            const f = s / span, d = facet ? tuck * swing[i] : tuck * Math.sin(f * Math.PI / 2);
             const x = bx + ux * d, y = by + uy * d;
             const z = Math.max(0.02 + 0.05 * (FLARE_N - s), topAt(x, y) - rLoc - band - run * f);
             pos.push(x, y, z);
@@ -1518,7 +1602,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     // translate tall(innerW) down by -2 so the cavity opens cleanly through softOuter's z = -0.3 skirt (no zero-thickness membrane at z = 0)
     const innerCol = tall(innerW).translate([0, 0, -2]);
     const buildCeiling = (bb: { min: number[]; max: number[] }, drop: number) => {
-      const G = 5, x0 = bb.min[0] - G, y0 = bb.min[1] - G;
+      const G = 6, x0 = bb.min[0] - G, y0 = bb.min[1] - G;
       const nx = Math.ceil((bb.max[0] - x0) / G) + 2, ny = Math.ceil((bb.max[1] - y0) / G) + 2;
       const V: number[] = [], T: number[] = [], id = (i: number, j: number, lo: number) => (j * nx + i) * 2 + lo;
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -1556,11 +1640,97 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const roofPolys = roofM.toPolygons() as [number, number][][], hiK = Math.max(p.rim, 1) + 6;
     const outKeys = keys.filter(k => {
       const M = mul(plate, k.m), [w, h] = cap(k, 1.6);
-      return [[-1, -1], [1, -1], [1, 1], [-1, 1]].some(([a, b]) => { const v = pt(M, a * w / 2, b * h / 2, hiK); return !within(roofPolys, v[0], v[1]); });
+      return [hiK, 25].some(z => [[-1, -1], [1, -1], [1, 1], [-1, 1]].some(([a, b]) => { const v = pt(M, a * w / 2, b * h / 2, z); return !within(roofPolys, v[0], v[1]); }));
     });
-    const keepSolid = [overBot, ...(outKeys.length ? [W(Manifold.union(outKeys.map(k => box(k, cap(k, 2.0), -TOP, 40))))] : []), ...(p.rim > sw.top - sw.cap + TOP - 0.5 && capCols.length ? [Manifold.union(capCols).translate([0, 0, -TOP])] : [])];
+    const keepSolid = [overBot, ...(outKeys.length ? [W(Manifold.union(outKeys.map(k => box(k, cap(k, 2.4), -TOP - 1, 40))))] : []), ...(capCols.length ? [Manifold.union(capCols).translate([0, 0, -TOP - 1])] : [])];
     const hollow = low.subtract(keepSolid.length === 1 ? keepSolid[0] : Manifold.union(keepSolid));
-    const pocketCut = tall(pocket!).subtract(underTop);
+    // the pocket's rim is bevelled: a 45° wedge swept round it, split into non-self-intersecting convex chains so concave notches union cleanly in Manifold
+    const cleanPolys = (pocket!.toPolygons() as [number, number][][]).flatMap(poly => {
+      const clean: [number, number][] = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        if (!clean.length || Math.hypot(a[0] - clean[clean.length - 1][0], a[1] - clean[clean.length - 1][1]) >= 0.25) clean.push(a);
+      }
+      if (clean.length > 2 && Math.hypot(clean[0][0] - clean[clean.length - 1][0], clean[0][1] - clean[clean.length - 1][1]) < 0.25) clean.pop();
+      return clean.length >= 3 ? [clean] : [];
+    });
+    const cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
+    const BEV = facet ? 1.8 : 1.4, wedge = cleanPolys.flatMap(pts => {
+      const M = pts.length;
+      const eNorm = (i: number): [number, number] => {
+        const a = pts[i], b = pts[(i + 1) % M], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        return [(b[1] - a[1]) / l, -(b[0] - a[0]) / l];
+      };
+      // split only where the outer miter offset actually inverts/collapses an edge (concave notch < 2*(BEV+0.5)), keeping few fast chains
+      const D = BEV + 0.5;
+      const miters = pts.map((_, i): [number, number] => {
+        const [n1x, n1y] = eNorm((i + M - 1) % M), [n2x, n2y] = eNorm(i);
+        const mx = n1x + n2x, my = n1y + n2y, k = 2 / Math.max(0.8, mx * mx + my * my);
+        return [mx * k, my * k];
+      });
+      const splits = new Set<number>();
+      for (let i = 0; i < M; i++) {
+        const i2 = (i + 1) % M, a = pts[i], b = pts[i2], ma = miters[i], mb = miters[i2];
+        const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const ox = (b[0] + mb[0] * D) - (a[0] + ma[0] * D), oy = (b[1] + mb[1] * D) - (a[1] + ma[1] * D);
+        if (ox * dx + oy * dy <= 0.1 * l2) { splits.add(i); splits.add(i2); }
+      }
+      // 6-vertex profile [d, zDown | null => fixed z=-20]: carries BOTH the 45° bevel (2->3) and the vertical pocket wall (3->4) sharing vertex 3,
+      // eliminating all edge-on-edge intersections between the bevel and tall(cleanPocket)
+      const sec: [number, number | null][] = [[-0.4, -3], [BEV + 0.5, -3], [BEV + 0.5, -0.5], [0, BEV], [0, null], [-0.4, null]];
+      const S = sec.length;
+      const sweep = (nodes: [number, number, number, number][], closed: boolean) => {
+        const N = nodes.length, V: number[] = [], T: number[] = [];
+        for (let i = 0; i < N; i++) {
+          const [px, py, nx, ny] = nodes[i];
+          for (const [d, z] of sec) { const x = px + nx * d, y = py + ny * d; V.push(x, y, z === null ? -20 : topAt(x, y) - z); }
+        }
+        const segs = closed ? N : N - 1;
+        for (let i = 0; i < segs; i++) {
+          const i2 = (i + 1) % N;
+          for (let j = 0; j < S; j++) { const a = i * S + j, b = i2 * S + j, c = i2 * S + (j + 1) % S, d = i * S + (j + 1) % S; T.push(a, c, b, a, d, c); }
+        }
+        if (!closed) {
+          // fan from reflex vertex 3 (visible to all 5 others), outward normals matching swapped side winding
+          T.push(3, 5, 4, 3, 0, 5, 3, 1, 0, 3, 2, 1);
+          const e = (N - 1) * S;
+          T.push(e + 3, e + 1, e + 2, e + 3, e, e + 1, e + 3, e + 5, e, e + 3, e + 4, e + 5);
+        }
+        return new Manifold(new m.Mesh({ numProp: 3, vertProperties: new Float32Array(V), triVerts: new Uint32Array(T) }));
+      };
+      const addEdge = (out: [number, number, number, number][], i: number, startN: [number, number], endN: [number, number], pushEnd: boolean) => {
+        const a = pts[i], b = pts[(i + 1) % M], k = planarTop ? 1 : Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
+        const en = eNorm(i);
+        for (let j = 0; j < k; j++) {
+          const [nx, ny] = j === 0 ? startN : en;
+          out.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k, nx, ny]);
+        }
+        if (pushEnd) out.push([b[0], b[1], endN[0], endN[1]]);
+      };
+      const concIdx = [...splits].sort((a, b) => a - b);
+      if (!concIdx.length) {
+        const nodes: [number, number, number, number][] = [];
+        for (let i = 0; i < M; i++) addEdge(nodes, i, miters[i], miters[(i + 1) % M], false);
+        return [sweep(nodes, true)];
+      }
+      const chains: Manifold[] = [];
+      for (let ci = 0; ci < concIdx.length; ci++) {
+        const s = concIdx[ci], e = concIdx[(ci + 1) % concIdx.length];
+        const edges: number[] = [];
+        for (let i = s; ; ) { edges.push(i); i = (i + 1) % M; if (i === e) break; }
+        const nodes: [number, number, number, number][] = [];
+        for (let ei = 0; ei < edges.length; ei++) {
+          const idx = edges[ei], first = ei === 0, last = ei === edges.length - 1;
+          const sn = first ? eNorm(idx) : miters[idx];
+          const en = last ? eNorm(idx) : miters[(idx + 1) % M];
+          addEdge(nodes, idx, sn, en, last);
+        }
+        chains.push(sweep(nodes, false));
+      }
+      return chains;
+    });
+    const pocketCore = cleanPocket.offset(-0.2, 'Round', 2, 16);
+    const pocketCut = Manifold.union([...(pocketCore.isEmpty() ? [] : [tall(pocketCore)]), ...wedge]).subtract(underTop);
     const baseSolid = softOuter.subtract(Manifold.union([hollow, pocketCut]));
     return mends.length ? baseSolid.add(Manifold.union(mends).intersect(tall(pocket!))) : baseSolid;
   };
@@ -1630,49 +1800,135 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const stemLift = W(s.minkowskiSum(Manifold.cube(2 * CLEAR, true)));
     return Manifold.union([Manifold.hull([bodyCut, bodyCut.translate([0, 0, -BIG])]), stemCut, Manifold.hull([stemLift, stemLift.translate([0, 0, -BIG])])]);
   });
-  const softSlots = soft && noses.length ? parts.flatMap((q, i) => {
-    if (shy[i] === grown[i] || !q.port || ![-2, -3, -7, -8].includes(q.port)) return [];
-    const hitWall = cutGrown[i].project().subtract(innerW);
-    if (hitWall.area() <= 0.15) return [];
-    const b = q.hull!.boundingBox(), onX = (q.port > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), sgn = q.port === -2 || q.port === -7 ? 1 : -1;
-    const T = mul(plate, q.matrix), ax = onX ? [sgn * T[0], sgn * T[1]] : [sgn * T[4], sgn * T[5]], al = Math.hypot(ax[0], ax[1]) || 1;
-    const ux = ax[0] / al, uy = ax[1] / al, vx = -uy, vy = ux;
-    let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
-    for (const poly of hitWall.toPolygons() as [number, number][][]) for (const [x, y] of poly) {
-      const u = x * ux + y * uy, v = x * vx + y * vy;
-      if (u < uMin) uMin = u; if (u > uMax) uMax = u;
-      if (v < vMin) vMin = v; if (v > vMax) vMax = v;
-    }
-    const raw = threaded(q) ? grown[i].subtract(shy[i]).add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : grown[i].subtract(shy[i]);
-    const nW = W(raw), nbb = nW.boundingBox(), rbb = raw.boundingBox();
-    const pIdx = parts.slice(0, i).filter(r => r.port).length;
-    const portM = ports[pIdx];
-    if (!threaded(q) && [-2, -3].includes(q.port) && portM) {
-      const pWall = W(portM).project().intersect(outerW.subtract(innerW));
-      for (const poly of pWall.toPolygons() as [number, number][][]) for (const [x, y] of poly) {
+  const softSlots = soft && noses.length ? (() => {
+    type RawSlot = { ux: number; uy: number; vx: number; vy: number; u0Full: number; u0Nut: number; u1: number; vMin: number; vMax: number; zTop: number; plateTop: number; tabTop: number; isThr: boolean };
+    const rawList: RawSlot[] = parts.flatMap((q, i) => {
+      if (shy[i] === grown[i] || !q.port || ![-2, -3, -7, -8].includes(q.port)) return [];
+      const hitWall = cutGrown[i].project().subtract(innerW);
+      if (hitWall.area() <= 0.15) return [];
+      const b = q.hull!.boundingBox(), onX = (q.port > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), sgn = q.port === -2 || q.port === -7 ? 1 : -1;
+      const T = mul(plate, q.matrix), ax = onX ? [sgn * T[0], sgn * T[1]] : [sgn * T[4], sgn * T[5]], al = Math.hypot(ax[0], ax[1]) || 1;
+      const ux = ax[0] / al, uy = ax[1] / al, vx = -uy, vy = ux;
+      let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+      for (const poly of hitWall.toPolygons() as [number, number][][]) for (const [x, y] of poly) {
         const u = x * ux + y * uy, v = x * vx + y * vy;
-        if (u >= uMin - 4 && u <= uMax + tuck + p.wall + 8) { if (v < vMin) vMin = v; if (v > vMax) vMax = v; }
+        if (u < uMin) uMin = u; if (u > uMax) uMax = u;
+        if (v < vMin) vMin = v; if (v > vMax) vMax = v;
+      }
+      const isThr = threaded(q);
+      const raw = isThr ? grown[i].subtract(shy[i]).add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : grown[i].subtract(shy[i]);
+      const nW = W(raw), nbb = nW.boundingBox(), rbb = raw.boundingBox();
+      const pIdx = parts.slice(0, i).filter(r => r.port).length;
+      const portM = ports[pIdx];
+      if (!isThr && [-2, -3].includes(q.port) && portM) {
+        const pWall = W(portM).project().intersect(outerW.subtract(innerW));
+        for (const poly of pWall.toPolygons() as [number, number][][]) for (const [x, y] of poly) {
+          const u = x * ux + y * uy, v = x * vx + y * vy;
+          if (u >= uMin - 4 && u <= uMax + tuck + p.wall + 8) { if (v < vMin) vMin = v; if (v > vMax) vMax = v; }
+        }
+      }
+      // full wall thickness below the opening so the bottom plate's piece is always flush & >= wall thick;
+      // for threaded jacks, keep the SKIN nutWall intact above portBotPlate
+      const u0Full = uMin - 4;
+      let u0Nut = u0Full;
+      if (isThr) {
+        const a = onX ? 0 : 1, keep = Math.min(1.2, Math.max(0.4, q.mount![1] - CLEAR - 0.4));
+        const nutOut = (sgn > 0 ? b.max[a] : b.min[a]) - sgn * (q.mount![1] - CLEAR - keep);
+        const nw = pt(T, onX ? nutOut : (b.min[0] + b.max[0]) / 2, onX ? (b.min[1] + b.max[1]) / 2 : nutOut, (b.min[2] + b.max[2]) / 2);
+        u0Nut = Math.max(u0Full, nw[0] * ux + nw[1] * uy + 0.1);
+      }
+      const u1 = uMax + tuck + p.wall + 12;
+      const zTop = isThr ? (nbb.min[2] + nbb.max[2]) / 2 : nbb.max[2];
+      const plateTop = isThr ? (rbb.min[2] + rbb.max[2]) / 2 : rbb.max[2];
+      const portBotPlate = portM ? portM.boundingBox().min[2] : plateTop;
+      // tab ends cleanly below the full opening (fit clearance below portBotPlate)
+      const tabTop = Math.min(plateTop, portBotPlate) - p.fit;
+      return [{ ux, uy, vx, vy, u0Full, u0Nut, u1, vMin, vMax, zTop, plateTop, tabTop, isThr }];
+    });
+    const mkPrism = (s: RawSlot, uLo: number, uHi: number, vLo: number, vHi: number, pTop: number, zH: number) => {
+      if (vHi <= vLo + 0.2 || uHi <= uLo + 0.2) return none;
+      const pts: [number, number][] = [[uLo, vLo], [uHi, vLo], [uHi, vHi], [uLo, vHi]].map(([u, v]) => [u * s.ux + v * s.vx, u * s.uy + v * s.vy]);
+      return new CrossSection([pts], 'Positive').extrude(zH + 4).translate([0, 0, -1]).trimByPlane([-n[0], -n[1], -n[2]], -at - pTop).intersect(softBelowDeck!);
+    };
+    // group slots on the same wall (within ~30 deg) whose lateral gap is < 4 mm so no fragile thin post is left between them
+    const used = new Uint8Array(rawList.length);
+    const out: { cut: Manifold; tab: Manifold; ux: number; uy: number; vx: number; vy: number; width: number }[] = [];
+    for (let i = 0; i < rawList.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const grp = [rawList[i]];
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (let j = 0; j < rawList.length; j++) {
+          if (used[j]) continue;
+          const b = rawList[j];
+          const near = grp.some(a => {
+            if (a.ux * b.ux + a.uy * b.uy < 0.85) return false;
+            // project b's interval onto a's (u, v) frame
+            const bu = [b.u0Full, b.u1], bv = [b.vMin, b.vMax];
+            let bv0 = Infinity, bv1 = -Infinity, bu0 = Infinity, bu1 = -Infinity;
+            for (const u of bu) for (const v of bv) {
+              const x = u * b.ux + v * b.vx, y = u * b.uy + v * b.vy;
+              const av = x * a.vx + y * a.vy, au = x * a.ux + y * a.uy;
+              if (av < bv0) bv0 = av; if (av > bv1) bv1 = av;
+              if (au < bu0) bu0 = au; if (au > bu1) bu1 = au;
+            }
+            const gapV = Math.max(0, Math.max(bv0 - a.vMax, a.vMin - bv1));
+            const overlapU = Math.min(a.u1, bu1) - Math.max(a.u0Full, bu0);
+            return gapV < 4.0 && overlapU > 0;
+          });
+          if (near) { used[j] = 1; grp.push(b); changed = true; }
+        }
+      }
+      if (grp.length === 1) {
+        const s = grp[0];
+        const cutLo = mkPrism(s, s.u0Full, s.u1, s.vMin, s.vMax, s.isThr ? s.tabTop + p.fit : s.plateTop, s.zTop);
+        const cutHi = s.isThr ? mkPrism(s, s.u0Nut, s.u1, s.vMin, s.vMax, s.plateTop, s.zTop) : none;
+        const cut = cutHi.isEmpty() ? cutLo : cutLo.add(cutHi);
+        const tab = mkPrism(s, s.u0Full, s.u1, s.vMin + p.fit, s.vMax - p.fit, s.tabTop, s.zTop);
+        out.push({ cut, tab, ux: s.ux, uy: s.uy, vx: s.vx, vy: s.vy, width: s.vMax - s.vMin });
+      } else {
+        // merged multi-slot: average wall direction, span outer bounds with one continuous piece across any < 4 mm gap
+        let ax = 0, ay = 0;
+        for (const s of grp) { ax += s.ux; ay += s.uy; }
+        const al = Math.hypot(ax, ay) || 1, ux = ax / al, uy = ay / al, vx = -uy, vy = ux;
+        const proj = (s: RawSlot) => {
+          let v0 = Infinity, v1 = -Infinity, u0 = Infinity, u1 = -Infinity;
+          for (const u of [s.u0Full, s.u1]) for (const v of [s.vMin, s.vMax]) {
+            const x = u * s.ux + v * s.vx, y = u * s.uy + v * s.vy;
+            const pv = x * vx + y * vy, pu = x * ux + y * uy;
+            if (pv < v0) v0 = pv; if (pv > v1) v1 = pv;
+            if (pu < u0) u0 = pu; if (pu > u1) u1 = pu;
+          }
+          return { s, v0, v1, u0, u1 };
+        };
+        const ps = grp.map(proj).sort((a, b) => a.v0 - b.v0);
+        const uMinAll = Math.min(...ps.map(x => x.u0)), uMaxAll = Math.max(...ps.map(x => x.u1));
+        const vMinAll = ps[0].v0, vMaxAll = Math.max(...ps.map(x => x.v1));
+        const zMaxAll = Math.max(...grp.map(s => s.zTop));
+        const base: RawSlot = { ux, uy, vx, vy, u0Full: uMinAll, u0Nut: uMinAll, u1: uMaxAll, vMin: vMinAll, vMax: vMaxAll, zTop: zMaxAll, plateTop: 0, tabTop: 0, isThr: false };
+        const cuts: Manifold[] = [], tabs: Manifold[] = [];
+        for (let k = 0; k < ps.length; k++) {
+          const { s, v0, v1 } = ps[k];
+          const uNut = s.isThr ? Math.max(uMinAll, s.u0Nut) : uMinAll;
+          const cLo = mkPrism(base, uMinAll, uMaxAll, v0, v1, s.isThr ? s.tabTop + p.fit : s.plateTop, zMaxAll);
+          const cHi = s.isThr ? mkPrism(base, uNut, uMaxAll, v0, v1, s.plateTop, zMaxAll) : none;
+          cuts.push(cHi.isEmpty() ? cLo : cLo.add(cHi));
+          const tL = k === 0 ? v0 + p.fit : v0, tR = k === ps.length - 1 ? v1 - p.fit : v1;
+          tabs.push(mkPrism(base, uMinAll, uMaxAll, tL, tR, s.tabTop, zMaxAll));
+          if (k + 1 < ps.length) {
+            const nxt = ps[k + 1], bTop = Math.min(s.tabTop, nxt.s.tabTop);
+            const bCutTop = Math.max(bTop + p.fit, Math.min(s.plateTop, nxt.s.plateTop));
+            cuts.push(mkPrism(base, uMinAll, uMaxAll, v1 - 0.1, nxt.v0 + 0.1, bCutTop, zMaxAll));
+            tabs.push(mkPrism(base, uMinAll, uMaxAll, v1 - 0.1, nxt.v0 + 0.1, bTop, zMaxAll));
+          }
+        }
+        out.push({ cut: Manifold.union(cuts), tab: Manifold.union(tabs), ux, uy, vx, vy, width: vMaxAll - vMinAll });
       }
     }
-    // for threaded jacks, start slot outside the SKIN nutWall so the bulkhead stays intact
-    let u0 = uMin - 1.5;
-    if (threaded(q)) {
-      const a = onX ? 0 : 1, keep = Math.min(1.2, Math.max(0.4, q.mount![1] - CLEAR - 0.4));
-      const nutOut = (sgn > 0 ? b.max[a] : b.min[a]) - sgn * (q.mount![1] - CLEAR - keep);
-      const nw = pt(T, onX ? nutOut : (b.min[0] + b.max[0]) / 2, onX ? (b.min[1] + b.max[1]) / 2 : nutOut, (b.min[2] + b.max[2]) / 2);
-      u0 = Math.max(u0, nw[0] * ux + nw[1] * uy + 0.1);
-    }
-    const u1 = uMax + tuck + p.wall + 10;
-    const zTop = threaded(q) ? (nbb.min[2] + nbb.max[2]) / 2 : nbb.max[2];
-    const plateTop = threaded(q) ? (rbb.min[2] + rbb.max[2]) / 2 : rbb.max[2];
-    const portBotPlate = portM ? portM.boundingBox().min[2] : plateTop;
-    const prism = (vLo: number, vHi: number, pTop: number) => {
-      if (vHi <= vLo + 0.2 || u1 <= u0 + 0.2) return none;
-      const pts: [number, number][] = [[u0, vLo], [u1, vLo], [u1, vHi], [u0, vHi]].map(([u, v]) => [u * ux + v * vx, u * uy + v * vy]);
-      return new CrossSection([pts], 'Positive').extrude(zTop + 2).translate([0, 0, -1]).trimByPlane([-n[0], -n[1], -n[2]], -at - pTop).intersect(softBelowDeck!);
-    };
-    return [{ cut: prism(vMin, vMax, plateTop), tab: prism(vMin + p.fit, vMax - p.fit, Math.min(plateTop, portBotPlate)), ux, uy, vx, vy, width: vMax - vMin }];
-  }) : [];
+    return out;
+  })() : [];
   const cut = Manifold.union([walls, ...fixings.map(f => f.boss)]).subtract(Manifold.union([
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
     W(Manifold.union(keys.flatMap(k => [
@@ -1714,26 +1970,36 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     for (const s of softSlots) {
       if (s.tab.isEmpty()) continue;
       const sb = s.tab.boundingBox(), sBox = Manifold.cube([sb.max[0] - sb.min[0] + 4, sb.max[1] - sb.min[1] + 4, sb.max[2] + 4]).translate([sb.min[0] - 2, sb.min[1] - 2, -1]);
-      const wallBox = softOuterRef!.intersect(sBox).subtract(innerCol.intersect(sBox));
-      const piece = s.tab.intersect(wallBox).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies), body.intersect(sBox), ...fixings.map(f => f.room)]));
+      const wallBox = softOuterRef!.intersect(sBox).trimByPlane([0, 0, 1], 0).subtract(innerCol.intersect(sBox));
+      const piece = s.tab.trimByPlane([0, 0, 1], 0).intersect(wallBox).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies), body.intersect(sBox), ...fixings.map(f => f.room)]));
       for (const l of piece.decompose()) {
         const lb = l.boundingBox(), h = lb.max[2];
         if (lb.min[2] >= 0.01 || h < 2.0) continue;
         const zFlat = Math.max(0.25, h - Math.max(1.5, s.width * slantH + 0.8));
-        const zs = h > 3 ? [0.25, h * 0.5, Math.max(0.25, Math.min(zFlat, h - 1.0))] : [0.25, Math.max(0.25, h * 0.5)];
+        const zs = h > 3 ? [0.25, Math.min(h - 1, h * 0.5), h * 0.5, Math.max(0.25, Math.min(zFlat, h - 1.0))] : [0.25, Math.max(0.25, h * 0.5)];
         let ok = true;
         for (const z of zs) {
           const sl = l.slice(z);
           if (sl.isEmpty() || sl.offset(-(p.wall - 0.15) / 2, 'Round').area() <= 0.15) { ok = false; break; }
+          const ps = (sl.toPolygons() as [number, number][][]).flat();
+          if (ps.length < 3) { ok = false; break; }
           let v0 = Infinity, v1 = -Infinity, u0 = Infinity, u1 = -Infinity;
-          for (const poly of sl.toPolygons() as [number, number][][]) for (const [x, y] of poly) {
+          let mx = 0, my = 0;
+          for (const [x, y] of ps) {
             const v = x * s.vx + y * s.vy, u = x * s.ux + y * s.uy;
             if (v < v0) v0 = v; if (v > v1) v1 = v;
             if (u < u0) u0 = u; if (u > u1) u1 = u;
+            mx += x; my += y;
           }
-          if (v1 - v0 < 3.0 || u1 - u0 < p.wall - 0.15 || sl.area() < (v1 - v0) * (p.wall - 0.35)) { ok = false; break; }
+          mx /= ps.length; my /= ps.length;
+          let sxx = 0, sxy = 0, syy = 0;
+          for (const [x, y] of ps) { const dx = x - mx, dy = y - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+          const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), ca2 = Math.cos(ang), sa2 = Math.sin(ang);
+          let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+          for (const [x, y] of ps) { const a = (x - mx) * ca2 + (y - my) * sa2, b = -(x - mx) * sa2 + (y - my) * ca2; if (a < a0) a0 = a; if (a > a1) a1 = a; if (b < b0) b0 = b; if (b > b1) b1 = b; }
+          if (v1 - v0 < 3.0 || u1 - u0 < p.wall - 0.15 || Math.max(a1 - a0, b1 - b0) < 3.0 || Math.min(a1 - a0, b1 - b0) < p.wall - 0.15 || sl.area() < (v1 - v0) * (p.wall - 0.35)) { ok = false; break; }
         }
-        if (ok) keptTabs.push(l.warp(v => { if (v[2] < 1e-4) v[2] = -0.01; }));
+        if (ok) keptTabs.push(l.warp(v => { if (v[2] < 1e-4) v[2] = -0.05; }));
       }
     }
     return keptTabs.length ? Manifold.union(keptTabs) : none;
@@ -1753,7 +2019,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       return Manifold.cube([bb.max[0] - bb.min[0] + 2 * pad, bb.max[1] - bb.min[1] + 2 * pad, bb.max[2] + 6]).translate([bb.min[0] - pad, bb.min[1] - pad, -1]);
     }));
     const nearBody = body.intersect(partsBox);
-    const list = [...fixings.map(f => f.room), W(bodies), nearBody, ...(convex ? [overBot, ...[1.5, 3.5, 7, 14].map(dz => nearBody.translate([0, 0, dz]))] : []), ...ports.map(W), ...noseKeepOut];
+    const nutKeep = nutWalls.map(nw => Manifold.hull([nw, nw.translate([0, 0, 15])]));
+    const list = [...fixings.map(f => f.room), W(bodies), nearBody, ...nutKeep, ...(convex ? [overBot, ...[1.5, 3.5, 7, 14].map(dz => nearBody.translate([0, 0, dz]))] : []), ...ports.map(W), ...noseKeepOut];
     return Manifold.union(list).intersect(partsBox);
   })() : none;
   const fixed = [...fixings.map(f => f.room), W(bodies), body, ...(convex ? [overBot] : [])];

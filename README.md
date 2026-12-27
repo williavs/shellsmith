@@ -2,7 +2,7 @@
 
 Printable cases for split keyboards, shaped to your hand or to a board you know, and enclosures for any parts. Everything runs in the browser: the geometry is built by [manifold](https://github.com/elalish/manifold) in a web worker, STEP parts are read by [occt-import-js](https://github.com/kovacsv/occt-import-js), and the design lives in the page's link.
 
-Keyboard cases come in **Plain** (straight walls) or **Soft** (a smooth flowing outline, curved top, rolled edge and flared walls, tuned by **Flow**).
+Keyboard cases come in **Plain** (straight walls) or **Classic**, **Organic** and **Poly** (curved top with bevelled key wells, tuned by **Flow**).
 
 Live: https://williavs.github.io/shellsmith/
 

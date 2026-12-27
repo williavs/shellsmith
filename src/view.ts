@@ -1,6 +1,7 @@
 // The view: one three scene, drawn only when something changed. The generator builds the right hand; the left is the same scene drawn
 // a second time, mirrored about x = seam. How it is drawn (modes, light, section, measure) is display.ts / measure.ts; the eye is camera.ts.
 import * as THREE from 'three';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { Mesh } from './geom';
 import { $, S, parts, type Built, whole } from './state';
@@ -187,9 +188,13 @@ function creases(m: Mesh, tol = 1e-3) {
   return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
 }
 
-function show(target: THREE.Mesh, m: Mesh) {
+function show(target: THREE.Mesh, m: Mesh, smooth = false) {
   target.geometry.dispose();
-  target.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(m.pos, 3)).setIndex(new THREE.BufferAttribute(m.idx, 1));
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(m.pos, 3)).setIndex(new THREE.BufferAttribute(m.idx, 1));
+  // a curve is shaded as a curve: faces that meet at under 25 degrees share a normal (poly's facets stay flat)
+  if (smooth) { target.geometry = toCreasedNormals(g, 25 * Math.PI / 180); g.dispose(); } else target.geometry = g;
+  const mat = target.material as THREE.MeshStandardMaterial, flat = !smooth;
+  if (mat.flatShading !== undefined && mat.flatShading !== flat) { mat.flatShading = flat; mat.needsUpdate = true; }
   const lines = target.children[0] as THREE.LineSegments;
   lines.geometry.dispose();
   lines.geometry = creases(m);
@@ -197,12 +202,13 @@ function show(target: THREE.Mesh, m: Mesh) {
 
 /** A new build on screen. */
 export function showBuilt(r: Built) {
-  show(body, r.body); show(bottom, r.bottom);
+  const sm = !!r.smooth;
+  show(body, r.body, sm); show(bottom, r.bottom, sm);
   if (r.caps) show(btnCaps, r.caps);
-  if (r.left) { show(bodyL, r.left.body); show(bottomL, r.left.bottom); }
+  if (r.left) { show(bodyL, r.left.body, sm); show(bottomL, r.left.bottom, sm); }
   if (r.pcb) show(board, r.pcb);
-  if (r.tentBase) { show(tentBase, r.tentBase); show(flap, r.flap!); }
-  if (r.left?.tentBase) { show(tentBaseL, r.left.tentBase); show(flapL, r.left.flap!); }
+  if (r.tentBase) { show(tentBase, r.tentBase, sm); show(flap, r.flap!, sm); }
+  if (r.left?.tentBase) { show(tentBaseL, r.left.tentBase, sm); show(flapL, r.left.flap!, sm); }
   const was = pose.value;                                          // the tent steps on offer: flat, then each of this build's
   pose.replaceChildren(new Option('Flat'), ...(r.hinge?.poses ?? []).map(([t]) => new Option(`${t}°`)));
   pose.value = [...pose.options].some(o => o.value === was) ? was : 'Flat';
