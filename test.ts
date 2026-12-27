@@ -1930,4 +1930,102 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  three finishes (organic, classic, poly): link rules, STL, plugs, classic straight wall, hinged poly'); }
+{ // u105: styled cases with parts — lift-off over threaded TRS jack (with hex nut), deck thickness >= 0.8 mm, and zero stray holes on arched/tented boards
+  const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const cylP = (r: number, z: number) => Array.from({ length: 16 }, (_, i) => [r * Math.cos(i * Math.PI / 8), r * Math.sin(i * Math.PI / 8), z]).flat();
+  const atP = (x: number, y: number, z: number, rot = 0) => [Math.cos(rot), Math.sin(rot), 0, 0, -Math.sin(rot), Math.cos(rot), 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const kbPts = new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]);
+  // real 3692 TRS Jack hull includes hex nut (4.6 mm radius at y = 10..12.5) on the 4 mm thread
+  const trsNutPts = new Float32Array([...ringP(4.6, -13.8), ...ringP(4.6, 12.2), ...ringP(3.15, 13.8)]);
+  const btnPts = new Float32Array([...cubeP(-3, 3, -3, 3, -2.5, 1.0), ...cylP(1.6, 1.0), ...cylP(1.6, 2.5)]);
+  const filled = (cs: any) => new m.CrossSection((cs.toPolygons() as [number, number][][]).filter(r => r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0) > 0), 'Positive');
+  // 1. Lift-off over threaded TRS jack (with hex nut) & base across all three finishes
+  for (const finish of ['organic', 'classic', 'poly'] as const) {
+    const f = mark(), p = settle({ ...DEFAULTS, cols: 8, rows: 3, tent: 20, bowl: 15, soft: 7, rim: 3, finish });
+    const parts: Part[] = [
+      { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-20, 18, -10, Math.PI) },
+      { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsNutPts, matrix: atP(-38, 22, -10, 0) },
+    ];
+    const r = build(m, p, parts), W = (x: any) => x.transform(r.plate as never);
+    const baseTop = r.base.trimByPlane([0, 0, 1], 0.05);
+    const trsW = W(hullOf(m, parts[1]).transform(parts[1].matrix as never));
+    for (const dz of [0.5, 2, 6, 16]) {
+      assert.ok(r.solid.translate([0, 0, dz]).intersect(baseTop).volume() < 0.1, `${finish}: case jams base at dz=+${dz}`);
+      assert.ok(r.solid.translate([0, 0, dz]).intersect(trsW).volume() < 0.15, `${finish}: case jams TRS jack at dz=+${dz}`);
+    }
+    release(f);
+  }
+  // 2 & 3. Deck thickness >= 0.8 mm and zero stray holes on arched & tented styled cases with wall port + tactile button
+  const inPoly = (polys: [number, number][][], px: number, py: number) => {
+    let inside = false;
+    for (const poly of polys) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  };
+  for (const [nm, ov, pts] of [
+    ['arched organic', { preset: 'sofle/rev1', thumbX: 0, thumbY: 0, thumbRot: 0, bowl: -12, tent: 0, soft: 10, rim: 3, wall: 3, finish: 'organic' as const }, [
+      { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-4, 42, -10, Math.PI) },
+      { id: 2, name: 'Tactile switch', stem: 1.0, under: -2.5, points: btnPts, matrix: atP(-16, 16, -2, 0) },
+    ]],
+    ['tented poly', { preset: 'zmk/lotus58', thumbX: 0, thumbY: 0, thumbRot: 0, bowl: 0, tent: 30, soft: 8, rim: 6, wall: 2.6, finish: 'poly' as const }, [
+      { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-16, 52, -10, Math.PI) },
+      { id: 2, name: 'Tactile switch', stem: 1.0, under: -2.5, points: btnPts, matrix: atP(-19, 48, -2, 0) },
+    ]],
+  ] as [string, Partial<Params>, Part[]][]) {
+    const f = mark(), p = settle({ ...DEFAULTS, ...ov }), r = build(m, p, pts), W = (x: any) => x.transform(r.plate as never);
+    const sp = r.solid.project(), sDef = SCREWS[p.screw];
+    const keyExcl = r.keys.map(k => m.Manifold.cube([(k.w ?? 1) * p.pitch + 2, (k.h ?? 1) * p.pitch + 2, 4], true).transform(k.m as never).transform(r.plate as never).project());
+    const partExcl = pts.map(q => W(hullOf(m, q).transform(q.matrix as never)).project().offset(2));
+    const screwExcl = r.screws.map(([x, y]) => m.CrossSection.circle(sDef.r + 2, 16).translate([x, y]));
+    const exclAll = m.CrossSection.union([...keyExcl, ...partExcl, ...screwExcl]);
+    const stray = filled(sp).subtract(sp).subtract(exclAll).area();
+    assert.ok(stray <= 0.05, `${nm}: stray top holes ${stray.toFixed(2)} mm2 > 0.05`);
+    const exclDeck = m.CrossSection.union([...partExcl, ...screwExcl, ...r.keys.map(k => m.Manifold.cube([16, 16, 2], true).transform(k.m as never).transform(r.plate as never).project())]).toPolygons() as [number, number][][];
+    const { pos, idx: tv } = r.body;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < pos.length; i += 3) { x0 = Math.min(x0, pos[i]); x1 = Math.max(x1, pos[i]); y0 = Math.min(y0, pos[i + 1]); y1 = Math.max(y1, pos[i + 1]); }
+    const sliceCache = new Map<number, [number, number][][]>();
+    const inEnvAt = (z: number, x: number, y: number) => {
+      const zk = Math.round(z * 2) / 2;
+      let polys = sliceCache.get(zk);
+      if (!polys) { const sl = r.solid.slice(Math.max(0.2, zk)); polys = sl.isEmpty() ? [] : filled(sl).toPolygons() as [number, number][][]; sliceCache.set(zk, polys); }
+      return inPoly(polys, x, y);
+    };
+    let thinCount = 0, minThick = Infinity;
+    for (let y = y0 + 2; y <= y1 - 2; y += 5) for (let x = x0 + 2; x <= x1 - 2; x += 5) {
+      if (inPoly(exclDeck, x, y)) continue;
+      const hits: { z: number; nz: number }[] = [];
+      for (let t = 0; t < tv.length; t += 3) {
+        const ia = tv[t] * 3, ib = tv[t + 1] * 3, ic = tv[t + 2] * 3;
+        const ax = pos[ia], ay = pos[ia + 1], bx = pos[ib], by = pos[ib + 1], cx = pos[ic], cy = pos[ic + 1];
+        if (x < Math.min(ax, bx, cx) - 1e-6 || x > Math.max(ax, bx, cx) + 1e-6 || y < Math.min(ay, by, cy) - 1e-6 || y > Math.max(ay, by, cy) + 1e-6) continue;
+        const v0x = cx - ax, v0y = cy - ay, v1x = bx - ax, v1y = by - ay, v2x = x - ax, v2y = y - ay, det = v0x * v1y - v1x * v0y;
+        if (Math.abs(det) < 1e-9) continue;
+        const u = (v2x * v1y - v1x * v2y) / det, v = (v0x * v2y - v2x * v0y) / det;
+        if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) {
+          const az = pos[ia + 2], bz = pos[ib + 2], cz = pos[ic + 2], z = az + u * (cz - az) + v * (bz - az);
+          const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay), ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az), nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+          hits.push({ z, nz: nz / (Math.hypot(nx, ny, nz) || 1) });
+        }
+      }
+      if (hits.length < 2) continue;
+      hits.sort((a, b) => a.z - b.z);
+      const clean: { z: number; nz: number }[] = [];
+      for (const h of hits) if (!clean.length || h.z - clean[clean.length - 1].z > 0.02) clean.push(h);
+      if (clean.length < 2) continue;
+      const top = clean[clean.length - 1], bot = clean[clean.length - 2];
+      if (bot.z > 0.6 && top.nz > 0.35 && bot.nz < -0.35) {
+        const normT = (top.z - bot.z) * Math.min(top.nz, -bot.nz);
+        if (normT > 0.02 && normT < 0.78 && inEnvAt(bot.z - 0.5, x, y)) { thinCount++; if (normT < minThick) minThick = normT; }
+      }
+    }
+    assert.ok(thinCount < 2, `${nm}: deck thin spots (${thinCount} pts, min=${minThick.toFixed(2)} mm < 0.8)`);
+    release(f);
+  }
+  release(from);
+  console.log('ok  styled cases with parts: TRS lift-off, deck thickness >= 0.8 mm, zero stray top holes'); }
 console.log('all checks passed');

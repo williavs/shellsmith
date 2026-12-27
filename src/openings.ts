@@ -130,9 +130,15 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     // soft: ensure a real USB-C (12.4 x 6.5) or TRS (10 round) plug passes cleanly from socket face out through the flared wall and roll
     const from = Math.min(0, tb.min[2]), fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1];
     const fcx = (fb.min[0] + fb.max[0]) / 2, fcy = (fb.min[1] + fb.max[1]) / 2;
-    const plugCS = Math.max(fw, fh) >= 1.5 * Math.min(fw, fh)
-      ? CrossSection.square([fw >= fh ? Math.max(fw + 4.4, 13.0) : Math.max(fw + 4.4, 7.2), fw >= fh ? Math.max(fh + 4.4, 7.2) : Math.max(fh + 4.4, 13.0)], true).translate([fcx, fcy])
-      : CrossSection.circle(Math.max(Math.hypot(fw, fh) / 2 + 2.2, 5.4), 32).translate([fcx, fcy]);
+    const fullTip = q.hull!.rotate(up), ftb = fullTip.boundingBox(), zFull = ftb.max[2];
+    const tipSlice = fullTip.trimByPlane([0, 0, 1], zFull - 1.5);
+    const sb = tipSlice.isEmpty() ? fullTip.project().bounds() : tipSlice.project().bounds();
+    const scx = (sb.min[0] + sb.max[0]) / 2, scy = (sb.min[1] + sb.max[1]) / 2;
+    const fullW = fullTip.project().bounds(), wFull = fullW.max[0] - fullW.min[0], hFull = fullW.max[1] - fullW.min[1];
+    const plugAt = (cx: number, cy: number, bw: number, bh: number) => Math.max(bw, bh) >= 1.5 * Math.min(bw, bh)
+      ? CrossSection.square([bw >= bh ? Math.max(fw + 4.4, 13.0) : Math.max(fw + 4.4, 7.4), bw >= bh ? Math.max(fh + 4.4, 7.4) : Math.max(fh + 4.4, 13.0)], true).translate([cx, cy])
+      : CrossSection.circle(Math.max(Math.hypot(fw, fh) / 2 + 2.2, 5.4), 32).translate([cx, cy]);
+    const plugCS = plugAt(fcx, fcy, fw, fh).add(plugAt(scx, scy, wFull, hFull));
     const pocketCS = face.offset(2.2, 'Miter', 2.2).add(plugCS);
     const pStart = Math.max(from, z - 2);
     return face.offset(1.5).extrude(z - from + 60).translate([0, 0, from]).add(pocketCS.extrude(z - pStart + 60).translate([0, 0, pStart])).rotate(up.map(v => -v) as V3);
