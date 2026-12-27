@@ -1771,4 +1771,87 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  soft case: link rule, smooth top <= 15 deg, parts (USB-C/TRS plugs, nut wall, button/OLED/cover, lift-off)'); }
+{ // soft case: outline rule (concR >= 20, convR >= soft - 0.5, convex->concave switches <= bare + 1) and tab rule (no wall piece < 3 mm wide or < wall thick)
+  const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const atP = (x: number, y: number, z: number, rot = 0) => [Math.cos(rot), Math.sin(rot), 0, 0, -Math.sin(rot), Math.cos(rot), 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const kbPts = new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]);
+  const trsPts = new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]);
+  const filledCS = (cs: any) => new m.CrossSection((cs.toPolygons() as [number, number][][]).filter(r => r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0) > 0), 'Positive');
+  const measureOutline = (cs: any) => {
+    const polys = (filledCS(cs).toPolygons() as [number, number][][]).sort((a, b) => b.length - a.length), raw = polys[0];
+    let perim = 0; const lens: number[] = [];
+    for (let i = 0; i < raw.length; i++) { const l = Math.hypot(raw[(i + 1) % raw.length][0] - raw[i][0], raw[(i + 1) % raw.length][1] - raw[i][1]); lens.push(l); perim += l; }
+    const N = Math.max(60, Math.round(perim)), step = perim / N, pts: [number, number][] = [];
+    let seg = 0, acc = 0;
+    for (let k = 0; k < N; k++) { const t0 = k * step; while (seg < raw.length - 1 && acc + lens[seg] < t0) { acc += lens[seg]; seg++; } const t = lens[seg] > 1e-9 ? (t0 - acc) / lens[seg] : 0; pts.push([raw[seg][0] + t * (raw[(seg + 1) % raw.length][0] - raw[seg][0]), raw[seg][1] + t * (raw[(seg + 1) % raw.length][1] - raw[seg][1])]); }
+    const curv = (span: number) => Float64Array.from({ length: N }, (_, i) => {
+      const a = pts[(i - span + N) % N], b = pts[i], c = pts[(i + span) % N];
+      const ab = Math.hypot(b[0] - a[0], b[1] - a[1]), bc = Math.hypot(c[0] - b[0], c[1] - b[1]), ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
+      return ab * bc * ca > 1e-9 ? 2 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / (ab * bc * ca) : 0;
+    });
+    const k3 = curv(3), k5 = curv(5);
+    let maxPos = 0, maxNeg = 0, state = 0, first = 0, sw = 0;
+    for (let i = 0; i < N; i++) {
+      if (k3[i] > maxPos) maxPos = k3[i];
+      if (k5[i] < maxNeg) maxNeg = k5[i];
+      const s = k5[i] > 0.008 ? 1 : k5[i] < -0.008 ? -1 : 0;
+      if (!s) continue;
+      if (!first) { first = s; state = s; } else if (s !== state) { if (state === 1 && s === -1) sw++; state = s; }
+    }
+    if (first && state === 1 && first === -1) sw++;
+    return { convR: maxPos > 1e-6 ? 1 / maxPos : Infinity, concR: maxNeg < -1e-6 ? -1 / maxNeg : Infinity, sw };
+  };
+  const checkSet: [string, Partial<Params>, Part[]][] = [
+    ['std', { tent: 18, soft: 8, rim: 4 }, [
+      { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-22, 22, -6.4, Math.PI) },
+      { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atP(-38, 22, -8, 0) },
+    ]],
+    ['dactyl', { cols: 6, rows: 4, thumbs: 4, bowl: 15, dish: 5, splay: 0, tent: 15, thumbDrop: 6, thumbTilt: 8, thumbRoll: 15, soft: 8, rim: 2 }, [
+      { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-63.8, -21.3, -10.2, Math.PI) },
+      { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atP(-79.2, -30.9, -8, 0) },
+    ]],
+    ['lets', { preset: 'lets_split/rev2', addThumbs: 3, tent: 12, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 4 }, [
+      { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(76.2, 57.5, -12.2, Math.PI) },
+      { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atP(-4.9, 67.4, -14.4, 0) },
+    ]],
+    ['planck', { preset: 'planck/rev6', tent: 0, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 3 }, [
+      { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-19, 48.7, -6.4, Math.PI) },
+    ]],
+    ['glove', { preset: 'zmk/glove80', tent: 10, bowl: 12, dish: 4, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 3 }, [
+      { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(134.2, 127.2, -4.3, Math.PI) },
+      { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atP(148.8, 130.5, -1.9, 0) },
+    ]],
+  ];
+  for (const [nm, ov, pts] of checkSet) {
+    const f = mark(), p = settle({ ...DEFAULTS, ...ov }), bare = build(m, p, []), wp = build(m, p, pts.map(q => ({ ...q, hull: undefined })));
+    const bM = measureOutline(bare.solid.project()), pM = measureOutline(wp.solid.project());
+    assert.ok(pM.concR >= 20, `${nm}: outline concave radius ${pM.concR.toFixed(1)} < 20 mm`);
+    assert.ok(pM.convR >= p.soft - 0.5, `${nm}: outline convex radius ${pM.convR.toFixed(1)} < ${p.soft - 0.5} mm`);
+    assert.ok(pM.sw <= bM.sw + 1, `${nm}: outline switches ${pM.sw} > bare ${bM.sw} + 1`);
+    // tab rule: no bottom piece in the wall under 3 mm wide or under wall thickness
+    const footFull = filledCS(wp.base.trimByPlane([0, 0, -1], 0.05).project());
+    const inWall = wp.base.trimByPlane([0, 0, 1], 0.05).subtract(footFull.offset(-p.wall, 'Round').extrude(200).translate([0, 0, -1])).intersect(filledCS(wp.solid.project()).extrude(200).translate([0, 0, -1]));
+    for (const l of inWall.decompose()) {
+      if (l.volume() < 0.05) continue;
+      const h = l.boundingBox().max[2], zs = h > 3 ? [0.25, Math.min(h - 1, h * 0.5)] : [Math.min(0.25, h * 0.5)];
+      for (const z of zs) {
+        const sl = l.slice(z), ps = (sl.toPolygons() as [number, number][][]).flat();
+        if (ps.length < 3) continue;
+        const mx = ps.reduce((a, q) => a + q[0], 0) / ps.length, my = ps.reduce((a, q) => a + q[1], 0) / ps.length;
+        let sxx = 0, sxy = 0, syy = 0;
+        for (const [x, y] of ps) { const dx = x - mx, dy = y - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+        const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), ca = Math.cos(ang), sa = Math.sin(ang);
+        let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+        for (const [x, y] of ps) { const u = (x - mx) * ca + (y - my) * sa, v = -(x - mx) * sa + (y - my) * ca; if (u < a0) a0 = u; if (u > a1) a1 = u; if (v < b0) b0 = v; if (v > b1) b1 = v; }
+        assert.ok(Math.max(a1 - a0, b1 - b0) >= 2.95, `${nm}: wall tab width ${Math.max(a1 - a0, b1 - b0).toFixed(1)} < 3 mm`);
+        assert.ok(Math.min(a1 - a0, b1 - b0) >= p.wall - 0.25 && sl.offset(-(p.wall - 0.25) / 2, 'Round').area() > 0.01, `${nm}: wall tab thinner than wall ${p.wall}`);
+      }
+    }
+    for (const up of [1, 4, 15, 40]) assert.ok(wp.solid.translate([0, 0, up]).intersect(wp.base).volume() < 1e-3, `${nm}: base lift jam at +${up} mm`);
+    release(f);
+  }
+  release(from);
+  console.log('ok  soft case: outline rule (conc >= 20, conv >= soft - 0.5, switches <= bare + 1) and tab rule (>= 3 mm wide, >= wall thick, clean lift-off)'); }
 console.log('all checks passed');

@@ -184,24 +184,32 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount 
 
   if (to) {                                                         // a seat it was given: beside the keys it sits just under the plate, under them it hangs below the switches
     // its footprint is the catalog part's, not the board's own: where a corner would foul a switch it moves toward the other half, up to 14 mm
-    const [rawX, rawY, turn] = to, push = wall && to[3] === undefined ? softOut : 0;
-    const x0 = rawX - Math.round(Math.sin(turn * Math.PI / 2)) * push, y = rawY + Math.round(Math.cos(turn * Math.PI / 2)) * push;
-    const w = turn ? long : wide, h = turn ? wide : long, ends = (x: number) => [...corners(x, y, w, h), [x, y] as P];
-    const fouls = (at: P[]) => at.some(([a, b]) => keys.some(k => Math.abs(k.x - a) < body && Math.abs(k.y - b) < body));
-    // on its own PCB (a 4th number: how high over the board) it is soldered where the footprint is and does not shift: on the board beside
-    // the keys; under them it hangs below the switches' pins like any part there
-    let x = x0;
-    if (to[3] === undefined && !fouls([[x, y]])) while (fouls(ends(x)) && x > x0 - 14) x--;
-    mesh.rotation.set(0, 0, face + turn * Math.PI / 2);
-    const under = fouls(ends(x)), onBoard = to[3] !== undefined && !under;
-    mesh.position.set(x, y, under ? hang(keys.filter(k => ends(x).some(([a, b]) => Math.hypot(k.x - a, k.y - b) < pitch * 1.2))) : onBoard ? -SWITCHES[S.p.sw].pcb! + to[3] - box.min.z : beside);
-    return;
+    const [rawX, rawY, turn] = to;
+    const w = turn ? long : wide, h = turn ? wide : long, ends = (x: number, y: number) => [...corners(x, y, w, h), [x, y] as P];
+    const othersTo = S.p.soft > 0 ? parts.filter(q => q.mesh !== mesh).map(q => boxOf(q.mesh)) : [];
+    const hitOther = (x: number, y: number) => othersTo.some(o => o.min.x < x + w / 2 + 1 && o.max.x > x - w / 2 - 1 && o.min.y < y + h / 2 + 1 && o.max.y > y - h / 2 - 1);
+    const push = wall && to[3] === undefined ? softOut : 0;
+    const px = rawX - Math.round(Math.sin(turn * Math.PI / 2)) * push, py = rawY + Math.round(Math.cos(turn * Math.PI / 2)) * push;
+    const usePush = push > 0 && !hitOther(px, py);
+    const x0 = usePush ? px : rawX, y = usePush ? py : rawY;
+    if (!(S.p.soft > 0 && to[3] === undefined && hitOther(x0, y))) {
+      const fouls = (at: P[]) => at.some(([a, b]) => keys.some(k => Math.abs(k.x - a) < body && Math.abs(k.y - b) < body));
+      // on its own PCB (a 4th number: how high over the board) it is soldered where the footprint is and does not shift: on the board beside
+      // the keys; under them it hangs below the switches' pins like any part there
+      let x = x0;
+      if (to[3] === undefined && !fouls([[x, y]])) while (fouls(ends(x, y)) && x > x0 - 14) x--;
+      mesh.rotation.set(0, 0, face + turn * Math.PI / 2);
+      const under = fouls(ends(x, y)), onBoard = to[3] !== undefined && !under;
+      mesh.position.set(x, y, under ? hang(keys.filter(k => ends(x, y).some(([a, b]) => Math.hypot(k.x - a, k.y - b) < pitch * 1.2))) : onBoard ? -SWITCHES[S.p.sw].pcb! + to[3] - box.min.z : beside);
+      return;
+    }
   }
 
   const rest = parts.filter(q => q.mesh !== mesh), others = rest.map(q => boxOf(q.mesh));
   // the way out of every socket already placed stays clear: its box, run 30 mm on the way it faces
   const ways = rest.filter(q => OUT.includes(q.port)).map(q => {
     const g = q.mesh.geometry.boundingBox!.getSize(new THREE.Vector3()), x = (q.port > -4) === (g.x > g.y), s = q.port === -2 || q.port === -7 ? 30 : -30, b = boxOf(q.mesh);
+    if (S.p.soft > 0 && q.mount) b.expandByScalar(1.8);
     return b.union(b.clone().translate(new THREE.Vector3(x ? s : 0, x ? 0 : s, 0).applyQuaternion(q.mesh.quaternion)));
   });
   const taken = (x: number, y: number, w: number, h: number) => [...others, ...ways].some(o => o.min.x < x + w / 2 + 1 && o.max.x > x - w / 2 - 1 && o.min.y < y + h / 2 + 1 && o.max.y > y - h / 2 - 1);
@@ -217,7 +225,12 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount 
       const rows = wall && lane.length ? [back + edge - h / 2, back + body + h / 2 + 0.5] : Array.from({ length: Math.ceil((Math.max(...ys) - Math.min(...ys) + 2 * (pitch + h)) / STEP) }, (_, i) => Math.min(...ys) - pitch - h + i * STEP);
       for (const y of rows) {
         if (taken(x, y, w, h) || wall && taken(x, y + 500, w, 1000 - h)) continue;                                  // on another part, or one stands between it and the back wall
-        const under = keys.filter(k => over(k, x, y, w, h, body, body));
+        const lean = S.p.soft > 0 ? deepOf() : 0;
+        const under = keys.filter(k => {
+          if (!lean || k.m[10] > 0.999) return over(k, x, y, w, h, body, body);
+          const d = 2 * Math.sqrt(Math.max(0, 1 - k.m[10] * k.m[10]));
+          return over(k, x, y, w, h, body + d, body + d) || over({ ...k, x: k.x - lean * k.m[8], y: k.y - lean * k.m[9] }, x, y, w, h, body + d, body + d);
+        });
         if (shows && (under.length || lane.some(k => k.y > y) || keys.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1)))) continue;   // clear of the caps too, and never in front of a key: that is where the hand rests
         const z = under.length ? hang(keys.filter(k => over(k, x, y, w, h, pitch * 0.7, pitch * 0.7))) : beside, off = room(corners(x, y, w, h), z);
         const cost = RAISE * Math.max(0, 1 - off) + hullArea([...have, ...corners(x, y, w, h)]) - area - 0.01 * y + (hub ? WIRE * Math.hypot(x - hub.x, y - hub.y) : 0);

@@ -114,18 +114,14 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       if (!soft) return rod(q, 60);
       // soft: keep exactly SKIN of wall between shoulder and nut, counterboring outward for nut + 10 mm round TRS / barrel plug through flare & roll
       const { b, onX, s } = facing(q), a = onX ? 0 : 1, at: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
-      const cr = Math.max(q.mount![0] / 2 + 3.0, 5.5), keep = Math.min(SKIN, Math.max(0.4, q.mount![1] - CLEAR - 0.4));
+      const cr = Math.max(q.mount![0] / 2 + 1.8, 5.6), keep = Math.min(SKIN, Math.max(0.4, q.mount![1] - CLEAR - 0.4));
       at[a] = (s > 0 ? b.max[a] : b.min[a]) - s * Math.max(0.2, q.mount![1] - CLEAR - keep);
       return rod(q, 60).add(Manifold.cylinder(60, cr, cr, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]).translate(at));
     }
     // out through a wall: stand that end (or side) up, take the outline seen from there plus 1.5 for a plug's body, lay it back down. Out of
     // an end that is the socket's outline, not the board's; out of a side, the whole part's (a slide switch's lever travels along it)
     const { onX, s } = facing(q), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0];
-    if (![-2, -3].includes(q.port!)) {
-      if (!soft) return q.hull!.rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
-      const sideRot = q.hull!.rotate(up), sb = sideRot.boundingBox(), sf = sideRot.project();
-      return sf.offset(1.5).extrude(sb.max[2] + 60).add(sf.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, sb.max[2]])).rotate(up.map(v => -v) as V3);
-    }
+    if (![-2, -3].includes(q.port!)) return q.hull!.rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
     // a socket set back from the wall (a board stacked under a bigger one: the wall forms at that one) has a pocket from its face out, as wide
     // as a plug's grip: a USB-C plug's is 12.35 x 6.5 at most (USB-C spec), 1.7 and 1.6 round its 8.94 x 3.26 socket, so 2.2 with air, square
     // cornered as the grip is. A socket at the wall has its face outside it already: the pocket starts past the case and changes nothing
