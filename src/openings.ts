@@ -112,9 +112,9 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     if (q.port! <= -4 && q.port! >= -6) { const g = grill(q.hull!.project().offset(-1), q.port!); return g.isEmpty() ? none : g.extrude(60); }
     if (threaded(q)) {
       if (!soft) return rod(q, 60);
-      // soft: keep exactly SKIN of wall between shoulder and nut, counterboring outward for nut + 10 mm round TRS / barrel plug through flare & roll
+      // soft: keep up to p.wall (capped so >= 1.6 mm thread remains for the hex nut), counterboring outward for nut + 10 mm round TRS / barrel plug through flare & roll
       const { b, onX, s } = facing(q), a = onX ? 0 : 1, at: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
-      const cr = Math.max(q.mount![0] / 2 + 1.8, 5.6), keep = Math.min(SKIN, Math.max(0.4, q.mount![1] - CLEAR - 0.4));
+      const cr = Math.max((q.mount![0] + 3.0) / 2 + 0.6, 5.6), keep = Math.min(Math.max(wall, 1.4), q.mount![1] <= 4.5 ? 1.4 : Math.max(1.4, q.mount![1] - CLEAR - 1.6));
       at[a] = (s > 0 ? b.max[a] : b.min[a]) - s * Math.max(0.2, q.mount![1] - CLEAR - keep);
       return rod(q, 60).add(Manifold.cylinder(60, cr, cr, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]).translate(at));
     }
@@ -137,10 +137,10 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     const fullW = fullTip.project().bounds(), wFull = fullW.max[0] - fullW.min[0], hFull = fullW.max[1] - fullW.min[1];
     const plugAt = (cx: number, cy: number, bw: number, bh: number) => Math.max(bw, bh) >= 1.5 * Math.min(bw, bh)
       ? CrossSection.square([bw >= bh ? Math.max(fw + 4.4, 13.0) : Math.max(fw + 4.4, 7.4), bw >= bh ? Math.max(fh + 4.4, 7.4) : Math.max(fh + 4.4, 13.0)], true).translate([cx, cy])
-      : CrossSection.circle(Math.max(Math.hypot(fw, fh) / 2 + 2.2, 5.4), 32).translate([cx, cy]);
+      : CrossSection.circle(Math.max(Math.min(Math.min(fw, fh) / 2 + 1.5, 6.2), 5.8), 32).translate([cx, cy]);
     const plugCS = plugAt(fcx, fcy, fw, fh).add(plugAt(scx, scy, wFull, hFull));
-    const pocketCS = face.offset(2.2, 'Miter', 2.2).add(plugCS);
-    const pStart = Math.max(from, z - 2);
+    const pocketCS = (Math.min(fw, fh) <= 10 ? face.offset(2.2, 'Miter', 2.2) : face.offset(1.5)).add(plugCS);
+    const pStart = Math.max(from, z - 0.1);
     return face.offset(1.5).extrude(z - from + 60).translate([0, 0, from]).add(pocketCS.extrude(z - pStart + 60).translate([0, 0, pStart])).rotate(up.map(v => -v) as V3);
   };
   const poly = (plan: number[]) => {

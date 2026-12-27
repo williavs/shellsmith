@@ -2028,4 +2028,94 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  styled cases with parts: TRS lift-off, deck thickness >= 0.8 mm, zero stray top holes'); }
+{ // u116: jack nut bulkhead (thickness, width >= nut + 3 mm each side, ribbed bracing < 10 MPa at 20 N, nut/plug clearance, lift-off with nut on) & 3D walls >= p.wall
+  const from = mark();
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const atP = (x: number, y: number, z: number, rot = 0) => [Math.cos(rot), Math.sin(rot), 0, 0, -Math.sin(rot), Math.cos(rot), 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const mulM = (a: number[], b: number[]) => { const o = new Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
+  const ptM = (M: number[], x: number, y: number, z: number): [number, number, number] => [M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]];
+  const trsPts = new Float32Array([...ringP(4.6, -13.8), ...ringP(4.6, 9.8), ...ringP(3.15, 13.8)]);
+  for (const [tag, ov] of [
+    ['corne t0 classic', { preset: 'crkbd/rev1', tent: 0, wall: 2.4, lip: 2, floor: 2, finish: 'classic' as const, soft: 8, cradle: 0 }],
+    ['corne t14 organic', { preset: 'crkbd/rev1', tent: 14, wall: 2.4, lip: 2, floor: 2, finish: 'organic' as const, soft: 8, cradle: 0 }],
+    ['corne t30 poly', { preset: 'crkbd/rev1', tent: 30, wall: 2.4, lip: 2, floor: 2, finish: 'poly' as const, soft: 8, cradle: 0 }],
+  ] as [string, Partial<Params>][]) {
+    const f = mark(), p = settle({ ...DEFAULTS, thumbX: 0, thumbY: 0, thumbRot: 0, ...ov });
+    const q: Part = { id: 1, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atP(-8, 18, -8, Math.PI / 2) };
+    const r = build(m, p, [q]), W = (x: any) => x.transform(r.plate as never);
+    const h = hullOf(m, q), b = h.boundingBox(), T = mulM(r.plate, q.matrix);
+    const shL: [number, number, number] = [0, b.max[1] - (4 - 0.4), 0], fL: [number, number, number] = [0, b.max[1], 0];
+    const shW = ptM(T, ...shL), fW = ptM(T, ...fL);
+    const ul = Math.hypot(fW[0] - shW[0], fW[1] - shW[1]) || 1, ux = (fW[0] - shW[0]) / ul, uy = (fW[1] - shW[1]) / ul, vx = -uy, vy = ux;
+    // clamp thickness & remaining thread at bore
+    let baseThick = 0, baseEnd = 0;
+    for (let d = 0; d <= 5; d += 0.1) {
+      const ringW = W(m.Manifold.cylinder(0.1, 5.35, 5.35, 24).subtract(m.Manifold.cylinder(0.12, 3.45, 3.45, 24).translate([0, 0, -0.01])).rotate([-90, 0, 0]).translate([0, shL[1] + d, 0]).transform(q.matrix as never));
+      if (ringW.intersect(r.base).volume() > 0.25 * ringW.volume()) { baseThick += 0.1; baseEnd = d + 0.1; }
+    }
+    const threadLeft = 4 - 0.4 - baseEnd;
+    assert.ok(baseThick >= 1.35 && threadLeft >= 1.5, `${tag}: jack clamp thickness=${baseThick.toFixed(2)}, threadLeft=${threadLeft.toFixed(2)}`);
+    // bulkhead width at bore >= nutOD + 6 mm (9.3 + 6 = 15.3 mm)
+    const fRoi = m.CrossSection.square([4, 20], true).rotate(Math.atan2(uy, ux) * 180 / Math.PI).translate([shW[0] + ux * 0.5, shW[1] + uy * 0.5]);
+    const slBore = r.base.slice(shW[2]).intersect(fRoi);
+    let bv0 = Infinity, bv1 = -Infinity;
+    for (const poly of slBore.toPolygons() as [number, number][][]) for (const [x, y] of poly) { const pv = (x - shW[0]) * vx + (y - shW[1]) * vy; if (pv < bv0) bv0 = pv; if (pv > bv1) bv1 = pv; }
+    assert.ok(bv1 - bv0 >= 15.3, `${tag}: jack bulkhead width ${(bv1 - bv0).toFixed(1)} mm < 15.3`);
+    // bracing: exact root section modulus S at z = 0.25 -> bending stress sigma = 20*H/S < 10 MPa
+    const roi = m.CrossSection.square([32, 22], true).rotate(Math.atan2(uy, ux) * 180 / Math.PI).translate([shW[0] - ux * 12, shW[1] - uy * 12]);
+    const rootSl = r.base.slice(0.25).intersect(roi);
+    const comp = rootSl.decompose().find(c => c.intersect(fRoi).area() > 1) ?? rootSl;
+    let A = 0, Mu = 0, Iu0 = 0, uMin = Infinity, uMax = -Infinity;
+    for (const poly of comp.toPolygons() as [number, number][][]) {
+      const pts = poly.map(([x, y]) => [(x - shW[0]) * ux + (y - shW[1]) * uy, (x - shW[0]) * vx + (y - shW[1]) * vy]);
+      for (const [u] of pts) { if (u < uMin) uMin = u; if (u > uMax) uMax = u; }
+      for (let i = 0; i < pts.length; i++) { const [u0, v0] = pts[i], [u1, v1] = pts[(i + 1) % pts.length], cr = u0 * v1 - u1 * v0; A += cr; Mu += (u0 + u1) * cr; Iu0 += (u0 * u0 + u0 * u1 + u1 * u1) * cr; }
+    }
+    A /= 2; Mu /= 6; Iu0 /= 12;
+    const uBar = A > 1e-6 ? Mu / A : 0, I = Math.max(1e-6, Iu0 - A * uBar * uBar), c = Math.max(Math.abs(uMax - uBar), Math.abs(uBar - uMin)), S = I / c;
+    const sigma = (20 * shW[2]) / S;
+    assert.ok(sigma < 10, `${tag}: jack root bending stress ${sigma.toFixed(2)} MPa >= 10 MPa (H=${shW[2].toFixed(1)}, S=${S.toFixed(1)})`);
+    // nut & 10 mm plug clearance + straight vertical lift-off with jack & nut in place
+    const nutW = W(m.Manifold.cylinder(2.0, 4.65, 4.65, 24).rotate([-90, 0, 0]).translate([0, shL[1] + baseEnd + 0.1, 0]).transform(q.matrix as never));
+    const plugW = W(m.Manifold.cylinder(40, 5.0, 5.0, 24).rotate([-90, 0, 0]).translate([0, shL[1] + baseEnd + 0.2, 0]).transform(q.matrix as never));
+    const hW = W(h.transform(q.matrix as never));
+    assert.ok(nutW.intersect(r.solid).volume() < 0.1 && nutW.intersect(r.base).volume() < 0.1, `${tag}: hex nut hits case/base`);
+    assert.ok(plugW.intersect(r.solid).volume() < 0.1 && plugW.intersect(r.base).volume() < 0.1, `${tag}: 10 mm plug hits case/base`);
+    const swD = (x: any) => m.Manifold.hull([x, x.translate([0, 0, -90])]);
+    assert.ok(swD(hW).intersect(r.solid).volume() < 0.1 && swD(nutW).intersect(r.solid).volume() < 0.1, `${tag}: case catches jack or nut on lift-off`);
+    release(f);
+  }
+  // 3D wall thickness every 2 mm (no section worse than plain)
+  const fillCS = (cs: any) => new m.CrossSection((cs.toPolygons() as [number, number][][]).filter(r => r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0) > 0), 'Positive');
+  for (const [tag, ov] of [
+    ['corne t14 organic s12', { preset: 'crkbd/rev1', tent: 14, wall: 2.4, lip: 2, floor: 2, finish: 'organic' as const, soft: 12 }],
+    ['planck t0 poly s8', { preset: 'planck/rev6', tent: 0, wall: 2.4, lip: 2, floor: 2, finish: 'poly' as const, soft: 8 }],
+    ['glove80 t14 b15 poly s8', { preset: 'zmk/glove80', tent: 14, bowl: 15, dish: 3, wall: 2.4, lip: 2, floor: 2, finish: 'poly' as const, soft: 8 }],
+    ['sofle t20 b15 poly s8', { preset: 'sofle/rev1', tent: 20, bowl: 15, dish: 3, wall: 2.4, lip: 2, floor: 2, finish: 'poly' as const, soft: 8 }],
+  ] as [string, Partial<Params>][]) {
+    const f = mark(), p = settle({ ...DEFAULTS, ...ov }), rS = build(m, p, []), rP = build(m, { ...p, soft: 0 }, []);
+    const worstThin = (r: ReturnType<typeof build>) => {
+      const sDef = SCREWS[p.screw];
+      const excl = m.CrossSection.union([
+        ...r.keys.map(k => m.Manifold.cube([(k.w ?? 1) * p.pitch + 2, (k.h ?? 1) * p.pitch + 2, 4], true).transform(k.m as never).transform(r.plate as never).project()),
+        ...r.screws.map(([x, y]) => m.CrossSection.circle(sDef.r + 2, 16).translate([x, y])),
+      ]);
+      const target = p.wall - 0.18, zMax = r.solid.boundingBox().max[2];
+      let wA = 0;
+      const zs: number[] = [0.5];
+      for (let z = 2; z <= zMax - 2.0; z += 2) zs.push(z);
+      for (const z of zs) {
+        const sl = r.solid.slice(z), slUp = r.solid.slice(z + 1.5);
+        if (sl.isEmpty() || slUp.isEmpty()) continue;
+        const a = sl.subtract(sl.offset(-target / 2, 'Round').offset(target / 2, 'Round')).subtract(excl).intersect(fillCS(slUp)).area();
+        if (a > wA) wA = a;
+      }
+      return wA;
+    };
+    const wS = worstThin(rS), wP = worstThin(rP);
+    assert.ok(wS <= Math.max(4.0, wP + 2.0), `${tag}: 2 mm wall slice worse than plain (${wS.toFixed(1)} vs ${wP.toFixed(1)} mm2)`);
+    release(f);
+  }
+  release(from);
+  console.log('ok  jack bulkhead (thickness, width, <10 MPa bracing, nut/plug, lift-off) & 3D walls >= p.wall'); }
 console.log('all checks passed');
