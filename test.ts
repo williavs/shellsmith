@@ -2158,4 +2158,117 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  styled button press post: clears body & corner pins, supports underside, stem open, lifts off'); }
+{ // u124: styled-only fault regression tests (deck thinness, true seat sweep lift-off, rest back fin, tented TRS roof, tilted stem axis, 2-piece floor tab, build time tail, zero-area face, PCB TRRS plug)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const atM = (x: number, y: number, z: number, rot = 0) => [Math.cos(rot), Math.sin(rot), 0, 0, -Math.sin(rot), Math.cos(rot), 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const mcuPts = new Float32Array([...boxPts(-8.9, 8.9, -17, 17, 0, 1.6), ...boxPts(-4.5, 4.5, 10, 17.5, 1.6, 4.8)]);
+  const trsPts = new Float32Array([...ringP(4.6, -13.8), ...ringP(4.6, 9.8), ...ringP(3.15, 13.8)]);
+  const encPts = new Float32Array([...boxPts(-6, 6, -6, 6, 0, 6.5), ...boxPts(-3, 3, -3, 3, 6.5, 20)]);
+  const pcbTrrsPts = new Float32Array(boxPts(-3, 3, -7, 7, 0, 5));
+
+  // 1. Deck thickness: no -TOP-0.1 switch clip shelf, PCB screw tap >= 1.1 mm roof, smooth top over tall USB-C part
+  { const f = mark();
+    const p1 = settle({ ...DEFAULTS, preset: 'sofle/rev1', finish: 'poly', soft: 10, bowl: 14, dish: 3, rim: 2, wall: 3.6, lip: 0, sw: 'mx', thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const r1 = build(m, p1, []);
+    for (const k of r1.keys.slice(0, 6)) {
+      const probe = m.Manifold.cube([15.4, 15.4, 0.7], true).translate([0, 0, -p1.plate - 0.5]).transform(k.m as never).transform(r1.plate as never);
+      assert.ok(probe.intersect(r1.solid).volume() < 0.5, `switch clip shelf left under key ${k.id}`);
+    }
+    const p2 = settle({ ...DEFAULTS, preset: 'beekeeb/piantor', wired: 'pcb', finish: 'classic', soft: 4, rim: 2, wall: 2, lip: 2, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const r2 = build(m, p2, []);
+    for (const [sx, sy] of r2.screws) {
+      const topCol = m.Manifold.cylinder(1.1, 0.6, 0.6, 12).translate([sx, sy, r2.plate[14] - 1.1]);
+      assert.ok(topCol.intersect(r2.solid).volume() > 0.9 * topCol.volume(), `thin PCB screw tap roof at (${sx.toFixed(1)},${sy.toFixed(1)})`);
+    }
+    const p3 = settle({ ...DEFAULTS, preset: 'sofle/rev1', finish: 'poly', soft: 9, bowl: -14, rim: 0, wall: 2, floor: 3, lip: 3, hinge: 1, sw: 'mx', thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const qMcu: Part = { id: 1, name: '5302 KB2040', port: -3, points: mcuPts, matrix: atM(0, 88, -2, Math.PI) };
+    const r3 = build(m, p3, [qMcu]);
+    const roofOverMcu = m.Manifold.cube([6, 6, 1.4], true).translate([0, 100, 4.8 + 0.9]).transform(r3.plate as never);
+    assert.ok(roofOverMcu.intersect(r3.solid).volume() > 10, 'smooth deck roof missing or thin over USB-C port');
+    release(f); }
+
+  // 2. Lift-off jam on bottom seats (bowl < 0): continuous sweep clears every dz including 12 mm
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, preset: 'ferris/sweep', finish: 'classic', soft: 10, tent: 14, bowl: -14, dish: -5, rim: 0, wall: 3.4, floor: 3, lip: 2, sw: 'choc', screw: 'm3', screws: 4, insert: 1, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const qSpk: Part = { id: 1, name: '3923 Mini Oval Speaker', port: -4, points: new Float32Array(boxPts(-9, 9, -6, 6, 0, 5)), matrix: atM(-10, 45, -10) };
+    const r = build(m, p, [qSpk]);
+    for (const dz of [0.5, 2, 5, 10, 12, 18, 25]) assert.ok(r.solid.translate([0, 0, dz]).intersect(r.base).volume() < 0.15, `case jams bottom seat at dz=${dz}`);
+    release(f); }
+
+  // 3. No 0.50 mm back fin when wrist rest meets negative bowl (bare)
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, preset: 'kinesis/kint41', finish: 'organic', soft: 10, bowl: -14, dish: -5, rim: 5, wall: 2.4, floor: 3, lip: 0, rest: 60, hinge: 1, sw: 'mx', screw: 'm3', screws: 5, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const r = build(m, p, []), r0 = build(m, { ...p, rest: 0 }, []);
+    const bb0 = r0.solid.boundingBox(), added = r.solid.subtract(r0.solid);
+    const backAdded = added.trimByPlane([0, 1, 0], (bb0.min[1] + bb0.max[1]) / 2).volume();
+    assert.ok(backAdded < 1.0, `wrist rest added ${backAdded.toFixed(1)} mm³ behind the back half of the case`);
+    release(f); }
+
+  // 4. No roof hole over tented TRS jack
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, preset: 'draculad', finish: 'organic', soft: 7, tent: 38, bowl: -6, dish: -3, rim: 8, wall: 4, floor: 2.5, lip: 2, sw: 'mx', addThumbs: 2, screws: 6, insert: 1, clips: 0, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const bare = build(m, p, []), jAt = seat('draculad', PRESETS.draculad.keys, bare.all ?? bare.keys, p.pitch, 'jack')!;
+    const qTrs: Part = { id: 1, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atM(jAt[0], jAt[1], -8) };
+    const r = build(m, p, [qTrs]);
+    const jb = hullOf(m, qTrs).transform(qTrs.matrix as never).transform(r.plate as never).boundingBox();
+    const aboveJack = m.Manifold.cube([4, 4, 40], true).translate([(jb.min[0] + jb.max[0]) / 2, (jb.min[1] + jb.max[1]) / 2, jb.max[2] + 20]);
+    assert.ok(aboveJack.intersect(r.solid).volume() > 15, `roof hole over tented TRS jack (vol=${aboveJack.intersect(r.solid).volume().toFixed(2)})`);
+    release(f); }
+
+  // 5. Tilted stem/shaft cleared along switch's own +Z axis and world +Z
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, preset: 'cantor', finish: 'poly', soft: 12, bowl: 18, dish: 5, tilt: 12, rim: 5, wall: 1.8, floor: 2.5, lip: 1.5, screw: 'm25', screws: 6, insert: 1, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const qEnc: Part = { id: 1, name: 'Rotary encoder (EC11-style)', stem: 6.5, points: encPts, matrix: atM(-15, 50, -6) };
+    const r = build(m, p, [qEnc]);
+    const axisCyl = m.Manifold.cylinder(35, 3.2, 3.2, 24).translate([0, 0, 6.8]).transform(qEnc.matrix as never).transform(r.plate as never);
+    assert.ok(axisCyl.intersect(r.solid).volume() < 0.08, `tilted encoder shaft blocked along own axis (${axisCyl.intersect(r.solid).volume().toFixed(2)} mm³)`);
+    release(f); }
+
+  // 6. Grounded wall pillar between adjacent ports moves to bottom plate instead of 2-piece case warning
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, preset: 'lily58/rev1', finish: 'classic', soft: 7, tent: 22, bowl: 8, rim: 0, wall: 4, lip: 0, screws: 6, insert: 1, clips: 4, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const qMcu: Part = { id: 1, name: '5302 KB2040', port: -3, points: mcuPts, matrix: atM(-4, 79, -5, Math.PI) };
+    const qTrs: Part = { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atM(9, 89, -5) };
+    const r = build(m, p, [qMcu, qTrs]);
+    assert.ok(!r.warn.some(w => w.includes('pieces')), `unexpected 2-piece warning: ${r.warn.join('; ')}`);
+    assert.equal(r.solid.decompose().length, 1, 'case should be 1 piece');
+    assert.equal(r.base.decompose().length, 1, 'bottom should be 1 piece');
+    assert.ok(r.solid.intersect(r.base).volume() < 0.1, 'case/bottom overlap after floor tab');
+    release(f); }
+
+  // 7. Tail build time <= 2.5x plain on ergodox_ez classic s8 tent:38 bowl:-14
+  { const f = mark();
+    const pS = settle({ ...DEFAULTS, preset: 'ergodox_ez/base', finish: 'classic', soft: 8, tent: 38, bowl: -14, dish: -3, rim: 5, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const ps: Part[] = [
+      { id: 1, name: '5302 KB2040', port: -3, points: mcuPts, matrix: atM(-10, 125, -5, Math.PI) },
+      { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atM(-25, 130, -5) },
+    ];
+    build(m, pS, ps); // warm shell cache fairly
+    const t0 = performance.now(); build(m, pS, ps); const msS = performance.now() - t0;
+    const t1 = performance.now(); build(m, { ...pS, soft: 0 }, ps); const msP = Math.max(1, performance.now() - t1);
+    assert.ok(msS <= Math.max(2.5 * msP, msP + 600), `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} ms (${(msS / msP).toFixed(2)}x)`);
+    release(f); }
+
+  // 8. Zero-area face eliminated in concave pocket bevel notch (fitted 6x4 inner:2 org s6 tent:30 bowl:-14)
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, cols: 6, rows: 4, inner: 2, thumbs: 3, finish: 'organic', soft: 6, tent: 30, bowl: -14, rim: 5, wall: 3.2, floor: 3, lip: 2, screw: 'm3', screws: 5, insert: 1, clips: 0 });
+    const r = build(m, p, []);
+    const c = checkFile('case', stl(r.body, false));
+    assert.deepEqual(c.issues.filter(i => !i.includes('does not fit')), [], `zero-area/STL issue: ${c.issues.join('; ')}`);
+    release(f); }
+
+  // 9. PCB TRRS plug clears protruding styled bottom ledge (minidox/rev1 pcb org s12)
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, preset: 'maple_computing/minidox/rev1', wired: 'pcb', finish: 'organic', soft: 12, wall: 2.4, floor: 2.5, lip: 3, sw: 'mx', screws: 5, clips: 0, gone: [0, 3], thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const qTrrs: Part = { id: 1, name: 'CON_MJ-4PP-9', port: -2, points: pcbTrrsPts, matrix: atM(19, 96, -7.6) };
+    const r = build(m, p, [qTrrs]);
+    const plug = m.Manifold.cylinder(25, 4.5, 4.5, 24).rotate([-90, 0, 0]).translate([0, 7.4, 2.5]).transform(qTrrs.matrix as never).transform(r.plate as never);
+    assert.ok(plug.intersect(r.base).volume() < 0.1 && plug.intersect(r.solid).volume() < 0.1, `PCB TRRS plug blocked: bot=${plug.intersect(r.base).volume().toFixed(2)} body=${plug.intersect(r.solid).volume().toFixed(2)}`);
+    release(f); }
+
+  release(from);
+  console.log('ok  u124 styled-only regressions: deck thickness, seat sweep lift, rest fin, tented TRS roof, tilted stem, 2-piece tab, tail speed, zero-area face, PCB TRRS plug'); }
 console.log('all checks passed');

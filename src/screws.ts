@@ -66,17 +66,17 @@ export function spread(open: XY[], n: number, gap: number, picked: XY[] = []): X
 /** A screw through a board's own PCB, as its standoffs would hold it: up through the bottom plate and a post that stands under the PCB,
  *  through the PCB's mounting hole, into a boss that hangs from the key plate down onto the PCB. The PCB is clamped between the two.
  *  z: [the PCB's underside, its top, the plate's underside, the plate's top], as the case stands. No insert: a 2 mm boss has no room for one. */
-export function throughPcb(m: ManifoldToplevel, [x, y]: XY, floor: number, s: Screw, [lo, hi, under, top]: number[]) {
+export function throughPcb(m: ManifoldToplevel, [x, y]: XY, floor: number, s: Screw, [lo, hi, under, top]: number[], roof = 0.8) {
   const { Manifold } = m, col = (r: number, z0: number, z1: number) => Manifold.cylinder(z1 - z0, r, r, 24).translate([x, y, z0]), sink = Math.min(s.head - s.through + 0.2, floor - 0.4);
   return {
     boss: col(s.tap + 1, hi, top - 0.5),                                                             // up into whatever is over it: the key plate, or a deck beside the keys
     held: col(s.tap + 1, hi, hi + 0.5).subtract(col(s.tap, hi - 1, hi + 1)),                         // its foot, that presses the PCB: between switches the clip pockets carve the rest to a cross
-    tap: col(s.tap, lo - 1, top - 0.8),                                                             // 0.8 of plate left over its end
+    tap: col(s.tap, lo - 1, top - roof),                                                             // roof of plate left over its end
     hole: col(s.through, -floor - 1, lo).add(Manifold.cylinder(sink, s.head, s.through, 24).translate([x, y, -floor])),
     room: col(s.r + 0.4, -1, 200),
     post: col(Math.max(2.2, s.through + 1), -0.5, lo),
     clear: col(Math.max(2.2, s.through + 1) + 0.3, -1, lo),                                       // a hole near the PCB's edge: the wall makes way for its post
-    reach: floor + top - 0.8,
+    reach: floor + top - roof,
   };
 }
 
