@@ -153,7 +153,7 @@ export function inKeys(mesh: THREE.Mesh) {
 
 export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount }: Spot) {
   const box = mesh.geometry.boundingBox!, size = box.getSize(new THREE.Vector3()), pitch = S.p.pitch;
-  const keys = allKeys();
+  const keys = allKeys(), tiles = S.p.soft > 0 ? (S.last!.all ?? S.last!.keys) : keys;
   const M = new THREE.Matrix4().fromArray(S.last!.plate), v = new THREE.Vector3();
   const straight = S.p.finish === 'classic' || (S.p.hinge && !PRESETS[S.p.preset]?.one);
   const softOut = S.p.soft > 0 ? S.p.soft * (straight ? 1 : 0.4) : 0;
@@ -194,14 +194,23 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount 
     const usePush = push > 0 && !hitOther(px, py);
     const x0 = usePush ? px : rawX, y = usePush ? py : rawY;
     if (!(S.p.soft > 0 && to[3] === undefined && hitOther(x0, y))) {
-      const fouls = (at: P[]) => at.some(([a, b]) => keys.some(k => Math.abs(k.x - a) < body && Math.abs(k.y - b) < body));
+      const lean = S.p.soft > 0 ? deepOf() : 0;
+      const fouls = (at: P[], x?: number, y2?: number) => S.p.soft > 0 && x !== undefined
+        ? tiles.some(k => {
+            const hx = body + ((k.w ?? 1) - 1) * pitch / 2, hy = body + ((k.h ?? 1) - 1) * pitch / 2;
+            if (k.m[10] > 0.999) return over(k, x, y2!, w, h, hx, hy);
+            const d = 2 * Math.sqrt(Math.max(0, 1 - k.m[10] * k.m[10]));
+            return over(k, x, y2!, w, h, hx + d, hy + d) || over({ ...k, x: k.x - lean * k.m[8], y: k.y - lean * k.m[9] }, x, y2!, w, h, hx + d, hy + d);
+          })
+        : at.some(([a, b]) => keys.some(k => Math.abs(k.x - a) < body && Math.abs(k.y - b) < body));
       // on its own PCB (a 4th number: how high over the board) it is soldered where the footprint is and does not shift: on the board beside
       // the keys; under them it hangs below the switches' pins like any part there
       let x = x0;
-      if (to[3] === undefined && !fouls([[x, y]])) while (fouls(ends(x, y)) && x > x0 - 14) x--;
+      if (to[3] === undefined && !fouls([[x, y]])) while (fouls(ends(x, y), x, y) && x > x0 - 14) x--;
       mesh.rotation.set(0, 0, face + turn * Math.PI / 2);
-      const under = fouls(ends(x, y)), onBoard = to[3] !== undefined && !under;
-      mesh.position.set(x, y, under ? hang(keys.filter(k => ends(x, y).some(([a, b]) => Math.hypot(k.x - a, k.y - b) < pitch * 1.2))) : onBoard ? -SWITCHES[S.p.sw].pcb! + to[3] - box.min.z : beside);
+      const under = fouls(ends(x, y), x, y), onBoard = to[3] !== undefined && !under;
+      const hitKeys = S.p.soft > 0 ? tiles.filter(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 4, (k.h ?? 1) * pitch / 2 + 4)) : keys.filter(k => ends(x, y).some(([a, b]) => Math.hypot(k.x - a, k.y - b) < pitch * 1.2));
+      mesh.position.set(x, y, under ? hang(hitKeys.length ? hitKeys : keys) : onBoard ? -SWITCHES[S.p.sw].pcb! + to[3] - box.min.z : beside);
       return;
     }
   }
@@ -217,6 +226,34 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount 
   const have: P[] = [...keys.flatMap(k => corners(k.x, k.y, (k.w ?? 1) * pitch, (k.h ?? 1) * pitch)), ...others.flatMap(o => corners((o.min.x + o.max.x) / 2, (o.min.y + o.max.y) / 2, o.max.x - o.min.x, o.max.y - o.min.y))], area = hullArea(have);
   const xs = keys.map(k => k.x), ys = keys.map(k => k.y);
   const hub = others[0]?.getCenter(new THREE.Vector3());
+  const me = M.elements;
+  const postWays = S.p.soft > 0 && stem !== undefined ? rest.filter(q => OUT.includes(q.port)).map(q => {
+    const g = q.mesh.geometry.boundingBox!.getSize(new THREE.Vector3()), x = (q.port > -4) === (g.x > g.y), s = q.port === -2 || q.port === -7 ? 65 : -65, b = boxOf(q.mesh);
+    return b.union(b.clone().translate(new THREE.Vector3(x ? s : 0, x ? 0 : s, 0).applyQuaternion(q.mesh.quaternion))).expandByScalar(3.5);
+  }) : [];
+  const postBlocked = (x: number, y: number, z: number) => {
+    const z0 = z + box.min.z, H = v.set(x, y, z0).applyMatrix4(M).z;
+    if (H <= 1.2) return true;
+    const dx = -me[2], dy = -me[6], dz = -me[10];
+    const hitBox = (x0: number, x1: number, y0: number, y1: number, b0: number, b1: number) => {
+      let lo = 0, hi = H;
+      for (const [o, d, a, b] of [[x, dx, x0, x1], [y, dy, y0, y1], [z0, dz, b0, b1]] as const) {
+        if (Math.abs(d) < 1e-6) { if (o < a || o > b) return false; }
+        else { const t1 = (a - o) / d, t2 = (b - o) / d; lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2)); if (lo > hi) return false; }
+      }
+      return true;
+    };
+    if (others.some(o => hitBox(o.min.x - 2, o.max.x + 2, o.min.y - 2, o.max.y + 2, o.min.z - 2, o.max.z + 2))) return true;
+    if (postWays.some(o => hitBox(o.min.x, o.max.x, o.min.y, o.max.y, o.min.z, o.max.z))) return true;
+    return keys.some(k => {
+      const zLo = floorOf(k) - 0.5, zHi = k.m[14] + 0.5;
+      if (Math.abs(dz) < 1e-6) return z0 >= zLo && z0 <= zHi && over(k, x, y, 3.6, 3.6, body, body);
+      const t1 = Math.max(0, Math.min((zLo - z0) / dz, (zHi - z0) / dz)), t2 = Math.min(H, Math.max((zLo - z0) / dz, (zHi - z0) / dz));
+      if (t1 > t2) return false;
+      const tm = (t1 + t2) / 2;
+      return over(k, x + tm * dx, y + tm * dy, 3.6 + Math.abs(dx) * (t2 - t1), 3.6 + Math.abs(dy) * (t2 - t1), body, body);
+    });
+  };
   let best: number[] | undefined;
   for (const turn of wall ? [0] : [0, 1]) {
     const w = wall ? wide : turn ? size.y : size.x, h = wall ? long : turn ? size.x : size.y;
@@ -227,14 +264,16 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount 
       for (const y of rows) {
         if (taken(x, y, w, h) || wall && taken(x, y + 500, w, 1000 - h)) continue;                                  // on another part, or one stands between it and the back wall
         const lean = S.p.soft > 0 ? deepOf() : 0;
-        const under = keys.filter(k => {
-          if (!lean || k.m[10] > 0.999) return over(k, x, y, w, h, body, body);
+        const under = tiles.filter(k => {
+          const hx = S.p.soft > 0 ? body + ((k.w ?? 1) - 1) * pitch / 2 : body, hy = S.p.soft > 0 ? body + ((k.h ?? 1) - 1) * pitch / 2 : body;
+          if (!lean || k.m[10] > 0.999) return over(k, x, y, w, h, hx, hy);
           const d = 2 * Math.sqrt(Math.max(0, 1 - k.m[10] * k.m[10]));
-          return over(k, x, y, w, h, body + d, body + d) || over({ ...k, x: k.x - lean * k.m[8], y: k.y - lean * k.m[9] }, x, y, w, h, body + d, body + d);
+          return over(k, x, y, w, h, hx + d, hy + d) || over({ ...k, x: k.x - lean * k.m[8], y: k.y - lean * k.m[9] }, x, y, w, h, hx + d, hy + d);
         });
-        if (shows && (under.length || lane.some(k => k.y > y) || keys.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1)))) continue;   // clear of the caps too, and never in front of a key: that is where the hand rests
-        const z = under.length ? hang(keys.filter(k => over(k, x, y, w, h, pitch * 0.7, pitch * 0.7))) : beside, off = room(corners(x, y, w, h), z);
-        const cost = RAISE * Math.max(0, 1 - off) + hullArea([...have, ...corners(x, y, w, h)]) - area - 0.01 * y + (hub ? WIRE * Math.hypot(x - hub.x, y - hub.y) : 0);
+        if (shows && (under.length || lane.some(k => k.y > y) || tiles.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1)))) continue;   // clear of the caps too, and never in front of a key: that is where the hand rests
+        const z = under.length ? hang(tiles.filter(k => over(k, x, y, w, h, (S.p.soft > 0 ? (k.w ?? 1) : 1) * pitch * 0.7, (S.p.soft > 0 ? (k.h ?? 1) : 1) * pitch * 0.7))) : beside, off = room(corners(x, y, w, h), z);
+        const postPen = S.p.soft > 0 && stem !== undefined && postBlocked(x, y, z) ? RAISE * 10 : 0;
+        const cost = RAISE * Math.max(0, 1 - off) + postPen + hullArea([...have, ...corners(x, y, w, h)]) - area - 0.01 * y + (hub ? WIRE * Math.hypot(x - hub.x, y - hub.y) : 0);
         if (cost < (best?.[4] ?? Infinity)) best = [x, y, z, turn, cost];
       }
     }

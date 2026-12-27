@@ -96,8 +96,9 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
   // body + stem where it takes ~5 ms over each convex piece
   const grow = (q: Part, h: Manifold) => q.stem === undefined ? h.minkowskiSum(Manifold.cube(2 * CLEAR, true)) : Manifold.union(piecesOf(m, q).map(c => c.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true))));
   const grown = hulls.map((h, i) => threaded(parts[i]) && back(parts[i], parts[i].mount![1]) || grow(parts[i], h));
+  const upH = soft ? BIG : 60;
   const port = (q: Part) => {
-    if (q.port! > 0) return Manifold.cylinder(60, q.port! / 2, q.port! / 2, 48);
+    if (q.port! > 0) return Manifold.cylinder(upH, q.port! / 2, q.port! / 2, 48);
     if (WINDOWS.includes(q.port!)) {
       // the window is over the screen, not the whole board: the outline of the part's top 1.2 mm (the glass on a display module), 0.5 in
       // from its edge so the case holds it. A part whose top is a small thing on a big board (a connector) gets its outline less 1 instead
@@ -106,10 +107,10 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       const pts = q.points, zs = Array.from({ length: pts.length / 3 }, (_, i) => pts[i * 3 + 2]), top = zs.reduce((a, b) => a > b ? a : b, -Infinity);   // not Math.max(...): a 200-solid board overflows the stack
       const isles = g.length ? new CrossSection(Array.from({ length: g.length / 6 }, (_, t) => [0, 2, 4].map(k => [g[t * 6 + k], g[t * 6 + k + 1]])) as never, 'Positive').decompose().map(i => i.hull()).sort((a, b) => b.area() - a.area())
         : [CrossSection.hull([zs.flatMap((z, i) => z > top - 1.2 ? [[pts[i * 3], pts[i * 3 + 1]] as [number, number]] : [])] as never)];   // no faces sent (the tests): its top points' hull
-      if (q.loose || !isles.length || isles[0].area() < 0.25 * board.area()) return board.offset(-1).extrude(60);   // a loose part, or a small top on a big board: its outline less 1
-      return CrossSection.union([isles[0].offset(-0.5), ...isles.slice(1).filter(i => i.area() > 3).map(i => i.offset(0.5))]).extrude(60);
+      if (q.loose || !isles.length || isles[0].area() < 0.25 * board.area()) return board.offset(-1).extrude(upH);   // a loose part, or a small top on a big board: its outline less 1
+      return CrossSection.union([isles[0].offset(-0.5), ...isles.slice(1).filter(i => i.area() > 3).map(i => i.offset(0.5))]).extrude(upH);
     }
-    if (q.port! <= -4 && q.port! >= -6) { const g = grill(q.hull!.project().offset(-1), q.port!); return g.isEmpty() ? none : g.extrude(60); }
+    if (q.port! <= -4 && q.port! >= -6) { const g = grill(q.hull!.project().offset(-1), q.port!); return g.isEmpty() ? none : g.extrude(upH); }
     if (threaded(q)) {
       if (!soft) return rod(q, 60);
       // soft: keep up to p.wall (capped so >= 1.6 mm thread remains for the hex nut), counterboring outward for nut + 10 mm round TRS / barrel plug through flare & roll
@@ -169,12 +170,12 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     }
     if (bit.kind === 'light' || bit.kind === 'mic' || bit.kind === 'sensor') {
       const [cx, cy] = center(bit.plan), r = bit.kind === 'light' ? 0.8 : bit.kind === 'mic' ? 0.6 : 1;
-      return Number.isFinite(cx) ? Manifold.cylinder(60, r, r, 32).translate([cx, cy, bit.down ? bit.hi - 60 : bit.lo]) : none;
+      return Number.isFinite(cx) ? Manifold.cylinder(upH, r, r, 32).translate([cx, cy, bit.down ? bit.hi - upH : bit.lo]) : none;
     }
     const cs = poly(bit.plan);
     if (cs.isEmpty()) return none;
-    if (bit.kind === 'sound') { const g = grill(cs, -4); return g.isEmpty() ? none : g.extrude(60).translate([0, 0, bit.down ? bit.hi - 60 : bit.lo]); }
-    return cs.offset(0.4, 'Round').extrude(60).translate([0, 0, bit.lo]);
+    if (bit.kind === 'sound') { const g = grill(cs, -4); return g.isEmpty() ? none : g.extrude(upH).translate([0, 0, bit.down ? bit.hi - upH : bit.lo]); }
+    return cs.offset(0.4, 'Round').extrude(upH).translate([0, 0, bit.lo]);
   };
   const opens: Opening[] = [];
   for (const q of parts) {

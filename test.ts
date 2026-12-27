@@ -2118,4 +2118,44 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  jack bulkhead (thickness, width, <10 MPa bracing, nut/plug, lift-off) & 3D walls >= p.wall'); }
+{ // u118: styled button press post clears body (above under) & corner pins (q.low), stem open above, case lifts off
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const pinTri = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [
+    x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y0, z0, x1, y1, z0, x0, y1, z0,
+    x0, y0, z1, x1, y1, z1, x1, y0, z1, x0, y0, z1, x0, y1, z1, x1, y1, z1,
+  ];
+  const pins: [number, number][] = [[-2.6, -2.6], [2.6, -2.6], [2.6, 2.6], [-2.6, 2.6]];
+  const tacPts = new Float32Array([
+    ...boxPts(-3, 3, -3, 3, -1.9, 1.6), ...boxPts(-1.7, 1.7, -1.7, 1.7, 1.6, 5.4),
+    ...pins.flatMap(([px, py]) => boxPts(px - 0.35, px + 0.35, py - 0.35, py + 0.35, -5.4, -1.9)),
+  ]);
+  const tacLow = new Float32Array(pins.flatMap(([px, py]) => pinTri(px - 0.35, px + 0.35, py - 0.35, py + 0.35, -5.4, -1.9)));
+  const pinSolids = pins.map(([px, py]) => m.Manifold.cube([0.7, 0.7, 3.5], true).translate([px, py, -3.65]));
+  const atB = (x: number, y: number, z: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  for (const [tag, ov, atXY] of [
+    ['corne t0 classic', { preset: 'crkbd/rev1', tent: 0, wall: 2.4, finish: 'classic' as const, soft: 8 }, [-18, 22]],
+    ['corne t20 organic', { preset: 'crkbd/rev1', tent: 20, wall: 2.6, finish: 'organic' as const, soft: 9 }, [-18, 22]],
+    ['fit t14 poly', { preset: '', tent: 14, wall: 2.4, finish: 'poly' as const, soft: 8 }, [-18, 48]],
+  ] as [string, Partial<Params>, [number, number]][]) {
+    const f = mark(), p = settle({ ...DEFAULTS, ...(ov.preset ? { thumbX: 0, thumbY: 0, thumbRot: 0 } : {}), ...ov });
+    const q: Part = { id: 1, name: 'Tactile switch 6 × 6 mm, 7.3 mm tall', points: tacPts, low: tacLow, stem: 1.6, under: -1.9, matrix: atB(atXY[0], atXY[1], -4.9) };
+    const r = build(m, p, [q]), W = (x: any) => x.transform(r.plate as never);
+    assert.ok(!r.warn.some(w => w.includes('no room for a post')), `${tag}: missing button post (${r.warn.join('; ')})`);
+    const hW = W(hullOf(m, q).transform(q.matrix as never));
+    const bodyAbove = W(hullOf(m, q).trimByPlane([0, 0, 1], q.under!).transform(q.matrix as never));
+    assert.ok(hW.intersect(r.solid).volume() < 0.05, `${tag}: solid cuts tactile switch`);
+    assert.ok(bodyAbove.intersect(r.base).volume() < 0.05, `${tag}: base cuts switch body above under`);
+    for (const ps of pinSolids) assert.ok(W(ps.transform(q.matrix as never)).intersect(r.base).volume() < 0.05, `${tag}: press post hits a corner pin`);
+    // press post actually supports the switch (within 0.3 mm below under) and stem clears upward
+    const underDisc = W(m.Manifold.cylinder(1.5, 1.5, 1.5, 24).translate([0, 0, q.under! - 1.6]).transform(q.matrix as never));
+    assert.ok(underDisc.intersect(r.base).volume() > 5, `${tag}: no post supporting switch underside`);
+    const overStem = W(m.Manifold.cylinder(30, 1.5, 1.5, 16).translate([0, 0, 5.5]).transform(q.matrix as never));
+    assert.ok(overStem.intersect(r.solid).volume() < 0.05, `${tag}: solid blocks tactile stem above`);
+    for (const dz of [0.5, 2, 8]) assert.ok(r.solid.translate([0, 0, dz]).intersect(hW).volume() < 0.05, `${tag}: case jams tactile at dz=${dz}`);
+    release(f);
+  }
+  release(from);
+  console.log('ok  styled button press post: clears body & corner pins, supports underside, stem open, lifts off'); }
 console.log('all checks passed');

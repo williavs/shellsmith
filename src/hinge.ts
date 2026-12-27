@@ -20,7 +20,7 @@ type P2 = [number, number];
 const turn = ([h, z]: P2, t: number, [ch, cz]: P2 = [0, 0]): P2 => [ch + (h - ch) * Math.cos(t) - (z - cz) * Math.sin(t), cz + (h - ch) * Math.sin(t) + (z - cz) * Math.cos(t)];
 
 /** foot: the bottom plate's plan (world, right hand, outer edge toward +x). floor: its thickness. tents: the steps, degrees. */
-export function hinge(m: ManifoldToplevel, foot: CrossSection, floor: number, tents: number[]): Hinge {
+export function hinge(m: ManifoldToplevel, foot: CrossSection, floor: number, tents: number[], widest = false): Hinge {
   const { CrossSection: CS, Manifold: M } = m, warn: string[] = [], b = foot.bounds(), maxX = b.max[0], xA = maxX + R + 0.6, AX: P2 = [0, R];
   const rect = (h0: number, h1: number, z0: number, z1: number) => CS.square([h1 - h0, z1 - z0]).translate([h0, z0]);
   const disc = (r: number, h = 0, z = 0) => CS.circle(r, 48).translate([h, z]);
@@ -42,6 +42,15 @@ export function hinge(m: ManifoldToplevel, foot: CrossSection, floor: number, te
   while (hIn < 400 && !whole(hIn)) hIn++;
   let hMax = hIn;
   while (hMax < 400 && whole(hMax + 1)) hMax++;
+  if (widest) {
+    for (let h = hMax + 2; h < 400; h++) {
+      if (!whole(h)) continue;
+      let e = h;
+      while (e < 400 && whole(e + 1)) e++;
+      if (e - h > hMax - hIn) { hIn = h; hMax = e; }
+      h = e + 1;
+    }
+  }
 
   /** Where the nose sits on the plate (along it, in the case's own frame) at tent t, for a stand of reach Lc pivoting at P: the root on the hinge side. */
   const contact = (P: number, Lc: number, t: number) => {
