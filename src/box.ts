@@ -194,6 +194,14 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const taps = M.union([none, ...held.taps]);
   if (slide) body = body.add(stand).subtract(taps); else lid = lid.add(stand).subtract(taps);             // they stand on the tray's floor, or on the bottom plate
 
+  // what the bottom plate has past the wall's outside (under a panel-mount jack its thread's length, 2.65 mm in mid-air) comes off the finished
+  // plate, unless a piece inside the wall held on by that part alone: judged a hair inside the face, where no skin holds two pieces together
+  if (!slide && lid.subtract(tall(outer).translate([0, 0, -200])).volume() > 0.01) {
+    const within = (s: Manifold, by: number) => s.intersect(tall(outer.offset(by, 'Round')).translate([0, 0, -200])), lumps = (s: Manifold) => s.decompose().sort((a, c) => c.volume() - a.volume());
+    const [whole, ...rest] = lumps(lid), kept = lumps(within(lid, -0.01))[0];
+    if (!rest.some(l => l.volume() > 0.01 * whole.volume()) && within(whole, -0.01).volume() - kept.volume() < 0.01) lid = within(whole, 0);
+  }
+
   // crumbs under 1 % of a piece (slivers a cut leaves beside a socket) are dropped; anything bigger is a real problem and is said
   const one = (s: Manifold, what: string) => {
     const lumps = s.decompose().sort((a, c) => c.volume() - a.volume());
