@@ -196,10 +196,10 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
 
   // what the bottom plate has past the wall's outside (under a panel-mount jack its thread's length, 2.65 mm in mid-air) comes off the finished
   // plate, unless a piece inside the wall held on by that part alone: judged a hair inside the face, where no skin holds two pieces together
-  if (!slide && lid.subtract(tall(outer).translate([0, 0, -200])).volume() > 0.01) {
-    const within = (s: Manifold, by: number) => s.intersect(tall(outer.offset(by, 'Round')).translate([0, 0, -200])), lumps = (s: Manifold) => s.decompose().sort((a, c) => c.volume() - a.volume());
-    const [whole, ...rest] = lumps(lid), kept = lumps(within(lid, -0.01))[0];
-    if (!rest.some(l => l.volume() > 0.01 * whole.volume()) && within(whole, -0.01).volume() - kept.volume() < 0.01) lid = within(whole, 0);
+  const { min: [, , z0], max: [, , z1] } = lid.boundingBox(), within = (s: Manifold, by: number) => s.intersect(outer.offset(by, 'Round').extrude(z1 - z0 + 2).translate([0, 0, z0 - 1]));
+  if (!slide && lid.volume() - within(lid, 0).volume() > 0.01) {
+    const lumps = (s: Manifold) => s.decompose().sort((a, c) => c.volume() - a.volume()), [whole, ...rest] = lumps(lid), [kept, ...off] = lumps(within(whole, -0.01));
+    if (kept && !rest.some(l => l.volume() > 0.01 * whole.volume()) && off.reduce((v, l) => v + Math.abs(l.volume()), 0) < 0.01) lid = within(whole, 0);
   }
 
   // crumbs under 1 % of a piece (slivers a cut leaves beside a socket) are dropped; anything bigger is a real problem and is said
