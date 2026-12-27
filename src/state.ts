@@ -43,7 +43,7 @@ export function fromLink(o: Record<string, unknown> = link): Params {
   if ((typeof o.lift === 'number' || typeof o.lift === 'string') && Number.isFinite(Number(o.lift)) && Number(o.lift) > 0) p.lift = Math.min(300, Number(o.lift));   // match SLIDERS' string acceptance, refuse booleans/objects
   if ((typeof o.soft === 'number' || typeof o.soft === 'string') && String(o.soft).trim() !== '' && Number.isFinite(Number(o.soft))) {
     const v = Number(o.soft);
-    p.soft = v <= 0 ? 0 : Math.min(12, Math.max(4, Math.round(v)));
+    p.soft = v <= 0 ? 0 : Math.min(12, Math.max(2, Math.round(v)));
   }
   if (p.soft > 0 && ['organic', 'classic', 'poly'].includes(o.finish as string)) p.finish = o.finish as Params['finish'];
   return p;

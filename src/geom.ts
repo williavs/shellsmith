@@ -1091,7 +1091,9 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         }
         return filled(CrossSection.hull([hf, ht]).offset(soft, 'Round', 2, Math.min(seg, 48)));
       };
-      let Hf = CrossSection.hull([wrapped(false)]), Ht = CrossSection.hull([wrapped(true)]), sweepR = baseR;
+      // each cluster follows its own columns: only what a 60 mm radius cannot reach is filled, not the whole of its hull
+      const snug = (thumb: boolean) => CrossSection.union(tiles.flatMap((k, i) => !!k.thumb === thumb ? [CrossSection.hull([[...tops[i], ...bots[i]].map(([x, y]): [number, number] => [x, y])])] : [])).offset(60, 'Round', 2, 64).offset(-60, 'Round', 2, 64);
+      let Hf = filled(snug(false)), Ht = filled(snug(true)), sweepR = baseR;
       if (extras.length) {
         let o = makeO(Hf, Ht, sweepR, 24), curIn = toIn(o, 24);
         for (const fp of extras) {
