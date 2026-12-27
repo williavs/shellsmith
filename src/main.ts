@@ -85,14 +85,14 @@ const boards = () => (['m2', 'm25', 'm3'] as const).flatMap(size => {
 const hardware = () => [plate(), ...boards()].filter(Boolean).join('\n') || 'No screws.';
 onBuilt.push(() => { $('#screwNote').textContent = hardware(); });                         // what the build found room for
 
-// case style: Plain (soft = 0) or Classic / Organic / Poly (soft = 4..12, default 4: the least plastic). A new keyboard starts Organic when tented or bowled; an open design keeps its style
-let styleLocked = location.hash.length >= 2, lastSoft = S.p.soft >= 4 ? S.p.soft : 4;
+// case style: Plain (soft = 0) or Classic / Organic / Poly (soft = 2..12, default 2: the least plastic). A new keyboard starts Organic when tented or bowled; an open design keeps its style
+let styleLocked = location.hash.length >= 2, lastSoft = S.p.soft || 2;
 const caseStyle = $<HTMLSelectElement>('#caseStyle'), flowRow = $('#flowRow'), flowNum = $<HTMLInputElement>('#flowNum'), flowRange = $<HTMLInputElement>('#flowRange');
 const wantsSoft = (p: Params) => p.mode !== 'box' && (p.tent !== 0 || p.bowl !== 0 || p.dish !== 0);
 const applyStyleDefault = () => {
   if (styleLocked || parts.length || S.p.mode === 'box') return;
   if (wantsSoft(S.p)) {
-    S.p.soft = 4; S.p.finish = 'organic';
+    S.p.soft = 2; S.p.finish = 'organic';
   } else S.p.soft = 0;
 };
 caseStyle.onchange = () => {
@@ -110,7 +110,7 @@ caseStyle.onchange = () => {
 };
 const setFlow = (v: number) => {
   styleLocked = true;
-  const clamped = Math.min(12, Math.max(4, Math.round(v) || 4));
+  const clamped = Math.min(12, Math.max(2, Math.round(v) || 2));
   lastSoft = clamped;
   flowNum.value = flowRange.value = String(clamped);
   if (clamped !== S.p.soft) { S.p.soft = clamped; sync.forEach(f => f()); rebuild(); }

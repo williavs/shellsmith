@@ -1673,12 +1673,12 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   console.log(`ok  soft case: ${softCases.length} shapes (bowls, presets, one-piece, PCB, rest, hinge, thin wall, no thumbs)`); }
 { // soft case: link rule, top surface smoothness (dactyl & glove), and parts (wall sockets + real plugs, panel-mount nut wall, deck-through parts, covers, lift-off, no slits)
   const from = mark();
-  // 1. Link rule: missing/0/non-positive/invalid -> 0 (Plain); positive clamped to 4..12
+  // 1. Link rule: missing/0/non-positive/invalid -> 0 (Plain); positive clamped to 2..12
   assert.equal(fromLink({}).soft, 0, 'link without soft is Plain');
   assert.equal(fromLink({ tent: 18 }).soft, 0, 'tented link without soft is Plain');
   assert.equal(fromLink({ soft: 0 }).soft, 0);
   assert.equal(fromLink({ soft: -3 }).soft, 0);
-  assert.equal(fromLink({ soft: 1 }).soft, 4);
+  assert.equal(fromLink({ soft: 1 }).soft, 2);
   assert.equal(fromLink({ soft: 8 }).soft, 8);
   assert.equal(fromLink({ soft: '10' }).soft, 10);
   assert.equal(fromLink({ soft: 25 }).soft, 12);
