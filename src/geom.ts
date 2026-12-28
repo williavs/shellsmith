@@ -932,6 +932,12 @@ export const mesh = (s: Manifold): Mesh => {
     const og = oSimp.getMesh();
     take(evalCand(cleanF32(og.vertProperties, og.triVerts, -1), true, scRaw.sep || lastCleanSep));
   }
+  // a face of no area that no flip could mend sits beside two vertices at one place that differ only by a coordinate under a nanometre
+  // (4e-10 where the other is 0), so they were never seen as doubles. With those set to 0 the clean-up above parts or joins them
+  if (best.flat) {
+    const snapped = best.mesh.pos.map(c => Math.abs(c) < 1e-6 ? 0 : c);
+    take(evalCand(cleanF32(snapped, best.mesh.idx, -1), true, lastCleanSep));
+  }
   return done(best.mesh);
 };
 
