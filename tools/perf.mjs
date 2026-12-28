@@ -2,12 +2,16 @@
 // Runs five scenarios (first load on the Corne, a slider dragged, a power setup added, a shelf part added, a preset switched) and for each
 // prints the main thread's long tasks, frames drawn, every worker build's ms, and the top functions by inclusive time on both threads.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const [url = 'http://localhost:5197/', out] = process.argv.slice(2);
-const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'perf-'))}`, '--window-size=1440,900', '--use-angle=metal', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const profile = mkdtempSync(join(tmpdir(), 'perf-'));
+const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=1440,900', '--use-angle=metal', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+// However this ends, Chrome and its profile go with it
+process.on('exit', () => { chrome.kill('SIGKILL'); rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGALRM']) process.on(s, () => process.exit(1));
 const ws = await new Promise(r => chrome.stderr.on('data', d => { const m = /ws:\/\/\S+/.exec(String(d)); if (m) r(m[0]); }));
 const page = (await (await fetch(ws.replace('ws://', 'http://').replace(/\/devtools.*/, '/json/list'))).json()).find(t => t.type === 'page');
 const sock = new WebSocket(page.webSocketDebuggerUrl);
@@ -117,4 +121,4 @@ await scenario('switch preset (Glove80)', () => run(`const s = document.querySel
 await scenario('switch preset (back to Corne)', () => run(`const s = document.querySelector('#preset'); s.value = 'crkbd/rev1'; s.dispatchEvent(new Event('change'));`));
 
 if (out) writeFileSync(out, JSON.stringify(results, null, 2));
-sock.close(); chrome.kill();
+process.exit();
