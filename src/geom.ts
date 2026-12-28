@@ -1091,9 +1091,11 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         }
         return filled(CrossSection.hull([hf, ht]).offset(soft, 'Round', 2, Math.min(seg, 48)));
       };
-      // each cluster follows its own columns: only what a 60 mm radius cannot reach is filled, not the whole of its hull
-      const snug = (thumb: boolean) => CrossSection.union(tiles.flatMap((k, i) => !!k.thumb === thumb ? [CrossSection.hull([[...tops[i], ...bots[i]].map(([x, y]): [number, number] => [x, y])])] : [])).offset(60, 'Round', 2, 64).offset(-60, 'Round', 2, 64);
-      let Hf = filled(snug(false)), Ht = filled(snug(true)), sweepR = baseR;
+      // each cluster follows its own columns: only what a radius of `hug` cannot reach is filled. Classic and Poly hug at 60 mm; Organic lets go
+      // as Flow rises (60 mm at 2, 339 at 4, 935 at 6), and from 8 its sides are one straight sweep round the whole cluster
+      const hug = classic || facet ? 60 : 60 * (soft / 2) ** 2.5;
+      const snug = (thumb: boolean) => hug > 1500 ? CrossSection.hull([wrapped(thumb)]) : filled(CrossSection.union(tiles.flatMap((k, i) => !!k.thumb === thumb ? [CrossSection.hull([[...tops[i], ...bots[i]].map(([x, y]): [number, number] => [x, y])])] : [])).offset(hug, 'Round', 2, 64).offset(-hug, 'Round', 2, 64));
+      let Hf = snug(false), Ht = snug(true), sweepR = baseR;
       if (extras.length) {
         let o = makeO(Hf, Ht, sweepR, 24), curIn = toIn(o, 24);
         for (const fp of extras) {

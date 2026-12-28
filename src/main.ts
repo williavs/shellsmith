@@ -85,33 +85,28 @@ const boards = () => (['m2', 'm25', 'm3'] as const).flatMap(size => {
 const hardware = () => [plate(), ...boards()].filter(Boolean).join('\n') || 'No screws.';
 onBuilt.push(() => { $('#screwNote').textContent = hardware(); });                         // what the build found room for
 
-// case style: Plain (soft = 0) or Classic / Organic / Poly (soft = 2..12, default 2: the least plastic). A new keyboard starts Organic when tented or bowled; an open design keeps its style
-let styleLocked = location.hash.length >= 2, lastSoft = S.p.soft || 2;
+// case style: Plain (soft = 0) or Classic / Organic / Poly (soft = 2..12). Each style keeps its own Flow: Organic starts at 8 (a full lip and wide swept sides), Classic and Poly at 2 (the least plastic). A new keyboard starts Organic when tented or bowled; an open design keeps its style
+let styleLocked = location.hash.length >= 2, flows: Record<Params['finish'], number> = { organic: 8, classic: 2, poly: 2 };
+if (S.p.soft > 0) flows[S.p.finish] = S.p.soft;
 const caseStyle = $<HTMLSelectElement>('#caseStyle'), flowRow = $('#flowRow'), flowNum = $<HTMLInputElement>('#flowNum'), flowRange = $<HTMLInputElement>('#flowRange');
 const wantsSoft = (p: Params) => p.mode !== 'box' && (p.tent !== 0 || p.bowl !== 0 || p.dish !== 0);
 const applyStyleDefault = () => {
   if (styleLocked || parts.length || S.p.mode === 'box') return;
   if (wantsSoft(S.p)) {
-    S.p.soft = 2; S.p.finish = 'organic';
+    S.p.finish = 'organic'; S.p.soft = flows.organic;
   } else S.p.soft = 0;
 };
 caseStyle.onchange = () => {
   styleLocked = true;
   const v = caseStyle.value;
-  if (v === 'plain') {
-    if (S.p.soft > 0) lastSoft = S.p.soft;
-    S.p.soft = 0;
-  } else {
-    S.p.finish = v as Params['finish'];
-    S.p.soft = lastSoft;
-  }
+  if (v === 'plain') S.p.soft = 0;
+  else { S.p.finish = v as Params['finish']; S.p.soft = flows[S.p.finish]; }
   sync.forEach(f => f());
   if (hasSetup()) reseat(); else rebuild();
 };
 const setFlow = (v: number) => {
   styleLocked = true;
   const clamped = Math.min(12, Math.max(2, Math.round(v) || 2));
-  lastSoft = clamped;
   flowNum.value = flowRange.value = String(clamped);
   if (clamped !== S.p.soft) { S.p.soft = clamped; sync.forEach(f => f()); rebuild(); }
 };
@@ -119,10 +114,10 @@ flowRange.oninput = () => setFlow(+flowRange.value);
 flowNum.onchange = () => setFlow(+flowNum.value);
 sync.push(() => {
   const on = S.p.soft > 0;
-  if (on) lastSoft = S.p.soft;
+  if (on) flows[S.p.finish] = S.p.soft;
   caseStyle.value = on ? S.p.finish : 'plain';
   flowRow.hidden = !on;
-  flowNum.value = flowRange.value = String(on ? S.p.soft : lastSoft);
+  flowNum.value = flowRange.value = String(on ? S.p.soft : flows[S.p.finish]);
 });
 
 const preset = $<HTMLSelectElement>('#preset');
