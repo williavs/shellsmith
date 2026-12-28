@@ -2401,15 +2401,38 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // a short-plunger button whose body cavity leaves under 0.8 mm of deck roof (like a 5 mm tactile switch, whose grown body top lands on z = 0)
   // breaks cleanly through the deck top (to level + 1) instead of leaving a zero-thickness or unprintable skin
   const button = (q: Part) => q.stem !== undefined && q.matrix[10] > 0.999;
+  const keyClipBoxes = soft ? keys.map(k => {
+    const M = mul(plate, k.m), hw = (sw.hole + 2.6) / 2;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-TOP - 1, -0.05]) {
+      const [x, y, z] = pt(M, sx * hw, sy * hw, sz);
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    return { k, bb: [x0, y0, z0, x1, y1, z1] as const, solid: undefined as Manifold | undefined };
+  }) : [];
+  const clipKeepFor = (bb: { min: number[]; max: number[] }) => {
+    const hit: Manifold[] = [];
+    for (const e of keyClipBoxes) {
+      if (e.bb[3] < bb.min[0] || e.bb[0] > bb.max[0] || e.bb[4] < bb.min[1] || e.bb[1] > bb.max[1] || e.bb[5] < bb.min[2] || e.bb[2] > bb.max[2]) continue;
+      hit.push(e.solid ??= W(box(e.k, [sw.hole + 2.6, sw.hole + 2.6], -TOP - 1, -0.05)));
+    }
+    return hit.length === 0 ? none : hit.length === 1 ? hit[0] : Manifold.union(hit);
+  };
+  const keepClips = (raw: Manifold, keepCut: Manifold) => {
+    const ck = clipKeepFor(raw.boundingBox());
+    return ck.isEmpty() || raw.intersect(ck).isEmpty() ? raw : raw.subtract(ck).add(keepCut);
+  };
   const cutGrown = grownW.map((gw, i) => {
     const q = parts[i];
     if (!button(q)) {
       if (soft && q.stem === undefined) {
         const dz = Math.max(4, gw.boundingBox().max[2] + 4);
-        const down = Manifold.hull([gw, gw.translate([0, 0, -dz])]);
+        const down = keepClips(Manifold.hull([gw, gw.translate([0, 0, -dz])]), gw);
         if (!threaded(q)) return down;
         const hGrown = W(hulls[i].minkowskiSum(Manifold.cube(2 * CLEAR, true)));
-        const hDown = Manifold.hull([hGrown, hGrown.translate([0, 0, -Math.max(4, hGrown.boundingBox().max[2] + 4)])]);
+        const hDown = keepClips(Manifold.hull([hGrown, hGrown.translate([0, 0, -Math.max(4, hGrown.boundingBox().max[2] + 4)])]), hGrown);
         const rW = W(rod(q, q.mount![1] + 0.5).transform(q.matrix as never));
         return Manifold.union([down, hDown, Manifold.hull([rW, rW.translate([0, 0, -BIG])])]);
       }
@@ -2612,27 +2635,34 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       return [0.01, 12, 28, 40].some(z => [[-1, -1], [1, -1], [1, 1], [-1, 1]].some(([a, b]) => { const v = pt(M, a * w / 2, b * h / 2, z); return !within(pPolys, v[0], v[1]); }));
     });
     if (!edgeKeys.length) return { capRimHits: [] as Manifold[], capRimCuts: [] as Manifold[] };
-    const capAll = W(Manifold.union(edgeKeys.map(k => box(k, cap(k, 1), 0.01, 40))));
+    const edgeCaps = edgeKeys.map(k => {
+      const dim = cap(k, 1);
+      return { box: box(k, dim, 0.01, 40), km: mul(plate, k.m), reach: Math.hypot(dim[0], dim[1]) / 2 + 20, solid: undefined as Manifold | undefined };
+    });
+    const capAll = W(Manifold.union(edgeCaps.map(e => e.box)));
     const hits = capAll.intersect(softBody!);
     if (hits.isEmpty()) return { capRimHits: [] as Manifold[], capRimCuts: [] as Manifold[] };
-    const clipKeep = facet ? W(Manifold.union(edgeKeys.map(k => box(k, [sw.hole + 2.6, sw.hole + 2.6], -TOP - 1, -0.05)))) : none;
-    // on poly, split a lump per key (and protect clipKeep) when its vertical hull eats a switch-clip seat (e.g. R341 curved-row convex hull)
-    const out: Manifold[] = [], cuts: Manifold[] = [];
+    // split a lump per key (and protect clipKeep) when its vertical hull eats a switch-clip seat (e.g. curved-row convex hull)
+    const out: Manifold[] = [], cuts: Manifold[] = [], clipCuts: Manifold[] = [];
     for (const h of hits.decompose()) {
       if (h.volume() <= 0.01) continue;
       const hu = Manifold.hull([h, h.translate([0, 0, 25])]);
-      if (!facet || hu.intersect(clipKeep).isEmpty()) { out.push(h); cuts.push(hu); continue; }
+      const ck = clipKeepFor(hu.boundingBox());
+      if (ck.isEmpty() || hu.intersect(ck).isEmpty()) { out.push(h); cuts.push(hu); continue; }
+      out.push(h);
       const hb = h.boundingBox();
-      for (const k of edgeKeys) {
-        const km = mul(plate, k.m);
-        if (km[12] + 25 < hb.min[0] || km[12] - 25 > hb.max[0] || km[13] + 25 < hb.min[1] || km[13] - 25 > hb.max[1]) continue;
-        const sub = h.intersect(W(box(k, cap(k, 1), 0.01, 40)));
+      for (const e of edgeCaps) {
+        if (e.km[12] + e.reach < hb.min[0] || e.km[12] - e.reach > hb.max[0] || e.km[13] + e.reach < hb.min[1] || e.km[13] - e.reach > hb.max[1]) continue;
+        const sub = h.intersect(e.solid ??= W(e.box));
         if (!sub.isEmpty()) for (const sh of sub.decompose()) if (sh.volume() > 0.01) {
-          out.push(sh);
-          const shu = Manifold.hull([sh, sh.translate([0, 0, 25])]);
-          cuts.push(shu.intersect(clipKeep).isEmpty() ? shu : shu.subtract(clipKeep));
+          clipCuts.push(Manifold.hull([sh, sh.translate([0, 0, 25])]));
         }
       }
+    }
+    if (clipCuts.length) {
+      const cu = clipCuts.length === 1 ? clipCuts[0] : Manifold.union(clipCuts);
+      const ck = clipKeepFor(cu.boundingBox());
+      cuts.push(ck.isEmpty() ? cu : cu.subtract(ck));
     }
     return { capRimHits: out, capRimCuts: cuts };
   })() : { capRimHits: [] as Manifold[], capRimCuts: [] as Manifold[] };
@@ -2830,8 +2860,17 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       if (Math.abs(area) < 1e-6 || [0, 1].some(a => Math.min(...t.map(v => v[a])) > w[a] + r + 0.3 || Math.max(...t.map(v => v[a])) < w[a] - r - 0.3)) continue;
       legs.push((area > 0 ? t : [t[0], t[2], t[1]]).map(v => [v[0], v[1]]));
     }
+    const propNearCaps = soft && convex ? (() => {
+      const cb = col.boundingBox();
+      return keys.flatMap(k => {
+        const km = mul(plate, k.m), [cw, ch] = cap(k, 1), reachK = Math.hypot(cw, ch) / 2 + 30;
+        if (km[12] + reachK < cb.min[0] || km[12] - reachK > cb.max[0] || km[13] + reachK < cb.min[1] || km[13] - reachK > cb.max[1]) return [];
+        const c = W(box(k, [cw, ch], 0.01, 40)), cbb = c.boundingBox();
+        return cbb.max[0] < cb.min[0] || cbb.min[0] > cb.max[0] || cbb.max[1] < cb.min[1] || cbb.min[1] > cb.max[1] || cbb.min[2] > cb.max[2] ? [] : [c];
+      });
+    })() : [];
     const propFixed = soft
-      ? [...fixings.map(f => f.room), W(bodies), sweepUp(body.intersect(Manifold.cube([2 * r + 2, 2 * r + 2, hi + 2]).translate([w[0] - r - 1, w[1] - r - 1, -1])), hi + 2)]
+      ? [...fixings.map(f => f.room), W(bodies), sweepUp(body.intersect(Manifold.cube([2 * r + 2, 2 * r + 2, hi + 2]).translate([w[0] - r - 1, w[1] - r - 1, -1])), hi + 2), ...propNearCaps]
       : fixed;
     const taken = col.subtract(postRoom).add(col.intersect(Manifold.union([...propFixed, ...ports.map(W), ...grownW.filter((_, j) => j !== i)]))).project();
     const shadow = legs.length ? taken.add(new CrossSection(legs, 'Positive').offset(0.2, 'Round')) : taken;
