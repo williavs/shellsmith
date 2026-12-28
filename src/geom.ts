@@ -1846,16 +1846,30 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const keepSolid = [overBot, ...(extraBack.length ? [Manifold.union(extraBack).subtract(W(bodies))] : [])];
     const hollow = low.subtract(keepSolid.length === 1 ? keepSolid[0] : Manifold.union(keepSolid));
     // the pocket's rim is bevelled: a 45° wedge swept round it, split into non-self-intersecting convex chains so concave notches union cleanly in Manifold
-    const cleanPolys = (pocket!.toPolygons() as [number, number][][]).flatMap(poly => {
+    const thinPocket = (keepReflex: boolean) => (pocket!.toPolygons() as [number, number][][]).flatMap(poly => {
+      const sgn = keepReflex && poly.reduce((s, a, i) => { const b = poly[(i + 1) % poly.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) < 0 ? -1 : 1;
+      const reflex = (p0: [number, number], p1: [number, number], p2: [number, number]) =>
+        keepReflex && sgn * ((p1[0] - p0[0]) * (p2[1] - p1[1]) - (p1[1] - p0[1]) * (p2[0] - p1[0])) < 0;
       const clean: [number, number][] = [];
       for (let i = 0; i < poly.length; i++) {
-        const a = poly[i];
-        if (!clean.length || Math.hypot(a[0] - clean[clean.length - 1][0], a[1] - clean[clean.length - 1][1]) >= 0.25) clean.push(a);
+        const a = poly[i], next = poly[(i + 1) % poly.length];
+        if (!clean.length) { clean.push(a); continue; }
+        const prev = clean[clean.length - 1], d = Math.hypot(a[0] - prev[0], a[1] - prev[1]);
+        if (d >= 0.25 || (d >= 0.02 && reflex(prev, a, next))) clean.push(a);
       }
-      if (clean.length > 2 && Math.hypot(clean[0][0] - clean[clean.length - 1][0], clean[0][1] - clean[clean.length - 1][1]) < 0.25) clean.pop();
+      if (clean.length > 2) {
+        const last = clean[clean.length - 1], prev = clean[clean.length - 2], d = Math.hypot(clean[0][0] - last[0], clean[0][1] - last[1]);
+        if (d < 0.25 && (d < 0.02 || !reflex(prev, last, clean[0]))) clean.pop();
+      }
       return clean.length >= 3 ? [clean] : [];
     });
-    const cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
+    // if thinning < 0.25 mm edges drops a reflex corner and pushes cleanPocket outside roofM, re-thin preserving reflex corners so wedge never punches a deck slit outside underTop
+    let cleanPolys = thinPocket(false);
+    let cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
+    if (cleanPocket.subtract(roofM).area() > 1e-4) {
+      cleanPolys = thinPocket(true);
+      cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
+    }
     const wedge = cleanPolys.flatMap(pts => {
       const M = pts.length;
       const eNorm = (i: number): [number, number] => {

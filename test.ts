@@ -2454,4 +2454,28 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
 
   release(from);
   console.log('ok  fix130 styled review regressions: A (R171 internal fallback), B (R165 flat-face weld), C1 (R341/T56 poly clips), C2 (R084 neg-bowl seats)'); }
+{ // fix131: styled pocket rim cleanPolys preserves reflex corners so wedge never punches a deck slit outside underTop (R261)
+  const from = mark();
+  const p = settle({ ...DEFAULTS, screw: 'm3', cols: 7, rows: 4, inner: 3, thumbs: 1, splay: 1.5, tent: 11, tilt: 9, dish: 9, thumbX: 0, thumbY: -2, thumbRot: -4, thumbFan: 10, thumbDrop: 5.5, plate: 2.6, rim: 4, gap: 0.5, wall: 1.6, floor: 1.6, lip: 5, fit: 0.3, insert: 1, clips: 0, gone: [11], soft: 10 });
+  const r = build(m, p, []), sw = SWITCHES[p.sw];
+  const proj = r.solid.project();
+  const outer = new m.CrossSection((proj.toPolygons() as [number, number][][]).filter(ring =>
+    ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0) > 0
+  ), 'Positive');
+  const swU = m.CrossSection.union(r.keys.map(k =>
+    m.Manifold.cube([sw.hole + 0.5, sw.hole + 0.5, 24], true).transform(k.m as never).transform(r.plate as never).project()
+  ));
+  const stray = outer.offset(-0.5, 'Round', 2, 12).subtract(proj).subtract(swU);
+  const strayMax = stray.isEmpty() ? 0 : Math.max(...stray.decompose().map(c => c.area()));
+  assert.ok(strayMax < 0.005, `fix131 R261 stray deck slit: ${strayMax.toFixed(4)} mm²`);
+  // 3D cavity leak check (floor + switches sealed must isolate interior cavity from exterior air)
+  const floorSeal = outer.offset(0.5, 'Round', 2, 12).extrude(2).translate([0, 0, -1.85]);
+  const swPlugs = r.keys.map(k => m.Manifold.cube([sw.hole + 1, sw.hole + 1, 24], true).transform(k.m as never).transform(r.plate as never));
+  const bb = r.solid.boundingBox();
+  const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 40, bb.max[1] - bb.min[1] + 40, bb.max[2] - bb.min[2] + 40], true)
+    .translate([(bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2, (bb.min[2] + bb.max[2]) / 2]);
+  const airPos = env.subtract(m.Manifold.union([r.solid, floorSeal, ...swPlugs])).decompose().filter(c => c.volume() > 100);
+  assert.ok(airPos.length >= 2, `fix131 R261 cavity leaks to exterior (air pieces=${airPos.length})`);
+  release(from);
+  console.log('ok  fix131 styled pocket cleanPolys preserves reflex corners (R261 slit closed, cavity sealed)'); }
 console.log('all checks passed');
