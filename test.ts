@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, SWITCHES, THUMB_CTRL, tipped, type Params, type Part } from './src/geom.ts';
+import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
 import { fromLink } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
@@ -26,7 +26,7 @@ import { step as toStep } from './src/step.ts';
 import { bom, check as checkFile, csv, flat, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
 import { CLEAR, hullOf, openings } from './src/openings.ts';
-import { holders } from './src/mount.ts';
+import { CAP_PIN, FLANGE_AIR, capClear, holders } from './src/mount.ts';
 import { clipSpots } from './src/clips.ts';
 import { BUILDS, BATTERY, CHARGES } from './src/builds.ts';
 
@@ -2484,4 +2484,100 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(airPos.length >= 2, `fix131 R261 cavity leaks to exterior (air pieces=${airPos.length})`);
   release(from);
   console.log('ok  fix131 styled pocket cleanPolys preserves reflex corners (R261 slit closed, cavity sealed)'); }
+{ // bitcaps: deep on-board 'button' bits with guide tubes, 'shaft' and 'window' bits, Part.pieces, capClear
+  const from = mark();
+  const M = m.Manifold, I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const bPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    new Float32Array([x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z]))));
+  const mergePts = (ps: Float32Array[]) => { const out = new Float32Array(ps.reduce((s, p) => s + p.length, 0)); let a = 0; for (const p of ps) { out.set(p, a); a += p.length; } return out; };
+  const circ = (cx: number, cy: number, r: number, n = 24) => Array.from({ length: n }, (_, i) => [cx + r * Math.cos(2 * Math.PI * i / n), cy + r * Math.sin(2 * Math.PI * i / n)]).flat();
+  const rect = (x0: number, x1: number, y0: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y1];
+  const toSolid = (g: { pos: Float32Array; idx: Uint32Array }) => new M(new m.Mesh({ numProp: 3, vertProperties: g.pos, triVerts: g.idx }));
+  // Part.pieces keeps air over a low box free while single convex hull fills it
+  { const tall = bPts(0, 30, 0, 30, 0, 15), low = bPts(50, 70, 0, 30, 0, 4), probe = M.cube([10, 10, 4]).translate([55, 10, 5]);
+    const opP = openings(m, [{ id: 1, name: 'p', points: mergePts([tall, low]), pieces: [tall, low], matrix: I }], DEFAULTS);
+    const opS = openings(m, [{ id: 2, name: 's', points: mergePts([tall, low]), matrix: I }], DEFAULTS);
+    assert.ok(opP.grown[0].intersect(probe).volume() < 1e-3, 'pieces filled air over low box');
+    assert.ok(opS.grown[0].intersect(probe).volume() > 50, 'single hull did not fill air over low box'); }
+  // perfboard: 4 modules 32x50x15, two 6x6x4.3 tacts (button bits r=1.75, hi=4.3), pot body 9.5x11x6.5 (shaft bit d=6, 6.5..20, not in points)
+  const perfPieces = [
+    bPts(0, 32, 0, 50, 0, 15), bPts(34, 66, 0, 50, 0, 15), bPts(68, 100, 0, 50, 0, 15), bPts(102, 134, 0, 50, 0, 15),
+    bPts(22, 28, -17, -11, 0, 4.3), bPts(52, 58, -17, -11, 0, 4.3), bPts(85.25, 94.75, -19.5, -8.5, 0, 6.5), bPts(0, 134, -22, 50, 0, 1.6),
+  ];
+  const perfBits: Bit[] = [
+    { kind: 'button', plan: circ(25, -14, 1.75), lo: 0, hi: 4.3, what: 'btn A', on: true },
+    { kind: 'button', plan: circ(55, -14, 1.75), lo: 0, hi: 4.3, what: 'btn B', on: true },
+    { kind: 'shaft', plan: circ(90, -14, 3), lo: 6.5, hi: 20, on: true },
+  ];
+  const perfP = { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, wall: 2, headroom: 1 };
+  const perfPart = (): Part => ({ id: 1, name: 'perfboard', points: mergePts(perfPieces), pieces: perfPieces, bits: perfBits, matrix: I });
+  const r = box(m, perfP, [perfPart()]);
+  assert.deepEqual(r.warn, [], `perfboard warnings: ${r.warn}`);
+  assert.ok(r.caps, 'perfboard produced no caps');
+  const lumps = toSolid(r.caps).decompose();
+  assert.equal(lumps.length, 2, `expected 2 caps, got ${lumps.length}`);
+  assert.ok(Math.abs(r.height - (15 + CLEAR + 1)) < 1e-3, `H=${r.height}, lid height must follow 15 mm modules not 20 mm shaft`);
+  const outTop = r.solid.boundingBox().max[2];
+  assert.ok(20 > outTop + 1, `shaft top 20 does not stand proud of outside top ${outTop}`);
+  const partSolid = r.parts[0].hull!.transform(r.parts[0].matrix as never);
+  for (const [bx, by] of [[25, -14], [55, -14]]) {
+    const c = lumps.find(l => { const bb = l.boundingBox(); return Math.hypot((bb.min[0] + bb.max[0]) / 2 - bx, (bb.min[1] + bb.max[1]) / 2 - by) < 0.2; })!;
+    assert.ok(c, `no cap over (${bx}, ${by})`);
+    const pinVol = c.intersect(M.cube([10, 10, 0.2]).translate([bx - 5, by - 5, 4.35])).volume(), wantPin = 0.2 * Math.PI * 1.75 * 1.75;
+    assert.ok(Math.abs(pinVol - wantPin) < 0.05 * wantPin && Math.abs(c.boundingBox().min[2] - 4.3) < 0.02, `cap pin not over plunger at (${bx}, ${by})`);
+    assert.ok(Math.abs(c.boundingBox().max[2] - (outTop + 1)) < 0.02, 'cap top not outside top + 1');
+    assert.ok(c.intersect(r.solid).volume() < 1e-3 && c.intersect(partSolid).volume() < 1e-3, 'cap intersects case or part at rest');
+    assert.ok(c.translate([0, 0, FLANGE_AIR - 0.05]).intersect(r.solid).volume() < 1e-3, 'cap hits case inside FLANGE_AIR upward');
+    assert.ok(c.translate([0, 0, FLANGE_AIR + 0.2]).intersect(r.solid).volume() > 0.5 && c.translate([0, 0, 5]).intersect(r.solid).volume() > 5, 'cap leaves upward past FLANGE_AIR');
+    const plunger = M.cylinder(20, 1.75, 1.75, 48).translate([bx, by, 0]);
+    assert.ok(c.translate([0, 0, -0.5]).intersect(r.solid).volume() < 1e-3 && c.translate([0, 0, -0.5]).intersect(partSolid.subtract(plunger)).volume() < 1e-3, '0.5 mm press hits case or tact cover');
+    assert.ok(c.translate([0, 0, -0.5]).intersect(partSolid).volume() > 1, 'pressed pin misses plunger');
+    assert.ok(c.translate([0, 0, -(CAP_PIN + 0.4)]).intersect(partSolid.subtract(plunger)).volume() > 1, 'cap leaves downward past travel');
+    // guide tube & roof bore uses fit('slide', 0) = 0.3 -> rBore = 2.5 + 0.3 = 2.8, rTube = 2.8 + 1.2 = 4.0
+    assert.ok(M.cylinder(14, 2.75, 2.75, 48).translate([bx, by, 6.2]).intersect(r.solid).volume() < 1e-3, 'guide bore tighter than slide fit (2.8)');
+    assert.ok(M.cylinder(8, 2.9, 2.9, 48).translate([bx, by, 8]).intersect(r.solid).volume() > 1, 'guide bore wider than slide fit (2.8)');
+  }
+  const partWithShaft = partSolid.add(M.cylinder(13.5, 3, 3, 32).translate([90, -14, 6.5]));
+  for (let dz = 0; dz <= 24; dz += 2) assert.ok(r.solid.translate([0, 0, dz]).intersect(partWithShaft).volume() < 1e-3, `case catches on part/shaft lifting ${dz} mm`);
+  assert.ok(M.cylinder(20, 3 + CLEAR - 0.05, 3 + CLEAR - 0.05, 48).translate([90, -14, 6.5]).intersect(r.solid).volume() < 1e-3, 'shaft roof hole missing or tight');
+  assert.ok(M.cylinder(2, 3 + CLEAR + 0.4, 3 + CLEAR + 0.4, 48).translate([90, -14, r.height]).intersect(r.solid).volume() > 1, 'shaft roof hole too wide');
+  assert.ok(checkFile('perf_case.stl', stl(r.body, false)).ok && checkFile('perf_lid.stl', stl(r.bottom, false)).ok && checkFile('perf_caps.stl', stl(flat(r.caps), false)).ok, 'perfboard STLs invalid');
+  // a part without pieces (single convex hull) keeps plain hole with no cap and no warning
+  { const rNoP = box(m, perfP, [{ id: 1, name: 'singlehull', points: mergePts(perfPieces), bits: perfBits, matrix: I }]);
+    assert.ok(!rNoP.caps && rNoP.warn.length === 0, `single-hull part got cap or warn: ${rNoP.warn}`); }
+  // sliding lid sees 'shaft' bit and refuses caps
+  { const rs = box(m, { ...perfP, lid: 'slide' }, [perfPart()]);
+    assert.ok(rs.warn.some(w => /stands up through the sliding lid/.test(w)) && !rs.caps && rs.warn.some(w => /btn A.*sliding lid/.test(w)), `slide lid shaft/cap: ${rs.warn}`); }
+  // 'window' rect bit: cut straight up (grown 0.4), never capped
+  { const rw = box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [{ id: 1, name: 'win', points: bPts(-25, 25, -15, 15, 0, 10), matrix: I, bits: [{ kind: 'window', plan: rect(-10, 10, -5, 5), lo: 2, hi: 2.5, on: true }] }]);
+    assert.ok(!rw.caps && rw.warn.length === 0, `window bit capped or warned: ${rw.warn}`);
+    assert.ok(M.cube([20 + 2 * CLEAR - 0.1, 9, 20], true).translate([0, 0, rw.height + 1]).intersect(rw.solid).volume() < 1e-3 && M.cube([19, 10 + 2 * CLEAR - 0.1, 20], true).translate([0, 0, rw.height + 1]).intersect(rw.solid).volume() < 1e-3, 'window cut blocked');
+    assert.ok(M.cube([20 + 2 * CLEAR + 1, 10 + 2 * CLEAR + 1, 2], true).translate([0, 0, rw.height + 1]).intersect(rw.solid).volume() > 5, 'window cut too wide'); }
+  // crowded variants: no cap, plain hole stays, warning names button and blocker (own piece, other part, another opening, another cap)
+  { const cp = [...perfPieces]; cp[4] = bPts(22, 28, -6, 0, 0, 4.3);
+    const rc = box(m, perfP, [{ id: 1, name: 'perfboard', points: mergePts(cp), pieces: cp, bits: [{ kind: 'button', plan: circ(25, -3, 1.75), lo: 0, hi: 4.3, what: 'btn A', on: true }, perfBits[1], perfBits[2]], matrix: I }]);
+    assert.ok(rc.caps && toSolid(rc.caps).decompose().length === 1 && rc.warn.some(w => /btn A/.test(w) && /piece 0 of Perfboard/.test(w)), `own-piece blocker: ${rc.warn}`);
+    assert.ok(M.cylinder(20, 1.75, 1.75, 32).translate([25, -3, 4.3]).intersect(rc.solid).volume() < 1e-3, 'crowded button lost plain hole');
+    const ro = box(m, perfP, [{ id: 1, name: 'btnboard', points: bPts(0, 30, 0, 30, 0, 4.3), pieces: [bPts(0, 30, 0, 30, 0, 4.3)], matrix: I, bits: [{ kind: 'button', plan: circ(15, 15, 1.75), lo: 0, hi: 4.3, what: 'reset', on: true }] }, { id: 2, name: 'tall tower', points: bPts(18.5, 28, 10, 20, 0, 15), matrix: I }]);
+    assert.ok(!ro.caps && ro.warn.some(w => /reset/.test(w) && /Tall tower/.test(w)), `other-part blocker: ${ro.warn}`);
+    const rOpen = box(m, perfP, [{ id: 1, name: 'board', points: bPts(0, 40, 0, 40, 0, 15), pieces: [bPts(0, 40, 0, 10, 0, 15), bPts(0, 40, 10, 40, 0, 4.3)], matrix: I, bits: [{ kind: 'button', plan: circ(20, 25, 1.75), lo: 0, hi: 4.3, what: 'sw1', on: true }, { kind: 'window', plan: rect(24, 30, 22, 28), lo: 4.3, hi: 5, on: true }] }]);
+    assert.ok(!rOpen.caps && rOpen.warn.some(w => /sw1/.test(w) && /another opening/.test(w)), `opening blocker: ${rOpen.warn}`);
+    const rCap = box(m, perfP, [{ id: 1, name: 'board', points: bPts(0, 40, 0, 40, 0, 15), pieces: [bPts(0, 40, 0, 10, 0, 15), bPts(0, 40, 10, 40, 0, 4.3)], matrix: I, bits: [{ kind: 'button', plan: circ(16, 25, 1.75), lo: 0, hi: 4.3, what: 'left', on: true }, { kind: 'button', plan: circ(23.5, 25, 1.75), lo: 0, hi: 4.3, what: 'right', on: true }] }]);
+    assert.ok(rCap.caps && toSolid(rCap.caps).decompose().length === 1 && rCap.warn.some(w => /right/.test(w) && /another cap/.test(w)), `cap blocker: ${rCap.warn}`); }
+  // shallow button (top within w*w/64): no cap, no warning
+  { const rSh = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', headroom: 0, wall: 1.6 }, [{ id: 1, name: 'shallow', points: bPts(-20, 20, -20, 20, 0, 10), pieces: [bPts(-20, 20, -20, 20, 0, 10)], matrix: I, bits: [{ kind: 'button', plan: rect(-6, 6, -6, 6), lo: 0, hi: 10, on: true }] }]);
+    assert.ok(!rSh.caps && rSh.warn.length === 0, `shallow button: caps=${!!rSh.caps} warn=${rSh.warn}`); }
+  // capClear keeps octagonal wire-room cutout clear of tube and flange (and grows with tol when rTube > df/2)
+  { const rc = capClear(3.5, 0), wedges: Float32Array[] = [];
+    assert.ok(Math.abs(rc - (4.55 + Math.SQRT2 * CLEAR)) < 1e-6 && Math.abs(capClear(3.5, 0.2) - (4.95 + Math.SQRT2 * CLEAR)) < 1e-6, `capClear values: ${rc}, ${capClear(3.5, 0.2)}`);
+    for (let k = 0; k < 8; k++) {
+      const a0 = k * Math.PI / 4, a1 = (k + 1) * Math.PI / 4, rIn = rc / Math.cos(Math.PI / 8), pts: number[] = [];
+      for (const z of [4.3, 14]) for (const [a, rad] of [[a0, rIn], [a1, rIn], [a1, 20], [a0, 20]]) pts.push(20 + rad * Math.cos(a), 25 + rad * Math.sin(a), z);
+      wedges.push(new Float32Array(pts));
+    }
+    const wp = [bPts(0, 40, 0, 10, 0, 15), bPts(0, 40, 10, 40, 0, 4.3), ...wedges];
+    const rw = box(m, perfP, [{ id: 1, name: 'wired', points: mergePts(wp), pieces: wp, matrix: I, bits: [{ kind: 'button', plan: circ(20, 25, 1.75), lo: 0, hi: 4.3, what: 'ok', on: true }] }]);
+    assert.ok(rw.caps && rw.warn.length === 0, `capClear cutout failed: ${rw.warn}`); }
+  release(from);
+  console.log('ok  bitcaps: perfboard caps + guide tubes + shaft + window + pieces + crowded blockers + shallow + capClear'); }
 console.log('all checks passed');

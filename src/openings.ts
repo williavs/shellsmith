@@ -13,11 +13,12 @@ export const WINDOWS = [-1, -9, -10];
 /** Does this opening go out of the part's top face (so a part flipped face down opens through the bottom plate)? A hole, a window, a grill. */
 export const faceUp = (port = 0) => port > 0 || port <= -4 && port >= -6 || WINDOWS.includes(port);
 
-/** A part's convex pieces in its own frame: its hull, or for a knob two, its body and the stem stood on it, so a top closes round the stem. */
+const ptsOf = (p: Float32Array) => Array.from({ length: p.length / 3 }, (_, i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]] as V3);
+/** A part's convex pieces in its own frame: its pieces (when given), its hull, or for a knob two, its body and the stem stood on it, so a top closes round the stem. */
 export const piecesOf = (m: ManifoldToplevel, q: Part) => {
-  const pts = Array.from({ length: q.points.length / 3 }, (_, i) => [q.points[i * 3], q.points[i * 3 + 1], q.points[i * 3 + 2]] as V3), z = q.stem;
-  if (z === undefined) return [m.Manifold.hull(pts)];
-  const stem = pts.filter(v => v[2] > z + 0.1);
+  const z = q.stem;
+  if (z === undefined) return q.pieces?.length ? q.pieces.map(p => m.Manifold.hull(ptsOf(p))) : [m.Manifold.hull(ptsOf(q.points))];
+  const pts = ptsOf(q.points), stem = pts.filter(v => v[2] > z + 0.1);
   return [m.Manifold.hull(pts.filter(v => v[2] <= z)), m.Manifold.hull([...stem, ...stem.map(v => [v[0], v[1], z - 0.1] as V3)])];
 };
 /** A part's hull in its own frame (its pieces as one), made once. */
@@ -94,7 +95,7 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
   // a hole the size of its thread, not of the whole part, so there is wall for the nut to clamp
   // grown piece by piece: minkowski of a union is the union of each piece's, and manifold takes ~0.8 s over a knob's non-convex
   // body + stem where it takes ~5 ms over each convex piece
-  const grow = (q: Part, h: Manifold) => q.stem === undefined ? h.minkowskiSum(Manifold.cube(2 * CLEAR, true)) : Manifold.union(piecesOf(m, q).map(c => c.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true))));
+  const grow = (q: Part, h: Manifold) => q.stem === undefined && !q.pieces?.length ? h.minkowskiSum(Manifold.cube(2 * CLEAR, true)) : Manifold.union(piecesOf(m, q).map(c => c.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true))));
   const grown = hulls.map((h, i) => threaded(parts[i]) && back(parts[i], parts[i].mount![1]) || grow(parts[i], h));
   const upH = soft ? BIG : 60;
   const port = (q: Part) => {
@@ -175,8 +176,16 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     const cs = poly(bit.plan);
     if (cs.isEmpty()) return none;
     if (bit.kind === 'sound') { const g = grill(cs, -4); return g.isEmpty() ? none : g.extrude(upH).translate([0, 0, bit.down ? bit.hi - upH : bit.lo]); }
-    return cs.offset(0.4, 'Round').extrude(upH).translate([0, 0, bit.lo]);
+    const h = bit.kind === 'shaft' ? Math.max(upH, bit.hi - bit.lo + 10) : upH;
+    return cs.offset(CLEAR, 'Round').extrude(h).translate([0, 0, bit.lo]);
   };
+  const shafts = parts.map(q => {
+    const ss = (q.bits ?? []).filter(b => b.on !== false && b.kind === 'shaft' && b.hi > b.lo).flatMap(b => {
+      const cs = poly(b.plan);
+      return cs.isEmpty() ? [] : [cs.extrude(b.hi - b.lo).translate([0, 0, b.lo]).transform(q.matrix as never)];
+    });
+    return ss.length ? Manifold.union(ss) : undefined;
+  });
   const opens: Opening[] = [];
   for (const q of parts) {
     if (q.port) opens.push({ part: q, solid: port(q).transform(q.matrix as never), code: q.port, up: faceUp(q.port) });
@@ -191,5 +200,5 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
   // such a part counts as ending a wall's thickness short ("shy"); the end that then stands in the wall is its "nose"
   // (a panel-mount part stands SKIN of wall in front of its shoulder instead, its thread out past that for the nut)
   const shy = parts.map((q, i) => backSides(q) || grown[i]);
-  return { hulls, grown, ports, opens, shy, rod, threaded, none, tall };
+  return { hulls, grown, ports, opens, shy, shafts, rod, threaded, none, tall };
 }

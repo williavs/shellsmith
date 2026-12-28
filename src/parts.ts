@@ -85,7 +85,7 @@ async function addStep(name: string, reading: Promise<Read>, opt: Spot = {}) {
 // (3692: 6.3 thread, 4 long, on an 8 mm body; Adafruit_CAD_Parts, sliced 2026-12-01)
 const MOUNTS: Record<string, number[]> = { '3692 TRS Jack': [6.3, 4] };
 const WALLS: Record<number, string> = { [-2]: 'end A', [-3]: 'end B', [-7]: 'side A', [-8]: 'side B' };
-const BITS: Record<Bit['kind'], [string, string]> = { socket: ['Socket', 'Sockets'], button: ['Button', 'Buttons'], switch: ['Switch', 'Switches'], light: ['Light', 'Lights'], mic: ['Mic', 'Mics'], sensor: ['Sensor', 'Sensors'], sound: ['Sound', 'Sounds'], card: ['Card', 'Cards'] };
+const BITS: Record<Bit['kind'], [string, string]> = { socket: ['Socket', 'Sockets'], button: ['Button', 'Buttons'], switch: ['Switch', 'Switches'], light: ['Light', 'Lights'], mic: ['Mic', 'Mics'], sensor: ['Sensor', 'Sensors'], sound: ['Sound', 'Sounds'], card: ['Card', 'Cards'], window: ['Window', 'Windows'], shaft: ['Shaft', 'Shafts'] };
 
 const headerUI = new WeakMap<Placed, { hdr: number[]; sync: () => void }>();
 

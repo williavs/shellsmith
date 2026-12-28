@@ -3,10 +3,10 @@
 // or a wall. How it closes is the lid: a bottom plate held by screws, snapped in or pressed in, or a lid that slides into grooves along
 // the top. Every clearance between two printed parts comes from fit.ts. Pure, like geom.ts.
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
-import { label, mesh, type Params, type Part } from './geom.ts';
+import { label, mesh, type Bit, type Params, type Part } from './geom.ts';
 import { fit } from './fit.ts';
 import { CLEAR, hullOf, openings, piecesOf } from './openings.ts';
-import { CAP_PIN, FLANGE, FLANGE_AIR, GAP, RIM, bounds, ceiling, hang, hangs, holders, standoffs, type Cap } from './mount.ts';
+import { CAP_PIN, FLANGE, FLANGE_AIR, GAP, RIM, bitCapDims, bounds, ceiling, hang, hangs, holders, standoffs, type Cap } from './mount.ts';
 import { clip, clipSpots } from './clips.ts';
 import { SCREWS, into, screw, screwSpots } from './screws.ts';
 import { seat } from './seats.ts';
@@ -29,6 +29,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const f = fit('snug', p.tol), over = slide ? fit('slide', p.tol) + LID : p.wall, roof = (slide ? Math.min(fit('slide', p.tol), CLEAR) : CLEAR) - GAP, fClear = CLEAR + f, rRim = fClear + RIM.wide, capH = FLANGE + FLANGE_AIR + CAP_PIN;
   const lipH = slide ? 0 : p.lid === 'press' ? Math.max(p.lip, 4) : p.lid === 'snap' ? Math.max(p.lip, 4.5) : p.lip;
   const tooDeep = (name: string, under: number, w: number) => `${label(name)} ends ${under.toFixed(1)} mm under the top, too deep for a finger in a ${w.toFixed(1)} mm hole. Use a taller one, put a cap on it, or make the wall thinner.`;
+  const blocked = (name: string, under: number, w: number, by: string) => `${label(name)} ends ${under.toFixed(1)} mm under the top, too deep for a finger in a ${w.toFixed(1)} mm hole (cap blocked by ${by}).`;
   const capped = new Map<number, Cap>();
   given.forEach((q, i) => {
     if (q.stem === undefined || !hangs(q)) return;
@@ -46,13 +47,44 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     if (df < d + 2 * f + 0.6) { warn.push(tooDeep(q.name, under, w)); return; }
     capped.set(i, { d, df, px, py, cx: q.matrix[0] * px + q.matrix[4] * py + q.matrix[12], cy: q.matrix[1] * px + q.matrix[5] * py + q.matrix[13], tip, w, under });
   });
+  type BitCap = { partIdx: number; bit: Bit; name: string; d: number; df: number; rBore: number; rTube: number; rRoom: number; cx: number; cy: number; zTip: number; zFlangeBot: number; zTubeBot: number; w: number; under: number };
+  // a part without pieces is one convex hull and does not say whether there is air over its button; only multi-piece parts get bit caps or bit-cap warnings
+  const canCapBits = (q: Part) => !hangs(q) && q.matrix[10] > 0.999 && !!q.pieces?.length;
+  const hasBtnBits = given.some(q => canCapBits(q) && (q.bits ?? []).some(b => b.on !== false && b.kind === 'button' && !b.wall && !b.down));
+  const droppedBits = new Set<Bit>();
+  const findBitCaps = (H: number): BitCap[] => {
+    if (!hasBtnBits) return [];
+    const out: BitCap[] = [];
+    given.forEach((q, partIdx) => {
+      if (!canCapBits(q)) return;
+      for (const bit of q.bits ?? []) {
+        if (bit.on === false || bit.kind !== 'button' || bit.wall !== undefined || bit.down || droppedBits.has(bit) || bit.plan.length < 6) continue;
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let k = 0; k + 1 < bit.plan.length; k += 2) { x0 = Math.min(x0, bit.plan[k]); x1 = Math.max(x1, bit.plan[k]); y0 = Math.min(y0, bit.plan[k + 1]); y1 = Math.max(y1, bit.plan[k + 1]); }
+        const w = Math.min(x1 - x0, y1 - y0);
+        if (!Number.isFinite(w) || w <= 0) continue;
+        const px = (x0 + x1) / 2, py = (y0 + y1) / 2;
+        const cx = q.matrix[0] * px + q.matrix[4] * py + q.matrix[12], cy = q.matrix[1] * px + q.matrix[5] * py + q.matrix[13];
+        const zTip = q.matrix[2] * px + q.matrix[6] * py + q.matrix[10] * bit.hi + q.matrix[14], under = H + over - zTip;
+        if (under <= w * w / 64) continue;
+        const name = bit.what ? `${label(q.name)} (${bit.what})` : `${label(q.name)} button`;
+        if (slide) { droppedBits.add(bit); warn.push(blocked(name, under, w, 'the sliding lid')); continue; }
+        const { d, df, rBore, rTube, rRoom } = bitCapDims(w, p.tol), zFlangeBot = zTip + CAP_PIN, zTubeBot = zFlangeBot + FLANGE + FLANGE_AIR;
+        if (zTubeBot > H + 1e-6 || df < 2 * rBore + 0.6) { droppedBits.add(bit); warn.push(blocked(name, under, w, 'the roof')); continue; }
+        out.push({ partIdx, bit, name, d, df, rBore, rTube, rRoom, cx, cy, zTip, zFlangeBot, zTubeBot, w, under });
+      }
+    });
+    return out;
+  };
+  let bitCaps = hasBtnBits ? findBitCaps(given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2]) : [];
   // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
   const plan = () => {
     const H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2], parts = hang(m, given, H, capped, H + roof);
     const op = openings(m, parts, { ...p, soft: 0 });                                         // a box has no case style: a Flow left from a styled keyboard stays out
-    const flanges = [...capped.values()].map(c => CS.circle(c.df / 2 + fClear, 48).translate([c.cx, c.cy]));
+    const flanges = [...[...capped.values()].map(c => CS.circle(c.df / 2 + fClear, 48).translate([c.cx, c.cy])), ...bitCaps.map(c => CS.circle(c.rRoom, 48).translate([c.cx, c.cy]))];
+    const shaftFoot = op.shafts.flatMap(s => s ? [s.minkowskiSum(M.cube(2 * CLEAR, true)).project()] : []);
     // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
-    const need = parts.length ? CS.union([...op.shy.map(g => g.project()), ...flanges]) : CS.square(EMPTY.slice(0, 2) as [number, number], true);
+    const need = parts.length ? CS.union([...op.shy.map(g => g.project()), ...flanges, ...shaftFoot]) : CS.square(EMPTY.slice(0, 2) as [number, number], true);
     const b = need.bounds(), r = Math.max(0.5, p.radius - p.wall);
     // hugging: closed wider until the parts make one outline (then their hull), so two parts apart still get one case
     const hug = () => [6, 10, 16, 24, 40].map(c => need.offset(c, 'Round').offset(-c, 'Round')).find(c => c.decompose().length === 1) ?? need.hull();
@@ -61,7 +93,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     const round = (slide || p.shape === 'box' ? rect(b) : hug().offset(-r, 'Round').offset(r, 'Round')).add(need);
     // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
     // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
-    const low = CS.union([...op.grown.map(g => g.project()), ...flanges, ...dead.map(at => CS.circle(0.1, 8).translate(at))]), s = SCREWS[p.screw];
+    const low = CS.union([...op.grown.map(g => g.project()), ...flanges, ...shaftFoot, ...dead.map(at => CS.circle(0.1, 8).translate(at))]), s = SCREWS[p.screw];
     const place = (round: CrossSection) => {
       // a box's corners: where its wall line comes nearest each corner of its bounds, so the boss sits in the rounded corner
       const line = (round.offset(-into(s, p.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = round.bounds();
@@ -80,11 +112,12 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   };
   let cur = plan();
   for (;;) {
-    if (!capped.size) break;
-    const { H, parts, ring } = cur, lipSolid = !slide && lipH > 0 ? ring.extrude(lipH) : cur.none;
-    // what a flange must keep off: every part, and a hanging part's rim on the ceiling, drawn as mount.ts draws it (square to the part, mitred)
-    const hs = parts.map(q => {
-      const solid = M.union(piecesOf(m, q).map(g => g.transform(q.matrix as never).minkowskiSum(M.cube(2 * CLEAR, true))));
+    if (!capped.size && !bitCaps.length) break;
+    const { H, parts, ring, opens, shafts } = cur, lipSolid = !slide && lipH > 0 ? ring.extrude(lipH) : cur.none;
+    // what a flange must keep off: every part (respecting pre-set q.hull and q.pieces, plus any 'shaft' bit), and a hanging part's rim on the ceiling, drawn as mount.ts draws it (square to the part, mitred)
+    const hs = parts.map((q, j) => {
+      const base = cur.threaded(q) ? M.union(piecesOf(m, q).map(g => g.transform(q.matrix as never).minkowskiSum(M.cube(2 * CLEAR, true)))) : cur.grown[j];
+      const solid = shafts[j] ? base.add(shafts[j]!.minkowskiSum(M.cube(2 * CLEAR, true))) : base;
       if (!hangs(q)) return solid;
       const b = q.stem !== undefined && q.under !== undefined ? bounds(q.points, q.under) : hullOf(m, q).boundingBox();
       const rim = CS.square([b.max[0] - b.min[0] + 2 * rRim, b.max[1] - b.min[1] + 2 * rRim], true).translate([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]).extrude(capH).transform(q.matrix as never);
@@ -104,12 +137,60 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
         warn.push(tooDeep(given[i].name, c.under, c.w));
       } else taken.push({ fRoom, collar });
     }
+    if (bitCaps.length) {
+      const activeBits = new Set(bitCaps.map(c => c.bit));
+      const otherOpens = opens.filter(o => (!o.up || !capped.has(parts.indexOf(o.part))) && (!o.bit || !activeBits.has(o.bit)));
+      const ownPieces = new Map<number, Manifold[]>();
+      const pieceSolids = (idx: number) => {
+        let list = ownPieces.get(idx);
+        if (!list) {
+          const q = parts[idx];
+          list = q.stem === undefined && q.pieces?.length ? piecesOf(m, q).map(g => g.transform(q.matrix as never).minkowskiSum(M.cube(2 * CLEAR, true))) : [];
+          ownPieces.set(idx, list);
+        }
+        return list;
+      };
+      const bitTaken: { solid: Manifold; guard: Manifold }[] = [], nextBitCaps: BitCap[] = [];
+      for (const c of bitCaps) {
+        const fRoom = M.cylinder(c.zTubeBot - c.zFlangeBot, c.df / 2 + fClear, c.df / 2 + fClear, 48).translate([c.cx, c.cy, c.zFlangeBot]);
+        const fPress = M.cylinder(c.zTubeBot - (c.zFlangeBot - 0.8), c.df / 2 + fClear, c.df / 2 + fClear, 48).translate([c.cx, c.cy, c.zFlangeBot - 0.8]);
+        const hasTube = H - c.zTubeBot > 1e-6;
+        const tubeRoom = hasTube ? M.cylinder(H - c.zTubeBot, c.rTube + fClear, c.rTube + fClear, 48).translate([c.cx, c.cy, c.zTubeBot]) : undefined;
+        const guard = tubeRoom ? fRoom.add(tubeRoom) : fRoom, guardOther = tubeRoom ? fPress.add(tubeRoom) : fPress;
+        const openGuard = guard.add(M.cylinder(over + 1, c.rTube + fClear, c.rTube + fClear, 48).translate([c.cx, c.cy, H - 0.5]));
+        const fLip = M.cylinder(H - (c.zFlangeBot - 0.8), c.rRoom, c.rRoom, 48).translate([c.cx, c.cy, c.zFlangeBot - 0.8]);
+        const fSolid = M.cylinder(FLANGE, c.df / 2, c.df / 2, 48).translate([c.cx, c.cy, c.zFlangeBot]);
+        const solid = hasTube ? fSolid.add(M.cylinder(H - c.zTubeBot, c.rTube, c.rTube, 48).translate([c.cx, c.cy, c.zTubeBot])) : fSolid;
+        let by = '';
+        if (lipSolid.intersect(fLip).volume() > 1e-3) by = 'the bottom plate lip';
+        if (!by) {
+          for (let j = 0; j < hs.length; j++) {
+            if (hs[j].intersect(j === c.partIdx ? guard : guardOther).volume() <= 1e-3) continue;
+            if (j === c.partIdx) {
+              const pi = pieceSolids(j).findIndex(g => g.intersect(guard).volume() > 1e-3);
+              by = pi >= 0 ? `piece ${pi} of ${label(parts[j].name)}` : shafts[j] && shafts[j]!.minkowskiSum(M.cube(2 * CLEAR, true)).intersect(guard).volume() > 1e-3 ? `a shaft of ${label(parts[j].name)}` : label(parts[j].name);
+            } else by = label(parts[j].name);
+            break;
+          }
+        }
+        if (!by && otherOpens.some(o => o.solid.intersect(openGuard).volume() > 1e-3)) by = 'another opening';
+        if (!by && (taken.some(t => t.collar.intersect(guard).volume() > 1e-3 || t.fRoom.intersect(solid).volume() > 1e-3) || bitTaken.some(t => t.solid.intersect(guard).volume() > 1e-3 || t.guard.intersect(solid).volume() > 1e-3))) by = 'another cap';
+        if (by) { droppedBits.add(c.bit); dropped = true; warn.push(blocked(c.name, c.under, c.w, by)); }
+        else { bitTaken.push({ solid, guard }); nextBitCaps.push(c); }
+      }
+      bitCaps = nextBitCaps;
+    }
     if (!dropped) break;
+    if (hasBtnBits) bitCaps = findBitCaps(given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2]);
     cur = plan();
   }
-  const { H, parts, hulls, grown, opens, shy, rod, threaded, none, tall, low, spots, inner, mouth, ring } = cur;
-  const capHoles = [...capped.values()].map(c => M.cylinder(over + 3, c.d / 2 + fit('snug', p.tol), c.d / 2 + fit('snug', p.tol), 48).translate([c.cx, c.cy, H - 0.5]));
-  const ports = [...opens.filter(o => !o.up || !capped.has(parts.indexOf(o.part))).map(o => o.solid), ...capHoles];
+  const { H, parts, hulls, grown, opens, shy, shafts, rod, threaded, none, tall, low, spots, inner, mouth, ring } = cur;
+  const bitSet = new Set(bitCaps.map(c => c.bit));
+  const capHoles = [
+    ...[...capped.values()].map(c => M.cylinder(over + 3, c.d / 2 + fit('snug', p.tol), c.d / 2 + fit('snug', p.tol), 48).translate([c.cx, c.cy, H - 0.5])),
+    ...bitCaps.map(c => M.cylinder(H + over + 2.5 - (c.zTubeBot - 0.5), c.rBore, c.rBore, 48).translate([c.cx, c.cy, c.zTubeBot - 0.5])),
+  ];
+  const ports = [...opens.filter(o => (!o.up || !capped.has(parts.indexOf(o.part))) && (!o.bit || !bitSet.has(o.bit))).map(o => o.solid), ...capHoles];
   const outer = inner.offset(p.wall, 'Round');
   if (spots.length < p.screws && p.lid === 'screws') warn.push(`Only ${spots.length} of ${p.screws} screws found room.`);
   if (slide && p.shape !== 'box') warn.push('A sliding lid needs straight walls: the case is a rounded box.');
@@ -157,11 +238,13 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     // the wall under a socket, less the socket and its opening: only what stands on the floor. aloft is found on the full plan, and a piece
     // held up there by its edge alone floats once the plan is drawn in by the fit (a 397 mm³ block over the RAK19003's end)
     if (noses.length) plate = plate.add(M.union(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([cut, aloft])).decompose().filter(l => l.boundingBox().min[2] < 0.01)));
-    plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...opens.filter(o => o.up).map(o => o.solid)]));
+    plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...opens.filter(o => o.up && (!o.bit || !bitSet.has(o.bit))).map(o => o.solid)]));
     fixed.push(...fixings.map(f => f.room), tall(ring.offset(0.6)));
     rimOff.push(...fixings.map(f => f.room), ring.offset(0.6).extrude(lipH + 0.6));
     lid = plate;
   }
+  const tubes = bitCaps.flatMap(c => H - c.zTubeBot > 0.01 ? [M.cylinder(H + 0.5 - c.zTubeBot, c.rTube, c.rTube, 48).translate([c.cx, c.cy, c.zTubeBot])] : []);
+  if (tubes.length) fixed.push(...tubes);
   // the hanging parts' holders: rims round them on the ceiling, pillars up from the floor (mount.ts)
   // a board with mounting holes stands on standoffs through them, screwed down; it needs no seat and no pillars (mount.ts)
   const room = tall(inner.offset(-0.6, 'Round')).translate([0, 0, -200]), held = standoffs(m, parts, hulls, p.floor, room, M.union([none, ...fixings.map(f => f.room)]));   // a standoff may join the plate's lip: both are the plate
@@ -169,7 +252,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const innerRoom = tall(inner).translate([0, 0, -200]), rimRoom = !slide && capped.size ? tall(inner.offset(0.5, 'Round')).translate([0, 0, -200]).intersect(body.add(innerRoom)) : innerRoom;
   const hold = holders(m, parts, H, p.tol, !slide, innerRoom, M.union([none, ...fixed]), held.held, capped, rimRoom, M.union([none, ...rimOff]), M.union([none, ...fixings.map(f => f.room), ...ports]));
   warn.push(...hold.warn);
-  body = body.add(M.union([none, ...hold.rims]));
+  body = body.add(M.union([none, ...hold.rims, ...tubes]));
   // a display's window dressed in the top face: a recess round it for a clear pane, or a 45 degree bevel. ponytail: for a part facing up only
   const top = slide ? H + 2 * fit('slide', p.tol) + LID : H + p.wall;
   const dress = M.union([none, ...opens.flatMap(o => {
@@ -181,7 +264,10 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   body = body.subtract(M.union([none, ...grown, ...ports, ...(slide ? [] : [dress])]));
   if (slide) {
     // a lid that slides cannot pass a part standing up into it (hanging bodies already sit at least GAP under the lid and no higher than in a shell, so anything hitting it is a stem or plunger)
-    parts.forEach((q, i) => { if (hulls[i].intersect(lid).volume() > 0.01) warn.push(`${label(q.name)} stands up through the sliding lid, which cannot slide past it: use a lid that lifts off, or a part that ends under the lid.`); });
+    parts.forEach((q, i) => {
+      const solid = shafts[i] ? hulls[i].add(shafts[i]!) : hulls[i];
+      if (solid.intersect(lid).volume() > 0.01) warn.push(`${label(q.name)} stands up through the sliding lid, which cannot slide past it: use a lid that lifts off, or a part that ends under the lid.`);
+    });
   }
   if (slide) lid = lid.subtract(dress);
   if (slide) lid = lid.subtract(M.union([none, ...ports]));                   // a display or a grill opens through the lid
@@ -210,13 +296,23 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   };
   const apart = body.decompose().sort((a, c) => c.volume() - a.volume()).slice(1), loose = fixings.filter(f => apart.some(l => l.intersect(f.boss).volume() > 0.01)).map(f => f.at as [number, number]);
   body = one(body, 'case'); lid = one(lid, slide ? 'lid' : 'bottom plate');
-  parts.forEach((q, i) => { if (hulls[i].boundingBox().min[2] < -0.01) warn.push(`${label(q.name)} is below the floor.`); });
+  parts.forEach((q, i) => {
+    const solid = shafts[i] ? hulls[i].add(shafts[i]!) : hulls[i];
+    if (solid.boundingBox().min[2] < -0.01) warn.push(`${label(q.name)} is below the floor.`);
+  });
   const bb = body.boundingBox(), I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  const caps = capped.size ? mesh(M.union([...capped.values()].map(c => M.union([
-    M.cylinder(FLANGE, c.df / 2, c.df / 2, 48),
-    M.cylinder(over + 1 + FLANGE + FLANGE_AIR, c.d / 2, c.d / 2, 48),
-    M.cylinder(CAP_PIN + 0.2, c.w / 2, c.w / 2, 48).translate([0, 0, -CAP_PIN]),
-  ]).translate([c.cx, c.cy, H - FLANGE - FLANGE_AIR])))) : undefined;
+  const caps = capped.size || bitCaps.length ? mesh(M.union([
+    ...[...capped.values()].map(c => M.union([
+      M.cylinder(FLANGE, c.df / 2, c.df / 2, 48),
+      M.cylinder(over + 1 + FLANGE + FLANGE_AIR, c.d / 2, c.d / 2, 48),
+      M.cylinder(CAP_PIN + 0.2, c.w / 2, c.w / 2, 48).translate([0, 0, -CAP_PIN]),
+    ]).translate([c.cx, c.cy, H - FLANGE - FLANGE_AIR])),
+    ...bitCaps.map(c => M.union([
+      M.cylinder(FLANGE, c.df / 2, c.df / 2, 48),
+      M.cylinder(H + over + 1 - c.zFlangeBot, c.d / 2, c.d / 2, 48),
+      M.cylinder(CAP_PIN + 0.2, c.w / 2, c.w / 2, 48).translate([0, 0, -CAP_PIN]),
+    ]).translate([c.cx, c.cy, c.zFlangeBot])),
+  ])) : undefined;
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
   return { loose, body: mesh(body), bottom: mesh(lid), ...(caps && { caps }), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
 }

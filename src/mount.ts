@@ -15,6 +15,14 @@ const UNDER = 1;
 export const RIM = { wide: 1.2, deep: 1.5 }, PILLAR = 1.6, GAP = 0.1, FLANGE = 1, FLANGE_AIR = 0.3, CAP_PIN = 0.6;   // rim; pillar radius; air a holder leaves; button cap flange, air and pin
 export type Cap = { d: number; df: number; px: number; py: number; cx: number; cy: number; tip: number; w: number; under: number };
 
+/** Dimensions of a printed cap and its guide tube for a deep standing button bit of plan width `w` and printer error `tol`. */
+export function bitCapDims(w: number, tol: number) {
+  const f = fit('snug', tol), d = Math.max(3, w + 1.5), df = d + 3, rBore = d / 2 + fit('slide', tol), rTube = rBore + RIM.wide;
+  return { d, df, rBore, rTube, rRoom: Math.max(df / 2, rTube) + CLEAR + f };
+}
+/** Radius round a standing button bit's centre that raw parts or wire-room pieces must keep clear so their grown solid clears the cap's guide tube and flange. */
+export const capClear = (w: number, tol = 0) => bitCapDims(w, tol).rRoom + Math.SQRT2 * CLEAR;
+
 /** The box of its points at or over z (its own frame): a button's body, without the legs under it */
 export function bounds(p: Float32Array, z: number) {
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
