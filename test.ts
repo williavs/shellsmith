@@ -70,6 +70,34 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
       -10.31231689453125, -14.9002103805542, 3.200000047683716, -16.112228393554688, 14.999937057495117, -2.309802293777466, 14.88779067993164, 15.000062942504883, -0.5000004768371582]) }]);
   assert.deepEqual(r.warn, []);   // the plate keeps its biggest piece whatever happens: the warning is what says it split
   console.log('ok  the wall under a socket on the plate stands on the floor: one bottom plate'); }
+// a panel-mount jack's tab on the bottom plate stays inside the case outline on all four sides: its nose plan includes the thread rod past the wall (needed to cut the case), which once stood 2.65 mm outside in mid-air
+{ const ring = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const fill = (s: { project(): ReturnType<typeof m.CrossSection.square> }) => new m.CrossSection((s.project().toPolygons() as [number, number][][]).filter(pg => pg.reduce((a, v, i) => a + v[0] * pg[(i + 1) % pg.length][1] - pg[(i + 1) % pg.length][0] * v[1], 0) > 0), 'Positive');
+  const jackPts = () => new Float32Array([...ring(4.6, -13.8), ...ring(4.6, 9.8), ...ring(3.15, 9.8), ...ring(3.15, 13.8)]);
+  for (const [side, c, s] of [['+y', 1, 0], ['+x', 0, -1], ['-y', -1, 0], ['-x', 0, 1]] as const) {
+    const r = box(m, { ...DEFAULTS, mode: 'box', lid: 'snap', screws: 4 }, [{ id: 1, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: jackPts(), matrix: [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1] }]);
+    const past = r.base.subtract(fill(r.solid).extrude(200).translate([0, 0, -100])).volume();
+    assert.ok(past < 0.01, `side ${side}: bottom plate stands ${past.toFixed(2)} mm³ past the case outline`);
+  }
+  console.log('ok  a panel-mount jack\'s bottom plate tab stays inside the case outline on all four sides');
+  // a block inside the wall that hangs on the part outside it: the plate stays whole (cutting regardless lost 146.37 mm³ of it)
+  const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const bridge = box(m, { ...DEFAULTS, mode: 'box', lid: 'press', shape: 'box', tol: -0.2, wall: 2.4, screws: 4, lip: 2 }, [
+    { id: 1, name: 'upper_usb', port: -2, matrix: I, points: new Float32Array([...cube(-12, 12, -20, 11.4, 6.0, 7.6), ...cube(4, 10, 10.8, 11.4, 7.6, 10.4)]) },
+    { id: 2, name: 'low_left', port: 0, matrix: I, points: new Float32Array(cube(-12.5, -2.1, -20, 10.6, 0, 2.0)), bits: [{ kind: 'socket', plan: [-10, 6, -4, 6, -4, 10.6, -10, 10.6], lo: 0, hi: 1.5, wall: -2, past: 3.2, on: true }] },
+    { id: 3, name: 'mid_div', port: 0, matrix: I, points: new Float32Array(cube(-1.5, 1.5, -20, 10.6, 0, 5.5)), bits: [{ kind: 'socket', plan: [-1, 6, 1, 6, 1, 10.6, -1, 10.6], lo: 0, hi: 1.5, wall: -2, past: 3.2, on: true }] },
+  ]);
+  assert.deepEqual(bridge.warn, [], `bridged nose lump warned: ${bridge.warn.join('; ')}`);   // a lost block says '2 pieces'
+  // a 217 mm tall box: the plate's tab under a socket at the top keeps its full height (a cut that ended at z = 200 took 208.85 mm³ of wall)
+  const high = box(m, { ...DEFAULTS, mode: 'box', lid: 'press', shape: 'box', screws: 4, wall: 2.4, floor: 2, headroom: 2 }, [
+    { id: 1, name: 'board', matrix: I, points: new Float32Array(cube(-15, 15, -15, 12, 0, 200)) }, { id: 2, name: 'usb', port: -2, matrix: I, points: new Float32Array(cube(-8, 8, -10, 14.5, 206, 212)) }]);
+  assert.ok(high.base.boundingBox().max[2] > 204, `the tab under a high socket ends at ${high.base.boundingBox().max[2].toFixed(2)}`);
+  // a jack over a hole in the floor that leaves no plate inside the wall: it builds, as it did before the plate was cut at the wall
+  const y = (r: number, at: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), at, 6 + r * Math.sin(i * Math.PI / 12)]).flat();
+  assert.ok(box(m, { ...DEFAULTS, mode: 'box', lid: 'press', shape: 'box', screws: 0, clips: 0, cradle: 0, lip: 0, wall: 1.6, floor: 1.2 }, [
+    { id: 1, name: 'jack', port: -2, mount: [6, 22], matrix: I, points: new Float32Array([...y(4, -6), ...y(4, 6), ...y(3, 6), ...y(3, 28)]) },
+    { id: 2, name: 'vent', port: 32, matrix: [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, -1, 15, 1], points: new Float32Array(cube(-3, 3, -3, 3, 0, 4)) }]).base.volume() > 0);
+  console.log('ok  a nose lump bridged outside the wall keeps its inside wall material and stays one plate'); }
 // three sockets side by side on one wall (an RS-232 level shifter's): the wall under the middle one is cut away on both sides, and a screw boss standing there
 // was left on a sill of its own, a second piece. The case keeps its screws off any spot a cut would leave apart
 { const r = box(m, { ...DEFAULTS, mode: 'box' }, [{ id: 1, name: 'three sockets', port: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -16.604, 10.176, 1],
