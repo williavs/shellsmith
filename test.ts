@@ -2386,4 +2386,72 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
 
   release(from);
   console.log('ok  fix128 styled thin-wall regressions: G1 nut bulkhead (clamping/plug/lift/wall), G2 oblique USB-C port flare'); }
+{ // fix130: styled review regressions (A: internal nutBulkhead falls back where it strips the wall, B: general zero-area face weld in mesh(), C1: poly switch-plate clips, C2: cradle seats clear keycaps on neg bowls)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const ringZ = (r: number, z: number, n = 24) => Array.from({ length: n }, (_, i) => [r * Math.cos(i * 2 * Math.PI / n), r * Math.sin(i * 2 * Math.PI / n), z]).flat();
+  const trsPts = new Float32Array([...ringP(4.6, -13.8), ...ringP(4.6, 9.8), ...ringP(3.15, 13.8)]);
+  const boxK = (k: { m: number[] }, wide: [number, number], lo: number, hi: number) =>
+    m.Manifold.cube([...wide, hi - lo], true).translate([0, 0, (lo + hi) / 2]).transform(k.m as never);
+
+  // A: R171 (fitted Organic s7 bowl -22): the internal bulkhead's nut cut strips the outer wall there (8121 mm3 of base on 9c7ffe4), so it must fall back to the older form
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, screw: 'm3', cols: 7, rows: 2, inner: 1, thumbs: 2, thumbRows: 2, splay: 1.5, tent: 21, tilt: 11, bowl: -22, thumbX: 0.5, thumbY: -2.5, thumbRot: 12, thumbFan: 9, thumbDrop: 2.5, plate: 2.2, rim: 7, gap: 0.75, wall: 3.6, floor: 3.4, lip: 1.5, fit: 0.4, screws: 5, clips: 6, soft: 7 });
+    const encPts = new Float32Array([...boxPts(-7.5, 7.5, -6.1, 6.1, -10.15, -1.55), ...boxPts(-3, 3, -3, 3, -1.55, 10.15)]);
+    const parts: Part[] = [
+      { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array(boxPts(-17.09, 17.09, -8.89, 8.89, -2.38, 2.38)), matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -25.155, -3.4115, -18.3914, 1] },
+      { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -40.575, 2.675, -13, 1] },
+      { id: 3, name: 'Rotary encoder', port: 0, stem: -1.55, points: encPts, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -58.375, 14.7501, -1.15, 1] },
+    ];
+    const r = build(m, p, parts);
+    const near = m.Manifold.cube([26, 36, 76], true).translate([-42, 17, 34]);
+    const nearVol = r.base.intersect(near).volume();
+    assert.ok(nearVol > 37000, `A: R171 bulkhead stripped by internal=true (nearVol=${nearVol.toFixed(0)} mm³)`);
+    release(f); }
+
+  // B: R165 (fitted Organic s9 rim 10 gone [9]) general zero-area face weld away from 0 in mesh()
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, sw: 'choc', screw: 'm25', cols: 5, rows: 4, inner: 3, thumbs: 4, thumbRows: 2, splay: 4.5, tent: 18, tilt: -5, dish: 2, thumbX: 0.5, thumbY: -3.5, thumbRot: 2, thumbFan: 13, thumbDrop: 1.5, plate: 2.2, rim: 10, gap: 1.25, wall: 1.8, floor: 1.4, lip: 2.5, fit: 0.45, screws: 6, insert: 1, gone: [9], soft: 9 });
+    const qBtn: Part = { id: 1, name: 'Tactile', port: 0, stem: 1.1, points: new Float32Array([...boxPts(-3.58586, 3.58586, -3, 3, -6.5, 1.1), ...ringZ(1.75, 1.0), ...ringZ(1.75, 6.5)]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -43.8811, 48.4186, -3.8, 1] };
+    const r = build(m, p, [qBtn]);
+    const c = checkFile('case', stl(r.body, false));
+    assert.deepEqual(c.issues.filter(i => !i.includes('does not fit')), [], `B: R165 zero-area face escaped mesh(): ${c.issues.join('; ')}`);
+    release(f); }
+
+  // C1: Poly switch plates stay intact on curved/bowled boards (R341 neg bowl + 805 slide switch, T56 positive bowl draculad)
+  { const f = mark();
+    const pR = settle({ ...DEFAULTS, finish: 'poly', sw: 'mx', screw: 'm3', preset: 'ergodox_ez/base', tent: 23, tilt: -6, bowl: -11, dish: -5, plate: 3.4, rim: 6.5, gap: 2.5, wall: 3.6, floor: 3, lip: 0.5, fit: 0.35, screws: 2, clips: 4, rest: 20, restDrop: 5.5, hinge: 1, soft: 8 });
+    const qSw: Part = { id: 1, name: '805 slide switch', port: -8, points: new Float32Array(boxPts(-5.85, 5.85, -4, 4, -2, 2)), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 37.7817, 147.9515, -33.8658, 1] };
+    const rR = build(m, pR, [qSw]), swR = SWITCHES[pR.sw];
+    for (let ki = 0; ki < rR.keys.length; ki++) {
+      const ring = boxK(rR.keys[ki], [swR.hole + 2, swR.hole + 2], -swR.lip + 0.15, -0.15).subtract(boxK(rR.keys[ki], [swR.hole + 0.2, swR.hole + 0.2], -swR.lip, 0)).transform(rR.plate as never);
+      const fill = ring.intersect(rR.solid).volume() / ring.volume();
+      assert.ok(fill >= 0.9, `C1: R341 key[${ki}] clip lip eaten (fill=${fill.toFixed(3)})`);
+    }
+    const pT = settle({ ...DEFAULTS, finish: 'poly', preset: 'draculad', splay: 10, tent: 20, bowl: 14, dish: 6, rim: 1, wall: 1.6, lip: 5, screws: 8, rest: 40, soft: 9 });
+    const rT = build(m, pT, []), swT = SWITCHES[pT.sw];
+    for (let ki = 0; ki < rT.keys.length; ki++) {
+      const ring = boxK(rT.keys[ki], [swT.hole + 2, swT.hole + 2], -swT.lip + 0.15, -0.15).subtract(boxK(rT.keys[ki], [swT.hole + 0.2, swT.hole + 0.2], -swT.lip, 0)).transform(rT.plate as never);
+      const fill = ring.intersect(rT.solid).volume() / ring.volume();
+      assert.ok(fill >= 0.9, `C1: T56 key[${ki}] clip lip eaten (fill=${fill.toFixed(3)})`);
+    }
+    release(f); }
+
+  // C2: Cradle seats clear overBot & keycaps on negative bowls (R084 lotus58 Organic s9)
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, sw: 'choc', screw: 'm3', preset: 'zmk/lotus58', tent: 19, tilt: 4, bowl: -13, dish: -6, plate: 3.2, rim: 4.5, gap: 3.25, floor: 2.6, lip: 1, fit: 0.45, screws: 6, insert: 1, clips: 6, soft: 9 });
+    const parts: Part[] = [
+      { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array(boxPts(-17.09, 17.09, -8.89, 8.89, -2.38, 2.38)), matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -19.9961, 81.2783, -6.585, 1] },
+      { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -38.0936, 91.1843, -8.2, 1] },
+    ];
+    const r = build(m, p, parts), sw = SWITCHES[p.sw];
+    const capAll = m.Manifold.union(r.keys.map(k => boxK(k, [sw.keycap[0] + 0.4, sw.keycap[1] + 0.4], 0.25, 35))).transform(r.plate as never);
+    const hit = capAll.intersect(r.base).volume();
+    assert.ok(hit < 0.1, `C2: R084 cradle seat hits keycap (${hit.toFixed(2)} mm³)`);
+    release(f); }
+
+  release(from);
+  console.log('ok  fix130 styled review regressions: A (R171 internal fallback), B (R165 flat-face weld), C1 (R341/T56 poly clips), C2 (R084 neg-bowl seats)'); }
 console.log('all checks passed');

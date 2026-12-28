@@ -938,6 +938,27 @@ export const mesh = (s: Manifold): Mesh => {
     const snapped = best.mesh.pos.map(c => Math.abs(c) < 1e-6 ? 0 : c);
     take(evalCand(cleanF32(snapped, best.mesh.idx, -1), true, lastCleanSep));
   }
+  if (best.flat) {
+    const welded = best.mesh.pos.slice(), idx = best.mesh.idx;
+    let moved = false;
+    for (let t = 0; t < idx.length; t += 3) {
+      const ia = idx[t], ib = idx[t + 1], ic = idx[t + 2];
+      const ax = welded[ia * 3], ay = welded[ia * 3 + 1], az = welded[ia * 3 + 2];
+      const bx = welded[ib * 3], by = welded[ib * 3 + 1], bz = welded[ib * 3 + 2];
+      const cx = welded[ic * 3], cy = welded[ic * 3 + 1], cz = welded[ic * 3 + 2];
+      const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
+      if (Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) >= 1e-9) continue;
+      const dAB = ux * ux + uy * uy + uz * uz;
+      const dBC = (cx - bx) ** 2 + (cy - by) ** 2 + (cz - bz) ** 2;
+      const dCA = vx * vx + vy * vy + vz * vz;
+      const [u, v, d2] = dAB <= dBC && dAB <= dCA ? [ia, ib, dAB] : dBC <= dCA ? [ib, ic, dBC] : [ic, ia, dCA];
+      if (d2 > 0 && d2 < 1e-6) {
+        welded[v * 3] = welded[u * 3]; welded[v * 3 + 1] = welded[u * 3 + 1]; welded[v * 3 + 2] = welded[u * 3 + 2];
+        moved = true;
+      }
+    }
+    if (moved) take(evalCand(cleanF32(welded, idx, -1), true, lastCleanSep));
+  }
   return done(best.mesh);
 };
 
@@ -1218,6 +1239,23 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // poly: the same top as flat triangles, read off a coarse grid laid a little high so it still clears every key
   const PG = 17, gridZ = new Map<string, number>(), gz = (i: number, j: number) => { const k = `${i},${j}`; let v = gridZ.get(k); if (v === undefined) gridZ.set(k, v = smoothTop(i * PG, j * PG) + 0.6); return v; };
   const topAt = !facet ? (x: number, y: number) => smoothTop(x, y) : (x: number, y: number) => { const i = Math.floor(x / PG), j = Math.floor(y / PG), u = x / PG - i, v = y / PG - j; return u > v ? gz(i, j) + u * (gz(i + 1, j) - gz(i, j)) + v * (gz(i + 1, j + 1) - gz(i + 1, j)) : gz(i, j) + v * (gz(i, j + 1) - gz(i, j)) + u * (gz(i + 1, j + 1) - gz(i, j + 1)); };
+  const liftPolyKeys = () => {
+    if (!facet) return;
+    const hw = (sw.hole + 2.4) / 2;
+    for (const k of keys) {
+      const M = mul(plate, k.m);
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const [x, y, z] = pt(M, sx * hw, sy * hw, 0);
+        if (topAt(x, y) >= z - 0.5) continue;
+        const i = Math.floor(x / PG), j = Math.floor(y / PG);
+        for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+          const gk = `${i + di},${j + dj}`;
+          gridZ.set(gk, Math.max(gz(i + di, j + dj), z + 0.25));
+        }
+      }
+    }
+  };
+  liftPolyKeys();
   // the bottom plate's screws: bosses against the wall, wherever nothing hangs within their height of the floor
   // (switches and openings only count where they hang that low; a part counts at any height, since the case has to lift off over it).
   // Where a boss found room only outside the outline (a flat case), the outline grows an ear round it
@@ -1545,6 +1583,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         return z + add;
       };
       gridZ.clear();
+      liftPolyKeys();
       if (facet) {
         // poly: ensure the 17 mm coarse grid corners surrounding each bump stay >= needZ so faceted triangles never dip below the part/port roof
         for (const [x, y, needZ] of cellNeed.values()) {
@@ -2169,100 +2208,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       const rem = footW.subtract(safeCav).subtract(farNutProj);
       return rem.subtract(rem.offset(-0.45, 'Miter', 2).offset(0.45, 'Miter', 2)).intersect(farNutProj.offset(1.5, 'Round')).area() > 2.0;
     })();
-    const internal = !wallSafe.isEmpty() && !farNutGrazes
+    const internalCand = !wallSafe.isEmpty() && !farNutGrazes
       && nutZoneProj.subtract(wallSafe).area() < 0.01
       && clampCore.subtract(wallSafe).area() < 0.01
       && !fwSafe.isEmpty() && clampCore.intersect(fwSafe).area() >= 0.75 * clampCore.area();
-    let vLoFW = -halfW, vHiFW = halfW;
-    let frontWall: Manifold;
-    if (internal) {
-      const fwLim = !lowEndNotches.length && clampCore.subtract(ribLim).area() < 0.01 ? ribLim : fwSafe;
-      frontWall = trimNut(uvBox(uLoFW, uHi, vLoFW, vHiFW, archTop - p.fit)).intersect(tall(fwLim).translate([0, 0, -1]));
-    } else {
-      // keep frontWall from shaving a parallel side wall below p.wall: pull wing in (keeping >= cr+2.1 so width >= 15.4) or claim the thin sliver
-      const wRing = footW.subtract(safeCav), minHalfW = Math.max(cr + 2.1, vIn + 1.4), wt = p.wall - 0.15;
-      const sliverAt = (v0: number, v1: number, side: number) => {
-        const cut2 = uvRect(uLoFW, uOutMax + 2, v0, v1).offset(p.fit, 'Round', 2, 12);
-        const band = uvRect(uLoFW - 1, uOutMax + 3, side < 0 ? v0 - p.wall - 2 : v1, side < 0 ? v0 : v1 + p.wall + 2);
-        const rem = wRing.subtract(cut2);
-        return rem.subtract(rem.offset(-wt / 2, 'Round').offset(wt / 2, 'Round')).intersect(band).area();
-      };
-      if (sliverAt(vLoFW, vHiFW, -1) > 1.5) {
-        let best = vLoFW, bestA = sliverAt(vLoFW, vHiFW, -1);
-        for (const cand of [-minHalfW, -(halfW + p.wall + 1.5)]) {
-          const a = sliverAt(cand, vHiFW, -1);
-          if (a < bestA - 0.5) { best = cand; bestA = a; }
-        }
-        vLoFW = best;
-      }
-      if (sliverAt(vLoFW, vHiFW, 1) > 1.5) {
-        let best = vHiFW, bestA = sliverAt(vLoFW, vHiFW, 1);
-        for (const cand of [minHalfW, halfW + p.wall + 1.5]) {
-          const a = sliverAt(vLoFW, cand, 1);
-          if (a < bestA - 0.5) { best = cand; bestA = a; }
-        }
-        vHiFW = best;
-      }
-      let fw2D = uvRect(uLoFW, uOutMax + 2, vLoFW, vHiFW);
-      // on curved organic walls, if a side face of frontWall exits an angled outer wall at an acute (< 70 deg) angle,
-      // flare that exit perpendicular to the outer wall so body has a >= 90 deg corner instead of a < 0.8 mm knife-edge wedge
-      if (!facet && tuck > 0) {
-        const zMid = Math.max(1, Math.min(archTop - 1, shW[2] + 2));
-        const midSl = softOuterRef!.slice(zMid);
-        const midRing = (midSl.isEmpty() ? outerW : midSl).subtract(safeCav);
-        const midPolys = (midSl.isEmpty() ? outerW : midSl).toPolygons() as [number, number][][];
-        const fixPolys = fixRooms.isEmpty() ? null : fixRooms.project();
-        const thin09 = (ring: CrossSection, c2: CrossSection, bnd: CrossSection) => {
-          const rem = ring.subtract(c2);
-          return rem.subtract(rem.offset(-0.48, 'Miter', 2).offset(0.48, 'Miter', 2)).intersect(bnd).area();
-        };
-        for (const side of [-1, 1] as const) {
-          const vSide = side < 0 ? vLoFW : vHiFW;
-          const ox = shW[0] + vSide * vx, oy = shW[1] + vSide * vy;
-          let bestU = Infinity, nxOut = 0, nyOut = 0;
-          for (const poly of midPolys) {
-            for (let i = 0; i < poly.length; i++) {
-              const a = poly[i], b = poly[(i + 1) % poly.length];
-              const ex = b[0] - a[0], ey = b[1] - a[1], el = Math.hypot(ex, ey);
-              if (el < 1e-6) continue;
-              const det = ux * ey - uy * ex;
-              if (Math.abs(det) < 1e-6) continue;
-              const rx = a[0] - ox, ry = a[1] - oy;
-              const t = (rx * ey - ry * ex) / det, s = (rx * uy - ry * ux) / det;
-              if (s >= -1e-4 && s <= 1 + 1e-4 && t >= uLoFW && t <= uOutMax + 2 && t < bestU) {
-                bestU = t; nxOut = ey / el; nyOut = -ex / el;
-              }
-            }
-          }
-          const dotS = nxOut * (side * vx) + nyOut * (side * vy);
-          if (Number.isFinite(bestU) && bestU < keep + p.wall + tuck + 2 && dotS > 0.45 && nxOut * ux + nyOut * uy > 0.3) {
-            const uSt = Math.max(uLoFW, bestU - p.wall - tuck - 1);
-            const p0: [number, number] = [shW[0] + uSt * ux + vSide * vx, shW[1] + uSt * uy + vSide * vy];
-            const lenOut = p.wall + tuck + 6;
-            const p1: [number, number] = [p0[0] + nxOut * lenOut, p0[1] + nyOut * lenOut];
-            const p2: [number, number] = [shW[0] + (uOutMax + 2) * ux + vSide * vx, shW[1] + (uOutMax + 2) * uy + vSide * vy];
-            const area2 = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
-            if (Math.abs(area2) > 0.5) {
-              const tri = new CrossSection([area2 > 0 ? [p0, p1, p2] : [p0, p2, p1]], 'Positive');
-              const hitFix = fixPolys && tri.intersect(fixPolys).area() > 0.05;
-              const hitKey = tri.intersect(roofM).area() > 0.05;
-              if (!hitFix && !hitKey) {
-                const cand = fw2D.add(tri);
-                const bnd = tri.offset(p.wall + 2, 'Round');
-                const mBefore = thin09(midRing, fw2D.offset(p.fit, 'Round', 2, 12), bnd);
-                const mAfter = thin09(midRing, cand.offset(p.fit, 'Round', 2, 12), bnd);
-                const wBefore = thin09(wRing, fw2D.offset(p.fit, 'Round', 2, 12), bnd);
-                const wAfter = thin09(wRing, cand.offset(p.fit, 'Round', 2, 12), bnd);
-                if (mAfter < mBefore - 0.05 && wAfter <= wBefore + 0.05 && tri.intersect(footW).area() > 0.1) {
-                  fw2D = cand;
-                }
-              }
-            }
-          }
-        }
-      }
-      frontWall = fw2D.extrude(Math.max(0.5, archTop - p.fit) + 0.05).translate([0, 0, -0.05]);
-    }
     const ribTopZ = Math.min(archTop - p.fit, shW[2] + (b.max[2] - b.min[2]) / 2 + CLEAR);
     const ribs: Manifold[] = [
       uvBox(uLo, uHi, -halfW, -vIn, ribTopZ),
@@ -2271,46 +2220,168 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const underH = shW[2] - (b.max[2] - b.min[2]) / 2 - CLEAR;
     if (underH > 2) ribs.push(uvBox(uLo, uHi, -ribT / 2, ribT / 2, underH));
     const ribsClip = trimNut(Manifold.union(ribs)).intersect(tall(ribLim).translate([0, 0, -1]));
-    const rawBulk = Manifold.union([frontWall, ribsClip]);
-    const rbb = rawBulk.boundingBox();
-    const minTopR = Math.min(topAt(rbb.min[0], rbb.min[1]), topAt(rbb.max[0], rbb.min[1]), topAt(rbb.max[0], rbb.max[1]), topAt(rbb.min[0], rbb.max[1]));
-    const nearRoof = !internal && (archTop + 2.0 + roll >= minTopR || facet && tuck > 0);
-    let bulk: Manifold, bulkProjCut: Manifold;
-    if (nearRoof) {
-      const rBox = Manifold.cube([rbb.max[0] - rbb.min[0] + 6, rbb.max[1] - rbb.min[1] + 6, rbb.max[2] + 10]).translate([rbb.min[0] - 3, rbb.min[1] - 3, -2]);
-      const localClip = nutClip!.intersect(rBox);
-      const localLow = localClip.trimByPlane([0, 0, -1], -Math.max(1, Math.min(shW[2], minTopR - roll - 1.8)));
-      const roofKeep = (d: number) => localClip.translate([0, 0, -d]).add(localLow);
-      bulk = rawBulk.intersect(localClip).intersect(roofKeep(1.5 + p.fit));
-      if (softBelowDeck) bulk = bulk.intersect(softBelowDeck.translate([0, 0, -p.fit]));
-      bulk = bulk.subtract(overBot);
-      if (!fixRooms.isEmpty()) bulk = bulk.subtract(fixRooms);
-      if (bulk.isEmpty()) return [];
-      const bbb = bulk.boundingBox();
-      const rawCut = bulk.project().offset(p.fit, 'Round', 2, 16).extrude(bbb.max[2] + p.fit + 2).translate([0, 0, -2]);
-      const bulkDown = Manifold.hull([bulk, bulk.translate([0, 0, -bbb.max[2] - 2])]).translate([0, 0, p.fit]);
-      if (tuck > 0) {
-        bulkProjCut = rawCut.intersect(roofKeep(1.5).add(bulkDown));
+    const buildBulk = (useInternal: boolean) => {
+      let vLoFW = -halfW, vHiFW = halfW;
+      let frontWall: Manifold;
+      if (useInternal) {
+        const fwLim = !lowEndNotches.length && clampCore.subtract(ribLim).area() < 0.01 ? ribLim : fwSafe;
+        frontWall = trimNut(uvBox(uLoFW, uHi, vLoFW, vHiFW, archTop - p.fit)).intersect(tall(fwLim).translate([0, 0, -1]));
       } else {
-        // straight vertical wall (tuck === 0): only on the +u outer roll rim (u >= 0), let bulkProjCut break cleanly out under the deck so roofKeep's shifted roll never leaves a < 0.8 mm outer skin
-        const rollRim = tall(outerW.offset(2).subtract(outerW.offset(-(roll + 0.5), 'Round', 2, 16))).translate([0, 0, -2]).trimByPlane([ux, uy, 0], shW[0] * ux + shW[1] * uy);
-        const rimCap = softBelowDeck ? softBelowDeck.intersect(rollRim) : rollRim;
-        bulkProjCut = rawCut.intersect(roofKeep(1.5).add(bulkDown).add(rimCap));
+        // keep frontWall from shaving a parallel side wall below p.wall: pull wing in (keeping >= cr+2.1 so width >= 15.4) or claim the thin sliver
+        const wRing = footW.subtract(safeCav), minHalfW = Math.max(cr + 2.1, vIn + 1.4), wt = p.wall - 0.15;
+        const sliverAt = (v0: number, v1: number, side: number) => {
+          const cut2 = uvRect(uLoFW, uOutMax + 2, v0, v1).offset(p.fit, 'Round', 2, 12);
+          const band = uvRect(uLoFW - 1, uOutMax + 3, side < 0 ? v0 - p.wall - 2 : v1, side < 0 ? v0 : v1 + p.wall + 2);
+          const rem = wRing.subtract(cut2);
+          return rem.subtract(rem.offset(-wt / 2, 'Round').offset(wt / 2, 'Round')).intersect(band).area();
+        };
+        if (sliverAt(vLoFW, vHiFW, -1) > 1.5) {
+          let best = vLoFW, bestA = sliverAt(vLoFW, vHiFW, -1);
+          for (const cand of [-minHalfW, -(halfW + p.wall + 1.5)]) {
+            const a = sliverAt(cand, vHiFW, -1);
+            if (a < bestA - 0.5) { best = cand; bestA = a; }
+          }
+          vLoFW = best;
+        }
+        if (sliverAt(vLoFW, vHiFW, 1) > 1.5) {
+          let best = vHiFW, bestA = sliverAt(vLoFW, vHiFW, 1);
+          for (const cand of [minHalfW, halfW + p.wall + 1.5]) {
+            const a = sliverAt(vLoFW, cand, 1);
+            if (a < bestA - 0.5) { best = cand; bestA = a; }
+          }
+          vHiFW = best;
+        }
+        let fw2D = uvRect(uLoFW, uOutMax + 2, vLoFW, vHiFW);
+        // on curved organic walls, if a side face of frontWall exits an angled outer wall at an acute (< 70 deg) angle,
+        // flare that exit perpendicular to the outer wall so body has a >= 90 deg corner instead of a < 0.8 mm knife-edge wedge
+        if (!facet && tuck > 0) {
+          const zMid = Math.max(1, Math.min(archTop - 1, shW[2] + 2));
+          const midSl = softOuterRef!.slice(zMid);
+          const midRing = (midSl.isEmpty() ? outerW : midSl).subtract(safeCav);
+          const midPolys = (midSl.isEmpty() ? outerW : midSl).toPolygons() as [number, number][][];
+          const fixPolys = fixRooms.isEmpty() ? null : fixRooms.project();
+          const thin09 = (ring: CrossSection, c2: CrossSection, bnd: CrossSection) => {
+            const rem = ring.subtract(c2);
+            return rem.subtract(rem.offset(-0.48, 'Miter', 2).offset(0.48, 'Miter', 2)).intersect(bnd).area();
+          };
+          for (const side of [-1, 1] as const) {
+            const vSide = side < 0 ? vLoFW : vHiFW;
+            const ox = shW[0] + vSide * vx, oy = shW[1] + vSide * vy;
+            let bestU = Infinity, nxOut = 0, nyOut = 0;
+            for (const poly of midPolys) {
+              for (let i = 0; i < poly.length; i++) {
+                const a = poly[i], b = poly[(i + 1) % poly.length];
+                const ex = b[0] - a[0], ey = b[1] - a[1], el = Math.hypot(ex, ey);
+                if (el < 1e-6) continue;
+                const det = ux * ey - uy * ex;
+                if (Math.abs(det) < 1e-6) continue;
+                const rx = a[0] - ox, ry = a[1] - oy;
+                const t = (rx * ey - ry * ex) / det, s = (rx * uy - ry * ux) / det;
+                if (s >= -1e-4 && s <= 1 + 1e-4 && t >= uLoFW && t <= uOutMax + 2 && t < bestU) {
+                  bestU = t; nxOut = ey / el; nyOut = -ex / el;
+                }
+              }
+            }
+            const dotS = nxOut * (side * vx) + nyOut * (side * vy);
+            if (Number.isFinite(bestU) && bestU < keep + p.wall + tuck + 2 && dotS > 0.45 && nxOut * ux + nyOut * uy > 0.3) {
+              const uSt = Math.max(uLoFW, bestU - p.wall - tuck - 1);
+              const p0: [number, number] = [shW[0] + uSt * ux + vSide * vx, shW[1] + uSt * uy + vSide * vy];
+              const lenOut = p.wall + tuck + 6;
+              const p1: [number, number] = [p0[0] + nxOut * lenOut, p0[1] + nyOut * lenOut];
+              const p2: [number, number] = [shW[0] + (uOutMax + 2) * ux + vSide * vx, shW[1] + (uOutMax + 2) * uy + vSide * vy];
+              const area2 = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+              if (Math.abs(area2) > 0.5) {
+                const tri = new CrossSection([area2 > 0 ? [p0, p1, p2] : [p0, p2, p1]], 'Positive');
+                const hitFix = fixPolys && tri.intersect(fixPolys).area() > 0.05;
+                const hitKey = tri.intersect(roofM).area() > 0.05;
+                if (!hitFix && !hitKey) {
+                  const cand = fw2D.add(tri);
+                  const bnd = tri.offset(p.wall + 2, 'Round');
+                  const mBefore = thin09(midRing, fw2D.offset(p.fit, 'Round', 2, 12), bnd);
+                  const mAfter = thin09(midRing, cand.offset(p.fit, 'Round', 2, 12), bnd);
+                  const wBefore = thin09(wRing, fw2D.offset(p.fit, 'Round', 2, 12), bnd);
+                  const wAfter = thin09(wRing, cand.offset(p.fit, 'Round', 2, 12), bnd);
+                  if (mAfter < mBefore - 0.05 && wAfter <= wBefore + 0.05 && tri.intersect(footW).area() > 0.1) {
+                    fw2D = cand;
+                  }
+                }
+              }
+            }
+          }
+        }
+        frontWall = fw2D.extrude(Math.max(0.5, archTop - p.fit) + 0.05).translate([0, 0, -0.05]);
       }
-    } else {
-      bulk = rawBulk.intersect(nutClip!);
-      if (softBelowDeck) bulk = bulk.intersect(softBelowDeck.translate([0, 0, -p.fit]));
-      bulk = bulk.subtract(overBot);
-      if (!fixRooms.isEmpty()) bulk = bulk.subtract(fixRooms);
-      if (bulk.isEmpty()) return [];
-      const bbb = bulk.boundingBox();
-      bulkProjCut = bulk.project().offset(p.fit, 'Round', 2, 16).extrude(bbb.max[2] + p.fit + 2).translate([0, 0, -2]);
+      const rawBulk = Manifold.union([frontWall, ribsClip]);
+      const rbb = rawBulk.boundingBox();
+      const minTopR = Math.min(topAt(rbb.min[0], rbb.min[1]), topAt(rbb.max[0], rbb.min[1]), topAt(rbb.max[0], rbb.max[1]), topAt(rbb.min[0], rbb.max[1]));
+      const nearRoof = !useInternal && (archTop + 2.0 + roll >= minTopR || facet && tuck > 0);
+      let bulk: Manifold, bulkProjCut: Manifold;
+      if (nearRoof) {
+        const rBox = Manifold.cube([rbb.max[0] - rbb.min[0] + 6, rbb.max[1] - rbb.min[1] + 6, rbb.max[2] + 10]).translate([rbb.min[0] - 3, rbb.min[1] - 3, -2]);
+        const localClip = nutClip!.intersect(rBox);
+        const localLow = localClip.trimByPlane([0, 0, -1], -Math.max(1, Math.min(shW[2], minTopR - roll - 1.8)));
+        const roofKeep = (d: number) => localClip.translate([0, 0, -d]).add(localLow);
+        bulk = rawBulk.intersect(localClip).intersect(roofKeep(1.5 + p.fit));
+        if (softBelowDeck) bulk = bulk.intersect(softBelowDeck.translate([0, 0, -p.fit]));
+        bulk = bulk.subtract(overBot);
+        if (!fixRooms.isEmpty()) bulk = bulk.subtract(fixRooms);
+        if (bulk.isEmpty()) return null;
+        const bbb = bulk.boundingBox();
+        const rawCut = bulk.project().offset(p.fit, 'Round', 2, 16).extrude(bbb.max[2] + p.fit + 2).translate([0, 0, -2]);
+        const bulkDown = Manifold.hull([bulk, bulk.translate([0, 0, -bbb.max[2] - 2])]).translate([0, 0, p.fit]);
+        if (tuck > 0 || internalCand) {
+          bulkProjCut = rawCut.intersect(roofKeep(1.5).add(bulkDown));
+        } else {
+          // straight vertical wall (tuck === 0): only on the +u outer roll rim (u >= 0), let bulkProjCut break cleanly out under the deck so roofKeep's shifted roll never leaves a < 0.8 mm outer skin
+          const rollRim = tall(outerW.offset(2).subtract(outerW.offset(-(roll + 0.5), 'Round', 2, 16))).translate([0, 0, -2]).trimByPlane([ux, uy, 0], shW[0] * ux + shW[1] * uy);
+          const rimCap = softBelowDeck ? softBelowDeck.intersect(rollRim) : rollRim;
+          bulkProjCut = rawCut.intersect(roofKeep(1.5).add(bulkDown).add(rimCap));
+        }
+      } else {
+        bulk = rawBulk.intersect(nutClip!);
+        if (softBelowDeck) bulk = bulk.intersect(softBelowDeck.translate([0, 0, -p.fit]));
+        bulk = bulk.subtract(overBot);
+        if (!fixRooms.isEmpty()) bulk = bulk.subtract(fixRooms);
+        if (bulk.isEmpty()) return null;
+        const bbb = bulk.boundingBox();
+        bulkProjCut = bulk.project().offset(p.fit, 'Round', 2, 16).extrude(bbb.max[2] + p.fit + 2).translate([0, 0, -2]);
+      }
+      let bulkCut = (softBelowDeck ? bulkProjCut.intersect(softBelowDeck) : bulkProjCut).subtract(overBot);
+      if (!fixRooms.isEmpty()) bulkCut = bulkCut.subtract(fixRooms);
+      const nutSrc = useInternal ? nutZone : nutPort;
+      const nutDown = nutSrc.isEmpty() ? none : Manifold.hull([nutSrc, nutSrc.translate([0, 0, -BIG])]).trimByPlane([0, 0, 1], -2);
+      return { qi, bulk, cut: nutDown.isEmpty() ? bulkCut : bulkCut.add(nutDown), nutDown };
+    };
+    let built = buildBulk(internalCand);
+    if (built && internalCand && !built.nutDown.isEmpty()) {
+      // when internal's nutDown takes more than 25 mm3 of the flared/sloped outer wall, compare against the non-internal path
+      // and fall back if internal leaves more wall under 0.8 mm (R171, organic negative bowl: 158 mm3; the next highest seen in 351 halves is 15, and kept)
+      const ndWall = built.nutDown.intersect(softOuterRef!.subtract(tall(safeCav).translate([0, 0, -2])));
+      if (ndWall.volume() > 25) {
+        const ext = buildBulk(false);
+        if (ext) {
+          const bnd2 = ext.cut.project().offset(p.wall + 2, 'Round');
+          const otherCuts = softPorts.filter((_, idx) => idx !== spIdx).map(sp => sp.cut);
+          const allPortsCut = otherCuts.length ? Manifold.union([spCut, ...otherCuts]) : spCut;
+          const zMax = Math.max(built.bulk.boundingBox().max[2], ext.bulk.boundingBox().max[2], shW[2]);
+          const zs = [1, Math.max(2, shW[2] - 10), Math.max(2, shW[2] - 5), shW[2], Math.min(zMax - 0.5, shW[2] + 3)].filter(z => z > 0.3 && z < zMax + 2);
+          let maxI = 0, maxE = 0;
+          for (const z of zs) {
+            const ws = softOuterRef!.slice(z);
+            if (ws.isEmpty()) continue;
+            const ring = ws.subtract(safeCav).subtract(allPortsCut.slice(z));
+            const remI = ring.subtract(built.cut.slice(z)), remE = ring.subtract(ext.cut.slice(z));
+            const aI = remI.subtract(remI.offset(-0.42, 'Miter', 2).offset(0.42, 'Miter', 2)).intersect(bnd2).area();
+            const aE = remE.subtract(remE.offset(-0.42, 'Miter', 2).offset(0.42, 'Miter', 2)).intersect(bnd2).area();
+            if (aI > maxI) maxI = aI;
+            if (aE > maxE) maxE = aE;
+          }
+          if (maxI > maxE + 0.05) built = ext;
+        }
+      }
     }
-    let bulkCut = (softBelowDeck ? bulkProjCut.intersect(softBelowDeck) : bulkProjCut).subtract(overBot);
-    if (!fixRooms.isEmpty()) bulkCut = bulkCut.subtract(fixRooms);
-    const nutSrc = internal ? nutZone : nutPort;
-    const nutDown = nutSrc.isEmpty() ? none : Manifold.hull([nutSrc, nutSrc.translate([0, 0, -BIG])]).trimByPlane([0, 0, 1], -2);
-    return [{ qi, bulk, cut: nutDown.isEmpty() ? bulkCut : bulkCut.add(nutDown) }];
+    if (!built && internalCand) built = buildBulk(false);
+    return built ? [{ qi: built.qi, bulk: built.bulk, cut: built.cut }] : [];
   }) : [];
   const walls = Manifold.union([...(soft ? [softBody!, ...softPorts.map(sp => sp.hood).filter(h => !h.isEmpty())] : plainParts), ...(rested ? [rested.solid] : []), ...covers.map(c => c.shell)]);   // the case less its bosses: what a boss holds on to
   // a short-plunger button whose body cavity leaves under 0.8 mm of deck roof (like a 5 mm tactile switch, whose grown body top lands on z = 0)
@@ -2520,18 +2591,37 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   })() : [];
   // soft: on bowls/dishes, a tilted key's cap-travel box can undercut the vertical pocket rim, leaving a razor-thin overhang;
   // open those undercut slivers straight up, and back their underside inside softOuterRef so opening the rim never punches a see-through slit into hollow
-  const capRimHits = soft && (p.bowl !== 0 || p.dish !== 0) ? (() => {
+  const { capRimHits, capRimCuts } = soft && (p.bowl !== 0 || p.dish !== 0) ? (() => {
     const pPolys = pocket!.toPolygons() as [number, number][][];
     const edgeKeys = keys.filter(k => {
       const M = mul(plate, k.m), [w, h] = cap(k, 5.0);
       return [0.01, 12, 28, 40].some(z => [[-1, -1], [1, -1], [1, 1], [-1, 1]].some(([a, b]) => { const v = pt(M, a * w / 2, b * h / 2, z); return !within(pPolys, v[0], v[1]); }));
     });
-    if (!edgeKeys.length) return [];
+    if (!edgeKeys.length) return { capRimHits: [] as Manifold[], capRimCuts: [] as Manifold[] };
     const capAll = W(Manifold.union(edgeKeys.map(k => box(k, cap(k, 1), 0.01, 40))));
     const hits = capAll.intersect(softBody!);
-    return hits.isEmpty() ? [] : hits.decompose().filter(h => h.volume() > 0.01);
-  })() : [];
-  const capRimCuts = capRimHits.map(h => Manifold.hull([h, h.translate([0, 0, 25])]));
+    if (hits.isEmpty()) return { capRimHits: [] as Manifold[], capRimCuts: [] as Manifold[] };
+    const clipKeep = facet ? W(Manifold.union(edgeKeys.map(k => box(k, [sw.hole + 2.6, sw.hole + 2.6], -TOP - 1, -0.05)))) : none;
+    // on poly, split a lump per key (and protect clipKeep) when its vertical hull eats a switch-clip seat (e.g. R341 curved-row convex hull)
+    const out: Manifold[] = [], cuts: Manifold[] = [];
+    for (const h of hits.decompose()) {
+      if (h.volume() <= 0.01) continue;
+      const hu = Manifold.hull([h, h.translate([0, 0, 25])]);
+      if (!facet || hu.intersect(clipKeep).isEmpty()) { out.push(h); cuts.push(hu); continue; }
+      const hb = h.boundingBox();
+      for (const k of edgeKeys) {
+        const km = mul(plate, k.m);
+        if (km[12] + 25 < hb.min[0] || km[12] - 25 > hb.max[0] || km[13] + 25 < hb.min[1] || km[13] - 25 > hb.max[1]) continue;
+        const sub = h.intersect(W(box(k, cap(k, 1), 0.01, 40)));
+        if (!sub.isEmpty()) for (const sh of sub.decompose()) if (sh.volume() > 0.01) {
+          out.push(sh);
+          const shu = Manifold.hull([sh, sh.translate([0, 0, 25])]);
+          cuts.push(shu.intersect(clipKeep).isEmpty() ? shu : shu.subtract(clipKeep));
+        }
+      }
+    }
+    return { capRimHits: out, capRimCuts: cuts };
+  })() : { capRimHits: [] as Manifold[], capRimCuts: [] as Manifold[] };
   const capRimBacks = capRimHits.map(h => Manifold.hull([h, h.translate([0, 0, -TOP - 1.5])]).intersect(softOuterRef!).subtract(W(bodies)));
   const cut = Manifold.union([walls, ...capRimBacks, ...fixings.map(f => f.boss)]).subtract(Manifold.union([
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
@@ -2678,7 +2768,15 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const bodyInCol = body.intersect(allCol);
     const maxTop = Math.max(...valid.map(e => e.topZ));
     seatBodySweep = sweepUp(bodyInCol, maxTop);
-    return Manifold.union([...fixings.map(f => f.room), W(bodies), seatBodySweep, ...ports.map(W), ...noseKeepOut]).intersect(allRaw);
+    const obIn = convex ? overBot.intersect(allRaw) : none;
+    const ab = allRaw.boundingBox();
+    const nearCaps = convex ? keys.flatMap(k => {
+      const km = mul(plate, k.m);
+      if (km[12] + 35 < ab.min[0] || km[12] - 35 > ab.max[0] || km[13] + 35 < ab.min[1] || km[13] - 35 > ab.max[1]) return [];
+      const c = W(box(k, cap(k, 1), 0.01, 40)), cb = c.boundingBox();
+      return cb.max[0] < ab.min[0] || cb.min[0] > ab.max[0] || cb.max[1] < ab.min[1] || cb.min[1] > ab.max[1] || cb.min[2] > ab.max[2] ? [] : [c];
+    }) : [];
+    return Manifold.union([...fixings.map(f => f.room), W(bodies).intersect(allRaw), seatBodySweep, ...ports.map(W), ...noseKeepOut, ...(obIn.isEmpty() ? [] : [obIn]), ...nearCaps]).intersect(allRaw);
   })() : none;
   const fixed = [...fixings.map(f => f.room), W(bodies), body, ...(convex ? [overBot] : [])];
   const seats = p.cradle ? parts.flatMap((q, i) => {
