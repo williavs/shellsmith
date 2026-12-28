@@ -2301,4 +2301,89 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
 
   release(from);
   console.log('ok  u124 styled-only regressions: deck thickness, seat sweep lift, rest fin, tented TRS roof, tilted stem, 2-piece tab, tail speed, zero-area face, PCB TRRS plug'); }
+{ // fix128: styled-only thin-wall regression tests (Group 1 panel-jack nut bulkhead, Group 2 oblique USB-C wall-port tunnel)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const atM = (x: number, y: number, z: number, rot = 0) => [Math.cos(rot), Math.sin(rot), 0, 0, -Math.sin(rot), Math.cos(rot), 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const trsPts = new Float32Array([...ringP(4.6, -13.8), ...ringP(4.6, 9.8), ...ringP(3.15, 13.8)]);
+  const kbPts = new Float32Array([...boxPts(-16.5, 17.09, -8.89, 8.89, -2.385, -0.785), ...boxPts(-17.09, -10, -4.5, 4.5, -0.785, 2.385)]);
+  const outerWallThin = (body: { pos: Float32Array; idx: Uint32Array }, bb: [number, number, number, number, number, number]) => {
+    const { pos: bp, idx: bi } = body, nTri = bi.length / 3;
+    const rayFirst = (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, tMin: number, tMax: number) => {
+      let best = Infinity;
+      for (let t = 0; t < nTri; t++) {
+        const ia = bi[t * 3] * 3, ib = bi[t * 3 + 1] * 3, ic = bi[t * 3 + 2] * 3;
+        const ax = bp[ia], ay = bp[ia + 1], az = bp[ia + 2];
+        const e1x = bp[ib] - ax, e1y = bp[ib + 1] - ay, e1z = bp[ib + 2] - az;
+        const e2x = bp[ic] - ax, e2y = bp[ic + 1] - ay, e2z = bp[ic + 2] - az;
+        const hx = dy * e2z - dz * e2y, hy = dz * e2x - dx * e2z, hz = dx * e2y - dy * e2x;
+        const det = e1x * hx + e1y * hy + e1z * hz;
+        if (det > -1e-10 && det < 1e-10) continue;
+        const inv = 1 / det, sx = ox - ax, sy = oy - ay, sz = oz - az;
+        const u = inv * (sx * hx + sy * hy + sz * hz);
+        if (u < -1e-6 || u > 1 + 1e-6) continue;
+        const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+        const v = inv * (dx * qx + dy * qy + dz * qz);
+        if (v < -1e-6 || u + v > 1 + 1e-6) continue;
+        const hit = inv * (e2x * qx + e2y * qy + e2z * qz);
+        if (hit >= tMin && hit <= tMax && hit < best) best = hit;
+      }
+      return best;
+    };
+    let minT = Infinity, thinArea = 0;
+    for (let t = 0; t < nTri; t++) {
+      const ia = bi[t * 3] * 3, ib = bi[t * 3 + 1] * 3, ic = bi[t * 3 + 2] * 3;
+      const ax = bp[ia], ay = bp[ia + 1], az = bp[ia + 2];
+      const bx = bp[ib], by = bp[ib + 1], bz = bp[ib + 2];
+      const cx = bp[ic], cy = bp[ic + 1], cz = bp[ic + 2];
+      const mx = (ax + bx + cx) / 3, my = (ay + by + cy) / 3, mz = (az + bz + cz) / 3;
+      if (mx < bb[0] || mx > bb[1] || my < bb[2] || my > bb[3] || mz < bb[4] || mz > bb[5]) continue;
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az, e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+      const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+      const len = Math.hypot(nx, ny, nz);
+      if (len < 1e-5 || len * 0.5 < 0.05) continue;
+      const unx = nx / len, uny = ny / len, unz = nz / len;
+      if (Math.abs(unz) >= 0.72) continue;
+      if (rayFirst(mx + unx * 0.05, my + uny * 0.05, mz + unz * 0.05, unx, uny, unz, 0.01, 40) < 40) continue;
+      const d = rayFirst(mx - unx * 0.05, my - uny * 0.05, mz - unz * 0.05, -unx, -uny, -unz, 0.02, 50) + 0.05;
+      if (Number.isFinite(d) && d < 49) {
+        if (d < minT) minT = d;
+        if (d < 0.8) thinArea += len * 0.5;
+      }
+    }
+    return { minT, thinArea };
+  };
+
+  // Group 1: panel-jack nut bulkhead keeps deep-cavity outer wall intact (kint41 classic s6, repro of s2#83R)
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, preset: 'kinesis/kint41', finish: 'classic', soft: 6, wall: 3.6, rim: 2, tent: 30, dish: 3, tilt: 6, floor: 3, lip: 2, sw: 'mx', screw: 'm3', screws: 5, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const qTrs: Part = { id: 1, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atM(-16.25, 4.35, -8) };
+    const r = build(m, p, [qTrs]);
+    const w = outerWallThin(r.body, [-25, 10, 50, 90, 0.8, 95]);
+    assert.ok(w.thinArea === 0 && w.minT >= 0.8, `G1 nut bulkhead left thin outer wall: minT=${w.minT.toFixed(2)} area=${w.thinArea.toFixed(2)}`);
+    // verify jack nut clamping wall (1.4 mm at shoulder), plug entry, and vertical lift-off still work
+    const clampRing = m.Manifold.cylinder(1.2, 4.6, 4.6, 24).subtract(m.Manifold.cylinder(1.4, 3.5, 3.5, 24).translate([0, 0, -0.1]))
+      .rotate([-90, 0, 0]).translate([0, 10.3, 0]).transform(qTrs.matrix as never).transform(r.plate as never);
+    assert.ok(clampRing.intersect(r.base).volume() > 0.7 * clampRing.volume(), 'G1 TRS nut clamping wall missing on bottom bulkhead');
+    const plug = m.Manifold.cylinder(60, 5.0, 5.0, 24).rotate([-90, 0, 0]).translate([0, 14.2, 0]).transform(qTrs.matrix as never).transform(r.plate as never);
+    assert.ok(plug.intersect(r.solid).volume() < 0.1 && plug.intersect(r.base).volume() < 0.1, 'G1 TRS plug blocked');
+    const nut = m.Manifold.cylinder(1.8, 4.65, 4.65, 6).rotate([-90, 0, 0]).translate([0, 11.75, 0]).transform(qTrs.matrix as never).transform(r.plate as never);
+    for (const dz of [0, 1, 4, 12, 32]) assert.ok(r.solid.translate([0, 0, dz]).intersect(nut).volume() < 0.1, `G1 case jams TRS nut at dz=${dz}`);
+    release(f); }
+
+  // Group 2: oblique USB-C wall-port tunnel leaves no < 0.8 mm grazing outer wall skin (ferris/sweep poly s12, repro of s1#4R)
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, preset: 'ferris/sweep', wired: 'pcb', sw: 'choc', finish: 'poly', soft: 12, wall: 3.4, rim: 8, tent: 22, tilt: -6, floor: 2, lip: 2, screw: 'm2', screws: 6, insert: 1, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const qMcu: Part = { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -10.751, 30.504, 2.685, 1] };
+    const qTrrs: Part = { id: 2, name: 'CON_MJ-4PP-9', port: -2, points: new Float32Array(boxPts(-3, 3, -7, 7, 0, 5)), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -10.751, 9.359, -13.149, 1] };
+    const qBtn: Part = { id: 3, name: 'Tactile', stem: 3.5, points: new Float32Array([...boxPts(-3, 3, -3, 3, 0, 3.5), ...boxPts(-1.7, 1.7, -1.7, 1.7, 3.5, 5)]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -23.838, 29.685, -3.75, 1] };
+    const r = build(m, p, [qMcu, qTrrs, qBtn]);
+    const w = outerWallThin(r.body, [-24, -12, 62, 80, 12, 26]);
+    assert.ok(w.thinArea === 0 && w.minT >= 0.8, `G2 oblique USB-C tunnel left thin outer wall: minT=${w.minT.toFixed(2)} area=${w.thinArea.toFixed(2)}`);
+    release(f); }
+
+  release(from);
+  console.log('ok  fix128 styled thin-wall regressions: G1 nut bulkhead (clamping/plug/lift/wall), G2 oblique USB-C port flare'); }
 console.log('all checks passed');
