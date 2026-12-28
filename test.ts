@@ -2514,6 +2514,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const r = box(m, perfP, [perfPart()]);
   assert.deepEqual(r.warn, [], `perfboard warnings: ${r.warn}`);
   assert.ok(r.caps, 'perfboard produced no caps');
+  assert.deepEqual(r.capped?.map(c => [c.part, perfBits[c.bit].kind, c.d]), perfBits.flatMap(b => b.kind === 'button' ? [[1, 'button', 5]] : []), 'the record of capped buttons does not name the two buttons');
   const lumps = toSolid(r.caps).decompose();
   assert.equal(lumps.length, 2, `expected 2 caps, got ${lumps.length}`);
   assert.ok(Math.abs(r.height - (15 + CLEAR + 1)) < 1e-3, `H=${r.height}, lid height must follow 15 mm modules not 20 mm shaft`);

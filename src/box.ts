@@ -314,5 +314,5 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     ]).translate([c.cx, c.cy, c.zFlangeBot])),
   ])) : undefined;
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
-  return { loose, body: mesh(body), bottom: mesh(lid), ...(caps && { caps }), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
+  return { loose, body: mesh(body), bottom: mesh(lid), ...(caps && { caps }), ...(bitCaps.length && { capped: bitCaps.map(c => ({ part: given[c.partIdx].id, bit: given[c.partIdx].bits!.indexOf(c.bit), cx: c.cx, cy: c.cy, d: c.d })) }), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
 }
