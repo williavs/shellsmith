@@ -49,7 +49,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   // the inside's height first: it decides where the hanging parts (displays, grills, knobs) sit, up against the ceiling (mount.ts)
   const plan = () => {
     const H = given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2], parts = hang(m, given, H, capped, H + roof);
-    const op = openings(m, parts, p);
+    const op = openings(m, parts, { ...p, soft: 0 });                                         // a box has no case style: a Flow left from a styled keyboard stays out
     const flanges = [...capped.values()].map(c => CS.circle(c.df / 2 + fClear, 48).translate([c.cx, c.cy]));
     // the inside: round what the parts need (a socket counts a wall short, so its end stands in the wall), closed or a rounded box
     const need = parts.length ? CS.union([...op.shy.map(g => g.project()), ...flanges]) : CS.square(EMPTY.slice(0, 2) as [number, number], true);

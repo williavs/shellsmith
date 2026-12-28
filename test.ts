@@ -80,6 +80,12 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
     assert.ok(past < 0.01, `side ${side}: bottom plate stands ${past.toFixed(2)} mm³ past the case outline`);
   }
   console.log('ok  a panel-mount jack\'s bottom plate tab stays inside the case outline on all four sides');
+  { // a box has no case style: the Flow left over from a styled keyboard must not reach its openings (rev132: 204.6 mm³ of wall lost to a counterbore)
+    const jack = [{ id: 1, name: '3692 TRS Jack', port: -2 as const, mount: [6.3, 4] as [number, number], points: jackPts(), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1] }];
+    const plain = box(m, { ...DEFAULTS, mode: 'box', lid: 'snap', screws: 4, wall: 3.6, soft: 0 }, jack), styled = box(m, { ...DEFAULTS, mode: 'box', lid: 'snap', screws: 4, wall: 3.6, soft: 8, finish: 'organic' }, jack);
+    assert.equal(styled.solid.volume(), plain.solid.volume(), 'a box\'s body changed with Flow set');
+    assert.equal(styled.base.volume(), plain.base.volume(), 'a box\'s bottom changed with Flow set');
+    console.log('ok  a box ignores the case style'); }
   // a block inside the wall that hangs on the part outside it: the plate stays whole (cutting regardless lost 146.37 mm³ of it)
   const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const bridge = box(m, { ...DEFAULTS, mode: 'box', lid: 'press', shape: 'box', tol: -0.2, wall: 2.4, screws: 4, lip: 2 }, [
