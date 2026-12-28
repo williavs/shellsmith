@@ -26,7 +26,8 @@ import { step as toStep } from './src/step.ts';
 import { bom, check as checkFile, csv, flat, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
 import { CLEAR, hullOf, openings } from './src/openings.ts';
-import { CAP_PIN, FLANGE_AIR, capClear, holders } from './src/mount.ts';
+import { CAP_PIN, FLANGE_AIR, RIM, capClear, holders } from './src/mount.ts';
+import { fit } from './src/fit.ts';
 import { clipSpots } from './src/clips.ts';
 import { BUILDS, BATTERY, CHARGES } from './src/builds.ts';
 
@@ -2514,7 +2515,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const r = box(m, perfP, [perfPart()]);
   assert.deepEqual(r.warn, [], `perfboard warnings: ${r.warn}`);
   assert.ok(r.caps, 'perfboard produced no caps');
-  assert.deepEqual(r.capped?.map(c => [c.part, perfBits[c.bit].kind, c.d]), perfBits.flatMap(b => b.kind === 'button' ? [[1, 'button', 5]] : []), 'the record of capped buttons does not name the two buttons');
+  assert.deepEqual(r.capped?.map(c => [c.part, perfBits[c.bit].kind, c.d, c.df]), perfBits.flatMap(b => b.kind === 'button' ? [[1, 'button', 5, 8]] : []), 'the record of capped buttons does not name the two buttons');
+  assert.equal(r.uncapped, undefined, `perfboard had uncapped: ${JSON.stringify(r.uncapped)}`);
   const lumps = toSolid(r.caps).decompose();
   assert.equal(lumps.length, 2, `expected 2 caps, got ${lumps.length}`);
   assert.ok(Math.abs(r.height - (15 + CLEAR + 1)) < 1e-3, `H=${r.height}, lid height must follow 15 mm modules not 20 mm shaft`);
@@ -2548,7 +2550,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     assert.ok(!rNoP.caps && rNoP.warn.length === 0, `single-hull part got cap or warn: ${rNoP.warn}`); }
   // sliding lid sees 'shaft' bit and refuses caps
   { const rs = box(m, { ...perfP, lid: 'slide' }, [perfPart()]);
-    assert.ok(rs.warn.some(w => /stands up through the sliding lid/.test(w)) && !rs.caps && rs.warn.some(w => /btn A.*sliding lid/.test(w)), `slide lid shaft/cap: ${rs.warn}`); }
+    assert.ok(rs.warn.some(w => /stands up through the sliding lid/.test(w)) && !rs.caps && rs.warn.some(w => /btn A.*sliding lid/.test(w)), `slide lid shaft/cap: ${rs.warn}`);
+    assert.deepEqual(rs.uncapped, [{ part: 1, bit: 0, by: 'the sliding lid' }, { part: 1, bit: 1, by: 'the sliding lid' }], `slide uncapped: ${JSON.stringify(rs.uncapped)}`); }
   // 'window' rect bit: cut straight up (grown 0.4), never capped
   { const rw = box(m, { ...DEFAULTS, mode: 'box', shape: 'box' }, [{ id: 1, name: 'win', points: bPts(-25, 25, -15, 15, 0, 10), matrix: I, bits: [{ kind: 'window', plan: rect(-10, 10, -5, 5), lo: 2, hi: 2.5, on: true }] }]);
     assert.ok(!rw.caps && rw.warn.length === 0, `window bit capped or warned: ${rw.warn}`);
@@ -2558,13 +2561,59 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   { const cp = [...perfPieces]; cp[4] = bPts(22, 28, -6, 0, 0, 4.3);
     const rc = box(m, perfP, [{ id: 1, name: 'perfboard', points: mergePts(cp), pieces: cp, bits: [{ kind: 'button', plan: circ(25, -3, 1.75), lo: 0, hi: 4.3, what: 'btn A', on: true }, perfBits[1], perfBits[2]], matrix: I }]);
     assert.ok(rc.caps && toSolid(rc.caps).decompose().length === 1 && rc.warn.some(w => /btn A/.test(w) && /piece 0 of Perfboard/.test(w)), `own-piece blocker: ${rc.warn}`);
+    assert.deepEqual(rc.uncapped, [{ part: 1, bit: 0, by: 'piece 0 of Perfboard', piece: 0 }], `own-piece uncapped: ${JSON.stringify(rc.uncapped)}`);
     assert.ok(M.cylinder(20, 1.75, 1.75, 32).translate([25, -3, 4.3]).intersect(rc.solid).volume() < 1e-3, 'crowded button lost plain hole');
     const ro = box(m, perfP, [{ id: 1, name: 'btnboard', points: bPts(0, 30, 0, 30, 0, 4.3), pieces: [bPts(0, 30, 0, 30, 0, 4.3)], matrix: I, bits: [{ kind: 'button', plan: circ(15, 15, 1.75), lo: 0, hi: 4.3, what: 'reset', on: true }] }, { id: 2, name: 'tall tower', points: bPts(18.5, 28, 10, 20, 0, 15), matrix: I }]);
     assert.ok(!ro.caps && ro.warn.some(w => /reset/.test(w) && /Tall tower/.test(w)), `other-part blocker: ${ro.warn}`);
+    assert.deepEqual(ro.uncapped, [{ part: 1, bit: 0, by: 'Tall tower' }], `other-part uncapped: ${JSON.stringify(ro.uncapped)}`);
     const rOpen = box(m, perfP, [{ id: 1, name: 'board', points: bPts(0, 40, 0, 40, 0, 15), pieces: [bPts(0, 40, 0, 10, 0, 15), bPts(0, 40, 10, 40, 0, 4.3)], matrix: I, bits: [{ kind: 'button', plan: circ(20, 25, 1.75), lo: 0, hi: 4.3, what: 'sw1', on: true }, { kind: 'window', plan: rect(24, 30, 22, 28), lo: 4.3, hi: 5, on: true }] }]);
     assert.ok(!rOpen.caps && rOpen.warn.some(w => /sw1/.test(w) && /another opening/.test(w)), `opening blocker: ${rOpen.warn}`);
-    const rCap = box(m, perfP, [{ id: 1, name: 'board', points: bPts(0, 40, 0, 40, 0, 15), pieces: [bPts(0, 40, 0, 10, 0, 15), bPts(0, 40, 10, 40, 0, 4.3)], matrix: I, bits: [{ kind: 'button', plan: circ(16, 25, 1.75), lo: 0, hi: 4.3, what: 'left', on: true }, { kind: 'button', plan: circ(23.5, 25, 1.75), lo: 0, hi: 4.3, what: 'right', on: true }] }]);
-    assert.ok(rCap.caps && toSolid(rCap.caps).decompose().length === 1 && rCap.warn.some(w => /right/.test(w) && /another cap/.test(w)), `cap blocker: ${rCap.warn}`); }
+    assert.deepEqual(rOpen.uncapped, [{ part: 1, bit: 0, by: 'another opening' }], `opening uncapped: ${JSON.stringify(rOpen.uncapped)}`);
+    // two buttons at 6.5 mm: both blocked, uncapped names both with by 'another cap'
+    const rCap = box(m, perfP, [{ id: 1, name: 'board', points: bPts(0, 40, 0, 40, 0, 15), pieces: [bPts(0, 40, 0, 10, 0, 15), bPts(0, 40, 10, 40, 0, 4.3)], matrix: I, bits: [{ kind: 'button', plan: circ(16, 25, 1.75), lo: 0, hi: 4.3, what: 'left', on: true }, { kind: 'button', plan: circ(22.5, 25, 1.75), lo: 0, hi: 4.3, what: 'right', on: true }] }]);
+    assert.ok(!rCap.caps && !rCap.capped && rCap.warn.some(w => /left/.test(w) && /another cap/.test(w)) && rCap.warn.some(w => /right/.test(w) && /another cap/.test(w)), `cap blocker: ${rCap.warn}`);
+    assert.deepEqual(rCap.uncapped, [{ part: 1, bit: 0, by: 'another cap' }, { part: 1, bit: 1, by: 'another cap' }], `cap blocker uncapped: ${JSON.stringify(rCap.uncapped)}`); }
+  // lone button cap unchanged from 2fa8a06 (flange and volume)
+  { const soloP = [bPts(0, 40, 0, 10, 0, 15), bPts(0, 40, -20, 10, 0, 1.6), bPts(17, 23, -13, -7, 0, 3.5)];
+    const rSolo = box(m, perfP, [{ id: 1, name: 'solo', points: mergePts(soloP), pieces: soloP, bits: [{ kind: 'button', plan: circ(20, -10, 1.75), lo: 3.5, hi: 4.3, what: 'solo', on: true }], matrix: I }]);
+    assert.deepEqual(rSolo.warn, []); assert.equal(rSolo.uncapped, undefined); assert.ok(rSolo.caps && rSolo.capped?.length === 1);
+    const soloSolid = toSolid(rSolo.caps), sb = soloSolid.boundingBox();
+    assert.ok(Math.abs(rSolo.capped[0].df - 8) < 1e-6 && Math.abs((sb.max[0] - sb.min[0]) - 8) < 1e-4, `lone cap flange changed: ${rSolo.capped[0].df}`);
+    assert.ok(Math.abs(soloSolid.volume() - 320.19380321955356) < 1e-3, `lone cap volume changed: ${soloSolid.volume()}`); }
+  // 8-button row at 7.62 mm (3-hole perfboard pitch): merged guide tubes, narrowed flanges, all 8 capped
+  { const pitch = 7.62, xs = Array.from({ length: 8 }, (_, k) => 10 + k * pitch);
+    const cylPts = (cx: number, cy: number, r: number, z0: number, z1: number, n = 24) => {
+      const pts: number[] = [];
+      for (const z of [z0, z1]) for (let i = 0; i < n; i++) pts.push(cx + r * Math.cos(2 * Math.PI * i / n), cy + r * Math.sin(2 * Math.PI * i / n), z);
+      return new Float32Array(pts);
+    };
+    const rowPieces = [
+      bPts(0, 74, -22, 30, 0, 1.6), bPts(0, 74, 0, 30, 0, 15),
+      ...xs.map(bx => bPts(bx - 3, bx + 3, -17, -11, 0, 3.5)),
+      ...xs.map(bx => cylPts(bx, -14, 1.75, 3.5, 4.3)),
+    ];
+    const rowBits: Bit[] = xs.map((bx, k) => ({ kind: 'button', plan: circ(bx, -14, 1.75), lo: 3.5, hi: 4.3, what: `btn ${k + 1}`, on: true }));
+    const rRow = box(m, perfP, [{ id: 1, name: 'row8', points: mergePts(rowPieces), pieces: rowPieces, bits: rowBits, matrix: I }]);
+    assert.deepEqual(rRow.warn, [], `8-button row warnings: ${rRow.warn}`);
+    assert.equal(rRow.uncapped, undefined, `8-button row uncapped: ${JSON.stringify(rRow.uncapped)}`);
+    assert.ok(rRow.caps && rRow.capped?.length === 8, `expected 8 capped, got ${rRow.capped?.length}`);
+    const wantDf = pitch - 2 * fit('slide', 0);
+    for (const c of rRow.capped) assert.ok(Math.abs(c.df - wantDf) < 1e-6, `row cap df=${c.df} expected ${wantDf}`);
+    const rowLumps = toSolid(rRow.caps).decompose();
+    assert.equal(rowLumps.length, 8, `expected 8 cap solids, got ${rowLumps.length}`);
+    const minGap = 2 * fit('slide', 0) - 0.01;
+    const rowProjs = rowLumps.map(l => l.project());
+    for (let i = 0; i < rowLumps.length; i++) for (let j = i + 1; j < rowLumps.length; j++)
+      assert.ok(rowProjs[i].offset(minGap, 'Round').intersect(rowProjs[j]).area() < 1e-6, `caps ${i} and ${j} closer than ${minGap} mm`);
+    for (const c of rowLumps) {
+      assert.ok(c.intersect(rRow.solid).volume() < 1e-3, 'row cap intersects case at rest');
+      assert.ok(c.translate([0, 0, FLANGE_AIR - 0.05]).intersect(rRow.solid).volume() < 1e-3, 'row cap hits case inside FLANGE_AIR');
+      assert.ok(c.translate([0, 0, FLANGE_AIR + 0.2]).intersect(rRow.solid).volume() > 0.5, 'row cap leaves upward past FLANGE_AIR');
+    }
+    for (let k = 0; k < xs.length - 1; k++) {
+      const wall = rRow.solid.intersect(M.cube([pitch, 0.1, 1]).translate([xs[k], -14.05, 10])).volume() / 0.1;
+      assert.ok(wall >= RIM.wide && Math.abs(wall - (pitch - 2 * 2.8)) < 0.05, `bore wall between ${k} and ${k + 1}: ${wall.toFixed(3)} mm`);
+    } }
   // shallow button (top within w*w/64): no cap, no warning
   { const rSh = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', headroom: 0, wall: 1.6 }, [{ id: 1, name: 'shallow', points: bPts(-20, 20, -20, 20, 0, 10), pieces: [bPts(-20, 20, -20, 20, 0, 10)], matrix: I, bits: [{ kind: 'button', plan: rect(-6, 6, -6, 6), lo: 0, hi: 10, on: true }] }]);
     assert.ok(!rSh.caps && rSh.warn.length === 0, `shallow button: caps=${!!rSh.caps} warn=${rSh.warn}`); }

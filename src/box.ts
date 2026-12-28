@@ -47,11 +47,16 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     if (df < d + 2 * f + 0.6) { warn.push(tooDeep(q.name, under, w)); return; }
     capped.set(i, { d, df, px, py, cx: q.matrix[0] * px + q.matrix[4] * py + q.matrix[12], cy: q.matrix[1] * px + q.matrix[5] * py + q.matrix[13], tip, w, under });
   });
-  type BitCap = { partIdx: number; bit: Bit; name: string; d: number; df: number; rBore: number; rTube: number; rRoom: number; cx: number; cy: number; zTip: number; zFlangeBot: number; zTubeBot: number; w: number; under: number };
+  type BitCap = { partIdx: number; bit: Bit; name: string; d: number; df: number; rBore: number; rTube: number; rRoom: number; cx: number; cy: number; zTip: number; zFlangeBot: number; zTubeBot: number; w: number; under: number; crowded: boolean };
+  type Uncapped = { part: number; bit: number; by: string; piece?: number };
   // a part without pieces is one convex hull and does not say whether there is air over its button; only multi-piece parts get bit caps or bit-cap warnings
   const canCapBits = (q: Part) => !hangs(q) && q.matrix[10] > 0.999 && !!q.pieces?.length;
   const hasBtnBits = given.some(q => canCapBits(q) && (q.bits ?? []).some(b => b.on !== false && b.kind === 'button' && !b.wall && !b.down));
-  const droppedBits = new Set<Bit>();
+  const droppedBits = new Set<Bit>(), uncapped: Uncapped[] = [];
+  const dropBit = (partIdx: number, bit: Bit, name: string, under: number, w: number, by: string, piece?: number) => {
+    droppedBits.add(bit); warn.push(blocked(name, under, w, by));
+    uncapped.push({ part: given[partIdx].id, bit: given[partIdx].bits!.indexOf(bit), by, ...(piece !== undefined && { piece }) });
+  };
   const findBitCaps = (H: number): BitCap[] => {
     if (!hasBtnBits) return [];
     const out: BitCap[] = [];
@@ -68,12 +73,34 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
         const zTip = q.matrix[2] * px + q.matrix[6] * py + q.matrix[10] * bit.hi + q.matrix[14], under = H + over - zTip;
         if (under <= w * w / 64) continue;
         const name = bit.what ? `${label(q.name)} (${bit.what})` : `${label(q.name)} button`;
-        if (slide) { droppedBits.add(bit); warn.push(blocked(name, under, w, 'the sliding lid')); continue; }
+        if (slide) { dropBit(partIdx, bit, name, under, w, 'the sliding lid'); continue; }
         const { d, df, rBore, rTube, rRoom } = bitCapDims(w, p.tol), zFlangeBot = zTip + CAP_PIN, zTubeBot = zFlangeBot + FLANGE + FLANGE_AIR;
-        if (zTubeBot > H + 1e-6 || df < 2 * rBore + 0.6) { droppedBits.add(bit); warn.push(blocked(name, under, w, 'the roof')); continue; }
-        out.push({ partIdx, bit, name, d, df, rBore, rTube, rRoom, cx, cy, zTip, zFlangeBot, zTubeBot, w, under });
+        if (zTubeBot > H + 1e-6 || df < 2 * rBore + 0.6) { dropBit(partIdx, bit, name, under, w, 'the roof'); continue; }
+        out.push({ partIdx, bit, name, d, df, rBore, rTube, rRoom, cx, cy, zTip, zFlangeBot, zTubeBot, w, under, crowded: false });
       }
     });
+    // neighbouring bit caps share a merged guide tube when >= RIM.wide stays between bores, and narrow flanges to leave 2*fit('slide') between them
+    const slideGap = 2 * fit('slide', p.tol);
+    const sized = out.map(c => {
+      const floor = 2 * c.rBore + 0.6;
+      let df = c.df, crowded = false;
+      for (const o of out) {
+        if (o === c) continue;
+        const dist = Math.hypot(c.cx - o.cx, c.cy - o.cy);
+        if (dist - c.rBore - o.rBore < RIM.wide - 1e-6) crowded = true;
+        if (dist < (c.df + o.df) / 2 + slideGap) df = Math.min(df, dist - slideGap);
+      }
+      if (df < floor - 1e-6) crowded = true;
+      return { df: Math.max(floor, df), crowded };
+    });
+    out.forEach((c, k) => { c.df = sized[k].df; c.crowded = sized[k].crowded; c.rRoom = Math.max(c.df / 2, c.rTube) + fClear; });
+    for (const c of out) {
+      if (c.crowded) continue;
+      for (const o of out) {
+        if (o === c || H - o.zTubeBot <= 1e-6 || c.zTubeBot <= o.zTubeBot + 1e-6) continue;
+        if (Math.hypot(c.cx - o.cx, c.cy - o.cy) < c.df / 2 + fClear + o.rTube - 1e-6) c.crowded = true;
+      }
+    }
     return out;
   };
   let bitCaps = hasBtnBits ? findBitCaps(given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2]) : [];
@@ -150,7 +177,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
         }
         return list;
       };
-      const bitTaken: { solid: Manifold; guard: Manifold }[] = [], nextBitCaps: BitCap[] = [];
+      const nextBitCaps: BitCap[] = [];
       for (const c of bitCaps) {
         const fRoom = M.cylinder(c.zTubeBot - c.zFlangeBot, c.df / 2 + fClear, c.df / 2 + fClear, 48).translate([c.cx, c.cy, c.zFlangeBot]);
         const fPress = M.cylinder(c.zTubeBot - (c.zFlangeBot - 0.8), c.df / 2 + fClear, c.df / 2 + fClear, 48).translate([c.cx, c.cy, c.zFlangeBot - 0.8]);
@@ -158,27 +185,34 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
         const tubeRoom = hasTube ? M.cylinder(H - c.zTubeBot, c.rTube + fClear, c.rTube + fClear, 48).translate([c.cx, c.cy, c.zTubeBot]) : undefined;
         const guard = tubeRoom ? fRoom.add(tubeRoom) : fRoom, guardOther = tubeRoom ? fPress.add(tubeRoom) : fPress;
         const openGuard = guard.add(M.cylinder(over + 1, c.rTube + fClear, c.rTube + fClear, 48).translate([c.cx, c.cy, H - 0.5]));
-        const fLip = M.cylinder(H - (c.zFlangeBot - 0.8), c.rRoom, c.rRoom, 48).translate([c.cx, c.cy, c.zFlangeBot - 0.8]);
         const fSolid = M.cylinder(FLANGE, c.df / 2, c.df / 2, 48).translate([c.cx, c.cy, c.zFlangeBot]);
         const solid = hasTube ? fSolid.add(M.cylinder(H - c.zTubeBot, c.rTube, c.rTube, 48).translate([c.cx, c.cy, c.zTubeBot])) : fSolid;
-        let by = '';
-        if (lipSolid.intersect(fLip).volume() > 1e-3) by = 'the bottom plate lip';
+        let by = '', piece: number | undefined;
+        if (lipSolid.intersect(guardOther).volume() > 1e-3) by = 'the bottom plate lip';
         if (!by) {
           for (let j = 0; j < hs.length; j++) {
             if (hs[j].intersect(j === c.partIdx ? guard : guardOther).volume() <= 1e-3) continue;
             if (j === c.partIdx) {
               const pi = pieceSolids(j).findIndex(g => g.intersect(guard).volume() > 1e-3);
-              by = pi >= 0 ? `piece ${pi} of ${label(parts[j].name)}` : shafts[j] && shafts[j]!.minkowskiSum(M.cube(2 * CLEAR, true)).intersect(guard).volume() > 1e-3 ? `a shaft of ${label(parts[j].name)}` : label(parts[j].name);
+              if (pi >= 0) { by = `piece ${pi} of ${label(parts[j].name)}`; piece = pi; }
+              else by = shafts[j] && shafts[j]!.minkowskiSum(M.cube(2 * CLEAR, true)).intersect(guard).volume() > 1e-3 ? `a shaft of ${label(parts[j].name)}` : label(parts[j].name);
             } else by = label(parts[j].name);
             break;
           }
         }
         if (!by && otherOpens.some(o => o.solid.intersect(openGuard).volume() > 1e-3)) by = 'another opening';
-        if (!by && (taken.some(t => t.collar.intersect(guard).volume() > 1e-3 || t.fRoom.intersect(solid).volume() > 1e-3) || bitTaken.some(t => t.solid.intersect(guard).volume() > 1e-3 || t.guard.intersect(solid).volume() > 1e-3))) by = 'another cap';
-        if (by) { droppedBits.add(c.bit); dropped = true; warn.push(blocked(c.name, c.under, c.w, by)); }
-        else { bitTaken.push({ solid, guard }); nextBitCaps.push(c); }
+        if (!by && taken.some(t => t.collar.intersect(guard).volume() > 1e-3 || t.fRoom.intersect(solid).volume() > 1e-3)) by = 'another cap';
+        if (by) { dropBit(c.partIdx, c.bit, c.name, c.under, c.w, by, piece); dropped = true; }
+        else nextBitCaps.push(c);
       }
-      bitCaps = nextBitCaps;
+      if (!dropped) {
+        const kept: BitCap[] = [];
+        for (const c of nextBitCaps) {
+          if (c.crowded) { dropBit(c.partIdx, c.bit, c.name, c.under, c.w, 'another cap'); dropped = true; }
+          else kept.push(c);
+        }
+        bitCaps = kept;
+      } else bitCaps = nextBitCaps;
     }
     if (!dropped) break;
     if (hasBtnBits) bitCaps = findBitCaps(given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2]);
@@ -314,5 +348,5 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     ]).translate([c.cx, c.cy, c.zFlangeBot])),
   ])) : undefined;
   const lifts = parts.filter(hangs).map(q => [q.id, q.matrix[14]]);                // where the hanging parts went, for the view
-  return { loose, body: mesh(body), bottom: mesh(lid), ...(caps && { caps }), ...(bitCaps.length && { capped: bitCaps.map(c => ({ part: given[c.partIdx].id, bit: given[c.partIdx].bits!.indexOf(c.bit), cx: c.cx, cy: c.cy, d: c.d })) }), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
+  return { loose, body: mesh(body), bottom: mesh(lid), ...(caps && { caps }), ...(bitCaps.length && { capped: bitCaps.map(c => ({ part: given[c.partIdx].id, bit: given[c.partIdx].bits!.indexOf(c.bit), cx: c.cx, cy: c.cy, d: c.d, df: c.df })) }), ...(uncapped.length && { uncapped }), plate: I, keys: [], warn, screws: fixings.map(f => f.at), standoffs: held.screws, ...(fixings.length && { reach: Math.min(...fixings.map(f => f.reach)) }), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: lid, height: H, lifts, parts };
 }
