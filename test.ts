@@ -2275,8 +2275,10 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
       { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atM(-25, 130, -5) },
     ];
     build(m, pS, ps); // warm shell cache fairly
-    const t0 = performance.now(); build(m, pS, ps); const msS = performance.now() - t0;
-    const t1 = performance.now(); build(m, { ...pS, soft: 0 }, ps); const msP = Math.max(1, performance.now() - t1);
+    // best of three each, taken in turn: on a busy machine one run can be several times slow
+    const time = (q: Params) => { const t = performance.now(); build(m, q, ps); return performance.now() - t; };
+    let msS = Infinity, msP = Infinity;
+    for (let i = 0; i < 3; i++) { msS = Math.min(msS, time(pS)); msP = Math.min(msP, Math.max(1, time({ ...pS, soft: 0 }))); }
     assert.ok(msS <= Math.max(2.5 * msP, msP + 600), `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} ms (${(msS / msP).toFixed(2)}x)`);
     release(f); }
 
