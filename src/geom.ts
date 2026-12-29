@@ -2709,7 +2709,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       }
       if (grp.length === 1) {
         const s = grp[0];
-        const cutLo = mkPrism(s, s.u0Full, s.u1, s.vMin, s.vMax, s.tabTop + p.fit, s.zTop);
+        const cutLo = mkPrism(s, s.u0Full, s.u1, s.vMin, s.vMax, s.isThr ? s.tabTop + p.fit : s.plateTop, s.zTop);
         const cutHi = s.isThr ? mkPrism(s, s.u0Nut, s.u1, s.vMin, s.vMax, s.plateTop, s.zTop) : none;
         const cut = cutHi.isEmpty() ? cutLo : cutLo.add(cutHi);
         const tab = mkPrism(s, s.u0Full, s.u1, s.vMin + p.fit, s.vMax - p.fit, s.tabTop, s.zTop);
@@ -2738,7 +2738,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         for (let k = 0; k < ps.length; k++) {
           const { s, v0, v1 } = ps[k];
           const uNut = s.isThr ? Math.max(uMinAll, s.u0Nut) : uMinAll;
-          const cLo = mkPrism(base, uMinAll, uMaxAll, v0, v1, s.tabTop + p.fit, zMaxAll);
+          const cLo = mkPrism(base, uMinAll, uMaxAll, v0, v1, s.isThr ? s.tabTop + p.fit : s.plateTop, zMaxAll);
           const cHi = s.isThr ? mkPrism(base, uNut, uMaxAll, v0, v1, s.plateTop, zMaxAll) : none;
           cuts.push(cHi.isEmpty() ? cLo : cLo.add(cHi));
           const tL = k === 0 ? v0 + p.fit : v0, tR = k === ps.length - 1 ? v1 - p.fit : v1;

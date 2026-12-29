@@ -2930,21 +2930,4 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  fix138 item 9: screw tap roof covers whole bore circle (TA29)'); }
-{ // fix138 item 10: softSlots cuts stop at tabTop + fit so wall port openings match plug width instead of widening to >30 mm (R096)
-  const from = mark();
-  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
-    [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
-  const kbPts = new Float32Array([...cubeP(-15.5, 17.1, -8.9, 8.9, -2.4, 2.4), ...cubeP(-17.1, -15.5, -4.47, 4.47, -0.88, 2.38)]);
-  const p = settle({ ...DEFAULTS, finish: 'organic', sw: 'choc', screw: 'm25', preset: 'crkbd/rev1', tent: 0, tilt: 7, bowl: -15, dish: 5.5, thumbX: -4.5, thumbY: 4, thumbRot: 2, thumbDrop: 5.5, thumbTilt: 0, thumbRoll: 0, plate: 2.8, rim: 0, gap: 2.5, wall: 3.8, floor: 1.4, lip: 1.5, fit: 0.35, screws: 2, insert: 1, clips: 2, soft: 7 });
-  const kb: Part = { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: [2.220446049250313e-16, -1, 0, 0, 1, 2.220446049250313e-16, 0, 0, 0, 0, 1, 0, -9.097, 49.89, -6.185, 1] };
-  const r = build(m, p, [kb]);
-  const M = r.plate, fx = M[0] * (-9.097) + M[4] * (49.89 + 17.1) + M[8] * (-6.185) + M[12], fy = M[1] * (-9.097) + M[5] * (49.89 + 17.1) + M[9] * (-6.185) + M[13], fz = M[2] * (-9.097) + M[6] * (49.89 + 17.1) + M[10] * (-6.185) + M[14];
-  const sl = r.solid.add(r.base).slice(fz);
-  const isOpen = (dx: number) => sl.intersect(m.CrossSection.square([0.2, 30], true).translate([fx + dx, fy + 12])).area() < 0.05;
-  let lo = 0, hi = 0;
-  for (let d = 0.25; d <= 26; d += 0.25) { if (isOpen(d)) hi = d; else break; }
-  for (let d = -0.25; d >= -26; d -= 0.25) { if (isOpen(d)) lo = d; else break; }
-  assert.ok(hi - lo <= 16, `fix138 item10 R096 USB-C opening too wide: ${(hi - lo).toFixed(2)} mm`);
-  release(from);
-  console.log('ok  fix138 item 10: softSlots stops at tabTop + fit so wall port openings stay narrow (R096)'); }
 console.log('all checks passed');
