@@ -47,11 +47,12 @@
       <div class="field" data-only="kb">
         <button id="editKeys" aria-pressed="false" title="Pick a key on the model to move or remove it (E)">Edit keys on the model</button>
         <div id="editHint" class="field" hidden>
-          <p>Pick a key on the model, then move it 0.5 mm, turn it 1° or remove it<span class="onkeys"> (keyboard: arrows, Shift for 5 mm, [ and ] to turn, Delete to remove)</span><span class="ontouch"> with the buttons below</span>. Both halves change together.</p>
+          <p>Pick a key on the model, then move it 0.5 mm, turn it 1° or remove it<span class="onkeys"> (keyboard: arrows, Shift for 5 mm, [ and ] to turn, Delete to remove)</span><span class="ontouch"> with the buttons below</span>. A move changes both halves<span data-left>; a removal too, unless Change both halves is off: then only the half you picked it on</span>.</p>
           <div class="pad" role="group" aria-label="Move the picked key">
             <button data-nudge="0,0,1" aria-label="Turn left 1°">⟲</button><button data-nudge="0,0.5,0" aria-label="Up 0.5 mm">↑</button><button data-nudge="0,0,-1" aria-label="Turn right 1°">⟳</button>
             <button data-nudge="-0.5,0,0" aria-label="Left 0.5 mm">←</button><button data-nudge="0,-0.5,0" aria-label="Down 0.5 mm">↓</button><button data-nudge="0.5,0,0" aria-label="Right 0.5 mm">→</button>
           </div>
+          <label class="set" data-left><span>Change both halves</span><input id="editBoth" type="checkbox" role="switch" checked></label>
           <button id="editRemove" disabled>Remove key</button>
           <button id="editReset">Reset moves and removed keys</button>
           <p id="editNote" hidden></p>
@@ -154,7 +155,7 @@
         <div class="field"><span>Format</span><select id="format" hidden><option value="stl">STL</option><option value="step">STEP</option></select></div>
         <p>STL to print. STEP (mesh faces) for CAD: features can be added, fillets and holes are not resizable.</p>
         <div class="row"><button data-stl="body">Case, right</button><button data-stl="body" data-left>Case, left</button><button data-stl="bottom">Bottom, right</button><button data-stl="bottom" data-left>Bottom, left</button></div>
-        <div class="row" id="hingeOut"><button data-stl="tentBase">Tent base, right</button><button data-stl="tentBase" data-left>Tent base, left</button><button data-stl="stand" title="The stand and its two pins, laid out to print. Print one per half">Stand + pins</button></div>
+        <div class="row" id="hingeOut"><button data-stl="tentBase">Tent base, right</button><button data-stl="tentBase" data-left>Tent base, left</button><button id="standRight" data-stl="stand" title="The stand and its two pins, laid out to print. Print one per half">Stand + pins</button><button id="standLeft" data-stl="stand" data-left hidden title="The left half's stand and pins, when its footprint differs from the right's">Stand + pins, left</button></div>
         <div class="row" data-only="kb"><button id="wiring" title="Which row and column wire each key is on, both halves, as a QMK info.json. With a KB2040 placed its pins are filled in; otherwise fill in your own">Wiring map (QMK)</button><button id="wiringZmk" title="The same matrix for ZMK, the firmware for the wireless kits: the matrix-transform block of a split shield. The pins go in each half's own overlay and are yours to write">Wiring map (ZMK)</button></div>
       </details>
       <div class="row"><button id="reset" title="Every setting back to where it started">Start over</button></div>

@@ -1,28 +1,44 @@
 // What the page knows: the shape (it lives in the URL, so a link is a design), the last build, and the parts placed in it.
 import type * as THREE from 'three';
-import { DEFAULTS, OPTIONAL, SLIDERS, SWITCHES, type Bit, type Key, type Mesh, type Params } from './geom.ts';
+import { DEFAULTS, OPTIONAL, SLIDERS, SWITCHES, layout, settle, type Bit, type Key, type Mesh, type Params } from './geom.ts';
+import type { ManifoldToplevel } from 'manifold-3d';
 import type { Solid } from './kind.ts';
 import { PRESETS } from './boards.ts';
 import { LIDS, SHAPES } from './box.ts';
 import { SCREWS } from './screws.ts';
 
 /** tentBase / stand / flap: the hinged tenting base, its stand as printed (with the pins) and in place folded; hinge: its axis and pivot (x, z) and each step's [tent, stand swing] in degrees. */
-type Half = { body: Mesh; bottom: Mesh; plate: number[]; need?: number; needBy?: string; warn: string[]; pcb?: Mesh; tentBase?: Mesh; stand?: Mesh; flap?: Mesh; hinge?: { axis: number[]; pivot: number[]; poses: number[][] } };
-/** left: the left half when it is not simply the mirror (a part in one half only), still in the right hand's frame. */
+type Half = { keys: Key[]; all?: Key[]; size: number[]; screws: number[][]; reach?: number; body: Mesh; bottom: Mesh; plate: number[]; need?: number; needBy?: string; warn: string[]; pcb?: Mesh; tentBase?: Mesh; stand?: Mesh; flap?: Mesh; hinge?: { axis: number[]; pivot: number[]; poses: number[][] } };
+/** left: the left half when it is not simply the mirror (a part in one half only, keys removed from one half only), still in the right hand's frame. */
 /** lifts: in an enclosure, where each hanging part went ([id, z]): up against the ceiling (mount.ts). */
 /** screws: where they went; reach: how long a screw fits there (screws.ts buy). */
-export type Built = Half & { n: number; error?: string; keys: Key[]; all?: Key[]; size: number[]; ms: number; smooth?: boolean; left?: Half; caps?: Mesh; lifts?: number[][]; screws: number[][]; reach?: number; standoffs?: { size: 'm2' | 'm25' | 'm3'; reach: number }[] };
+export type Built = Half & { n: number; error?: string; ms: number; smooth?: boolean; left?: Half; caps?: Mesh; lifts?: number[][]; standoffs?: { size: 'm2' | 'm25' | 'm3'; reach: number }[] };
 export type Placed = { id: number; name: string; mesh: THREE.Mesh; full: THREE.BufferGeometry; solids?: Solid[]; headers: boolean; points: Float32Array; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; under?: number; low?: Float32Array; li: HTMLElement; port: number; loose: boolean; side: number; mount?: number[]; stem?: number; top?: number; src?: string; drop: () => void };
 /** port / loose / side: see Part. top: where its upper face sits. src: its name on the shelf, so the link can bring it back. at: a saved position + quaternion. to: a seat to take, [x, y, quarter turns]. behind: in the row behind the keys, this far across them (0 to 1). stem: it stands up through the top (a knob, a stick): the height its stem starts at, in its own frame. */
 export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number; behind?: number; headers?: boolean; off?: number; mount?: number[] };
 
 export const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 
+/** The shape plus goneL: the left half's removed keys, only while they differ from the right's (gone); none, the left is the mirror. */
+export type Design = Params & { goneL?: number[] };
+/** goneL as kept: none when it removes the same keys as gone, so a link where both halves match is the link it always was. */
+export const leftGone = (gone: number[], goneL?: number[]) => goneL && (goneL.length !== gone.length || goneL.some(i => !gone.includes(i))) ? goneL : undefined;
+/** The left half's shape when it has keys of its own (the worker builds it apart): none where there is one half (an enclosure, a one-piece
+ *  board), or where goneL lays out the same keys as the right (on its own PCB the board puts every key; ids past the layout; a refused removal). */
+export function leftShape(m: ManifoldToplevel | undefined, p: Design, keys: Key[]): Design | undefined {
+  if (!p.goneL || p.mode === 'box' || PRESETS[p.preset]?.one) return;
+  const q: Design = { ...p, gone: p.goneL }, ids = layout(m, settle(q)).map(k => k.id);
+  return ids.length !== keys.length || ids.some((id, i) => id !== keys[i].id) ? q : undefined;
+}
+/** The left half was built with other keys than the right: each half shows, counts and wires its own. */
+export const ownKeys = (r: Built) => !!r.left && (r.left.keys.length !== r.keys.length || r.left.keys.some((k, i) => k.id !== r.keys[i].id));
+/** What a new set of keys starts from: keys moved or removed by hand belong to the old keys (preset, counts, reset). */
+export const UNKEYED = { edits: [] as number[][], gone: [] as number[], goneL: undefined };
 // the link is someone else's text: only known keys, in range, get in
 const link: Record<string, unknown> = (() => { try { const o = JSON.parse(decodeURIComponent(location.hash.slice(1))); return o && typeof o === 'object' ? o : {}; } catch { return {}; } })();
 /** The shape a link describes: only known keys, in range. */
-export function fromLink(o: Record<string, unknown> = link): Params {
-  const p = { ...DEFAULTS };
+export function fromLink(o: Record<string, unknown> = link): Design {
+  const p: Design = { ...DEFAULTS };
   const off = new Set(Object.values(OPTIONAL).map(([k]) => k));         // a feature that is off is 0, whatever its slider's range
   for (const s of SLIDERS) if (typeof s !== 'string' && Number.isFinite(Number(o[s[0]]))) p[s[0]] = off.has(s[0]) && Number(o[s[0]]) === 0 ? 0 : Math.min(s[3], Math.max(s[2], Number(o[s[0]])));
   for (const k of ['cols', 'rows', 'inner', 'thumbs', 'thumbRows', 'addThumbs'] as const) p[k] = Math.round(p[k]);
@@ -38,7 +54,9 @@ export function fromLink(o: Record<string, unknown> = link): Params {
   // keys moved by hand: [key, across, up, turn], kept within a key's reach of where the layout put them
   if (Array.isArray(o.edits)) p.edits = o.edits.filter((e): e is number[] => Array.isArray(e) && e.length === 4 && e.every(Number.isFinite) && Number.isInteger(e[0]) && e[0] >= 0 && e[0] < 200).slice(0, 200)
     .map(([i, dx, dy, dr]) => [i, Math.max(-40, Math.min(40, dx)), Math.max(-40, Math.min(40, dy)), Math.max(-90, Math.min(90, dr))]);
-  if (Array.isArray(o.gone)) p.gone = [...new Set(o.gone.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 200))].slice(0, 200);
+  const id = (i: unknown): i is number => Number.isInteger(i) && (i as number) >= 0 && (i as number) < 200, ids = (a: unknown[]) => [...new Set(a.filter(id))].slice(0, 200);
+  if (Array.isArray(o.gone)) p.gone = ids(o.gone);
+  if (Array.isArray(o.goneL) && o.goneL.length <= 200 && o.goneL.every(id) && p.mode !== 'box' && !PRESETS[p.preset]?.one) { const gl = leftGone(p.gone, ids(o.goneL)); if (gl) p.goneL = gl; }   // a list with anything else in it is not the left half's, nor is one where there is one half: the left is the right's
   if (!p.preset && Array.isArray(o.thumb) && o.thumb.length === 3 && o.thumb.every(Number.isFinite) && o.thumb[0] >= -110 && o.thumb[0] <= 30 && o.thumb[1] >= -110 && o.thumb[1] <= 20 && o.thumb[2] >= -40 && o.thumb[2] <= 110) p.thumb = [...o.thumb];
   if ((typeof o.lift === 'number' || typeof o.lift === 'string') && Number.isFinite(Number(o.lift)) && Number(o.lift) > 0) p.lift = Math.min(300, Number(o.lift));   // match SLIDERS' string acceptance, refuse booleans/objects
   if ((typeof o.soft === 'number' || typeof o.soft === 'string') && String(o.soft).trim() !== '' && Number.isFinite(Number(o.soft))) {

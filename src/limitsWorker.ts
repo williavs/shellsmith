@@ -2,11 +2,11 @@
 import Module from 'manifold-3d';
 import wasm from 'manifold-3d/manifold.wasm?url';
 import { limits } from './limits';
-import type { Params } from './geom';
+import type { Design } from './state';
 
 const ready = Module({ locateFile: () => wasm }).then(m => (m.setup(), m));
 let latest = 0;
-onmessage = async (e: MessageEvent<{ n: number; p: Params }>) => {
+onmessage = async (e: MessageEvent<{ n: number; p: Design }>) => {
   const { n, p } = e.data, m = await ready;
   latest = n;
   const lim = await limits(m, p, () => latest !== n);

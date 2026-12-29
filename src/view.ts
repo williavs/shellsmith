@@ -95,6 +95,7 @@ function hand(left: boolean) {
   btnCaps.visible = !own && !!S.last?.caps && shown.case;
   board.visible = !!(own ? L : S.last)?.pcb && shown.pcb;
   caps.visible = shown.caps;
+  for (const c of caps.children) c.visible = c.userData.left === undefined || c.userData.left === left;   // a hand's own caps (caps.ts) only in its own pass
   const h = (own ? L : S.last)?.hinge, at = h && pose.selectedIndex > 0 ? h.poses[pose.selectedIndex - 1] : [0, 0];   // the tent step on show: the case turned on the hinge, the stand swung out
   const base = shown.base && !!h;
   tentBase.visible = flap.visible = !own && base; tentBaseL.visible = flapL.visible = own && base;
@@ -105,18 +106,24 @@ function hand(left: boolean) {
   onHand.forEach(f => f(left));
 }
 
-/** Everything shown, in the world: the right hand as built, and the left as its mirror about the seam. */
+/** Run fn on the scene as one hand's pass draws it (the left: its own case, caps, plate lift and parts, still unmirrored), then put it back
+ *  as the last pass leaves it (the right). Anything that reads the scene for one hand (fit, picking, measuring) goes through here. */
+export function posed<T>(left: boolean, fn: () => T): T {
+  hand(left); half.updateMatrixWorld(true);
+  const r = fn();
+  hand(false); half.updateMatrixWorld(true);
+  return r;
+}
+/** Everything shown, in the world: the right hand as built, and the left as its own pass mirrored about the seam. */
 export function bounds() {
-  hand(false);
-  half.updateMatrixWorld(true);
   const box = new THREE.Box3();
-  half.traverseVisible(o => {
+  for (const left of whole() ? [false] : [false, true]) posed(left, () => half.traverseVisible(o => {
     const g = (o as THREE.Mesh).geometry;
     if (!(o as THREE.Mesh).isMesh || !g?.attributes.position?.count) return;
     g.boundingBox ?? g.computeBoundingBox();
-    box.union(g.boundingBox!.clone().applyMatrix4(o.matrixWorld));
-  });
-  if (!whole() && !box.isEmpty()) box.union(new THREE.Box3(new THREE.Vector3(2 * seam - box.max.x, box.min.y, box.min.z), new THREE.Vector3(2 * seam - box.min.x, box.max.y, box.max.z)));
+    const b = g.boundingBox!.clone().applyMatrix4(o.matrixWorld);
+    box.union(left ? b.set(new THREE.Vector3(2 * seam - b.max.x, b.min.y, b.min.z), new THREE.Vector3(2 * seam - b.min.x, b.max.y, b.max.z)) : b);
+  }));
   return box;
 }
 
@@ -209,13 +216,14 @@ export function showBuilt(r: Built) {
   if (r.pcb) show(board, r.pcb);
   if (r.tentBase) { show(tentBase, r.tentBase, sm); show(flap, r.flap!, sm); }
   if (r.left?.tentBase) { show(tentBaseL, r.left.tentBase, sm); show(flapL, r.left.flap!, sm); }
-  const was = pose.value;                                          // the tent steps on offer: flat, then each of this build's
-  pose.replaceChildren(new Option('Flat'), ...(r.hinge?.poses ?? []).map(([t]) => new Option(`${t}°`)));
+  const poses = (r.hinge ?? r.left?.hinge)?.poses ?? [], was = pose.value;   // the tent steps on offer: flat, then each of this build's
+  pose.replaceChildren(new Option('Flat'), ...poses.map(([t]) => new Option(`${t}°`)));
   pose.value = [...pose.options].some(o => o.value === was) ? was : 'Flat';
-  pose.disabled = !r.hinge;
+  pose.disabled = !poses.length;
   body.geometry.computeBoundingBox();
   const b = body.geometry.boundingBox!;
-  seam = b.min.x - 12;                                             // the left hand is the right mirrored about here
+  bodyL.geometry.computeBoundingBox();
+  seam = Math.min(b.min.x, r.left ? bodyL.geometry.boundingBox!.min.x : b.min.x) - 12;   // the left hand is the right mirrored about here, clear of both halves' inner edges
   grid.position.set(whole() ? (b.min.x + b.max.x) / 2 : seam, (b.min.y + b.max.y) / 2, -S.p.floor);   // the desk centred under the board: a split one about its seam
   if (S.reframe) { aim(LOOKS.iso); S.reframe = false; } else if (fresh && !touched) aim();
 }

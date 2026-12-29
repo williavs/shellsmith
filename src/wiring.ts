@@ -19,14 +19,15 @@ export function matrix(keys: Key[]): [number, number][] {
 // side then its right. GP0 is left free and GP1 carries the link between the halves.
 const KB2040 = ['GP2', 'GP3', 'GP4', 'GP5', 'GP6', 'GP7', 'GP8', 'GP9', 'GP29', 'GP28', 'GP27', 'GP26', 'GP18', 'GP20', 'GP19', 'GP10'];
 
-/** Both halves as a QMK info.json: the left half first (mirrored), the right half on the rows after it, as QMK splits do. With a KB2040 in each
+/** Both halves as a QMK info.json: the left half first (mirrored), the right half on the rows after it, as QMK splits do. left: the left
+ *  half's keys when it has its own (a key removed from one half only); each half is wired on its own, in the matrix size of the larger. With a KB2040 in each
  *  half the pins are filled in (columns first, the same on both halves); with any other controller every pin
  *  is NO_PIN (QMK's own word for none, so the file is still valid) and yours to replace. Checked against QMK's keyboard.jsonschema, not compiled. */
-export function qmkInfo(keys: Key[], pitch: number, kb2040 = false, one = false) {
-  const at = matrix(keys), rows = Math.max(...at.map(a => a[0])) + 1, cols = Math.max(...at.map(a => a[1])) + 1;
-  const xs = keys.map(k => k.x / pitch), ys = keys.map(k => -k.y / pitch), x0 = Math.min(...xs), y0 = Math.min(...ys), span = Math.max(...xs) - x0, r2 = (v: number) => Math.round(v * 100) / 100;
-  const half = (left: boolean) => keys.map((k, i) => ({
-    matrix: [at[i][0] + (left ? 0 : rows), at[i][1]], x: r2(left ? span - (xs[i] - x0) : span + 2 + xs[i] - x0), y: r2(ys[i] - y0),
+export function qmkInfo(keys: Key[], pitch: number, kb2040 = false, one = false, left = keys) {
+  const at = matrix(keys), atL = matrix(left), rows = Math.max(...at.map(a => a[0]), ...atL.map(a => a[0])) + 1, cols = Math.max(...at.map(a => a[1]), ...atL.map(a => a[1])) + 1;
+  const xs = keys.map(k => k.x / pitch), ys = keys.map(k => -k.y / pitch), all = [...keys, ...left], x0 = Math.min(...all.map(k => k.x / pitch)), y0 = Math.min(...all.map(k => -k.y / pitch)), span = Math.max(...all.map(k => k.x / pitch)) - x0, r2 = (v: number) => Math.round(v * 100) / 100;
+  const half = (isLeft: boolean) => (isLeft ? left : keys).map((k, i) => ({
+    matrix: isLeft ? atL[i] : [at[i][0] + rows, at[i][1]], x: r2(isLeft ? span - (k.x / pitch - x0) : span + 2 + k.x / pitch - x0), y: r2(-k.y / pitch - y0),
     ...(k.w && k.w !== 1 ? { w: k.w } : {}), ...(k.h && k.h !== 1 ? { h: k.h } : {}),
   }));
   // a one-piece board: every key once, no link between halves, so the KB2040's two serial pins are matrix pins too

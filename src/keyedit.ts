@@ -1,46 +1,55 @@
 // Keys moved or removed by hand on the model: pick a cap, nudge or remove it. Moves (S.p.edits) and removals (S.p.gone) live in the design
-// (applied in geom.ts layout()), so they are in the link, in undo and in the print. Both hands change together: the left is the mirror.
+// (applied in geom.ts layout()), so they are in the link, in undo and in the print. Moves change both hands (the left is the mirror); a removal
+// can be one hand's only (S.p.goneL, the left's list; the worker then builds the left half on its own).
 import * as THREE from 'three';
 import { onBuilt, rebuild, syncLink } from './build';
 import { onPcb } from './geom';
 import { capAt } from './press';
-import { $, S } from './state';
+import { $, S, UNKEYED, leftGone, whole } from './state';
 import { measuring } from './measure';
 import { canvas, caps, draw, gizmo, onHand, paint, themed } from './view';
 
-const btn = $<HTMLButtonElement>('#editKeys'), hint = $('#editHint'), del = $<HTMLButtonElement>('#editRemove'), note = $('#editNote'), lit = paint(themed('--accent')), tried = new Set<number>();
+const btn = $<HTMLButtonElement>('#editKeys'), both = $<HTMLInputElement>('#editBoth'), hint = $('#editHint'), del = $<HTMLButtonElement>('#editRemove'), note = $('#editNote'), lit = paint(themed('--accent')), tried = new Set<number>();
 let on = false, key: number | undefined, left = false, down = [0, 0];
 const say = (msg = '') => { note.textContent = msg; note.hidden = !msg; if (msg) note.scrollIntoView({ block: 'nearest' }); };
 
-export function editKeys(now = !on) {
-  on = now && !onPcb(S.p); if (!on) { key = undefined; say(); }
-  btn.setAttribute('aria-pressed', String(on)); hint.hidden = !on; draw();
-}
-export function pick(k?: number, isLeft = false) { key = k; left = isLeft; say(); draw(); }
+const keysOf = (isLeft: boolean) => (isLeft && S.last!.left || S.last!).keys;
 const canRemove = () => {
   if (key === undefined || !S.last) return false;
-  const k = S.last.keys.find(q => q.id === key);
-  return !!k && (!!k.thumb || S.last.keys.filter(q => !q.thumb).length > 1);
+  const keys = keysOf(left), k = keys.find(q => q.id === key);
+  return !!k && (!!k.thumb || keys.filter(q => !q.thumb).length > 1);
 };
+const pad = [...hint.querySelectorAll<HTMLButtonElement>('[data-nudge]')];
+const syncPad = () => { for (const b of pad) b.disabled = key === undefined; del.disabled = !canRemove(); };
+export function editKeys(now = !on) {
+  on = now && !onPcb(S.p); if (!on) { key = undefined; say(); }
+  btn.setAttribute('aria-pressed', String(on)); hint.hidden = !on; syncPad(); draw();
+}
+export function pick(k?: number, isLeft = false) { key = k; left = isLeft; say(); syncPad(); draw(); }
 export function remove() {
   if (!canRemove()) return;
   tried.add(key!); say();
-  S.p.gone = [...S.p.gone.filter(i => i !== key), key!];                                               // a new array: S.p.gone starts as DEFAULTS' own
-  key = undefined; draw(); rebuild();
+  const add = (list: number[]) => [...list.filter(i => i !== key), key!], L = S.p.goneL ?? S.p.gone, two = both.checked || whole();   // new arrays: S.p.gone starts as DEFAULTS' own. A one-piece board has one list
+  const right = two || !left ? add(S.p.gone) : S.p.gone, gl = leftGone(right, two || left ? add(L) : L);
+  if (gl) S.p.goneL = gl; else delete S.p.goneL;
+  S.p.gone = right;
+  key = undefined; syncPad(); draw(); rebuild();
 }
 btn.onclick = () => editKeys();
 del.onclick = () => remove();
-$('#editReset').onclick = () => { S.p.edits = []; S.p.gone = []; key = undefined; tried.clear(); say(); rebuild(); };
+$('#editReset').onclick = () => { Object.assign(S.p, UNKEYED); delete S.p.goneL; key = undefined; tried.clear(); say(); rebuild(); };
 for (const b of hint.querySelectorAll<HTMLButtonElement>('[data-nudge]')) b.onclick = () => { const [x, y, r] = b.dataset.nudge!.split(',').map(Number); nudge(x, y, r); };   // the same moves as the keys, for a touch screen
 onBuilt.push(r => {
   btn.disabled = onPcb(S.p); if (on && btn.disabled) editKeys(false);                                  // on its own PCB the board puts the keys
-  if (key !== undefined && !r.keys.some(k => k.id === key)) key = undefined;
+  if (key !== undefined && !(left && r.left || r).keys.some(k => k.id === key)) key = undefined;                 // the hand it was picked in: a key only the left has stays picked
   if (document.body.classList.contains('building')) return;                                            // wait for the newest build before dropping skipped removals
   say();
-  if (!onPcb(S.p) && S.p.mode === 'kb' && S.p.gone.length) {
-    const kept = new Set(r.keys.map(k => k.id)), next = S.p.gone.filter(i => !kept.has(i));
-    if (next.length !== S.p.gone.length) {
-      if ([...tried].some(i => kept.has(i))) say('That key holds the board together: it stays.');
+  if (!onPcb(S.p) && S.p.mode === 'kb') {
+    const L = r.left ?? r, keptR = new Set(r.keys.map(k => k.id)), keptL = new Set(L.keys.map(k => k.id)), known = new Set((L.all ?? L.keys).map(k => k.id));
+    const next = S.p.gone.filter(i => !keptR.has(i)), nextL = S.p.goneL?.filter(i => !keptL.has(i) && known.has(i));   // the left's list also loses ids its layout does not have
+    if (next.length !== S.p.gone.length || nextL?.length !== S.p.goneL?.length) {
+      if ([...tried].some(i => S.p.gone.includes(i) && keptR.has(i) || S.p.goneL?.includes(i) && keptL.has(i))) say('That key holds the board together: it stays.');
+      const gl = leftGone(next, nextL); if (gl) S.p.goneL = gl; else delete S.p.goneL;
       S.p.gone = next; syncLink();                                                                     // drop skipped removals from the link without adding an undo step or rebuilding
     }
   }
@@ -77,10 +86,8 @@ addEventListener('keydown', e => {
   e.preventDefault(); e.stopImmediatePropagation();                                            // the view's own keys (viewbar.ts) wait
 }, { capture: true });
 // the picked key lit in the hand it was picked in, every pass: caps are made anew on every build, so this asks nothing of them
-const pad = [...hint.querySelectorAll<HTMLButtonElement>('[data-nudge]')];
 onHand.push(hand => {
-  for (const b of pad) b.disabled = key === undefined;
-  del.disabled = !canRemove();
+  syncPad();
   for (const c of caps.children as THREE.Mesh[]) {
     c.userData.was ??= c.material;
     c.material = on && c.userData.key === key && hand === left ? lit : c.userData.was;

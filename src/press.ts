@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { SWITCHES } from './geom';
 import { measuring } from './measure';
 import { S } from './state';
-import { camera, canvas, caps, draw, gizmo, mirrorX, onFrame, onHand } from './view';
+import { camera, canvas, caps, draw, gizmo, mirrorX, onFrame, onHand, posed } from './view';
 
 const DOWN = 60, UP = 140, still = matchMedia('(prefers-reduced-motion: reduce)'), ray = new THREE.Raycaster();
 /** cap: the one held; base: where dress() put it; left: which hand; at / from / to: when this move began, and the depth from and to (0 up, 1 down). */
@@ -20,7 +20,7 @@ export function capAt(e: PointerEvent) {
   let best: { cap: THREE.Object3D; d: number; left: boolean } | undefined;
   for (const [r, left] of tries) {
     ray.ray.copy(r);
-    const hit = caps.visible ? ray.intersectObjects(caps.children, false)[0] : undefined;   // legends are the cap's children: the cap itself is what moves
+    const hit = posed(left, () => caps.visible ? ray.intersectObjects(caps.children.filter(c => c.visible), false)[0] : undefined);   // legends are the cap's children: the cap itself is what moves. The raycaster ignores visibility
     if (hit && (!best || hit.distance < best.d)) best = { cap: hit.object, d: hit.distance, left };
   }
   return best;

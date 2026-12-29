@@ -1,6 +1,6 @@
 // The geometry worker's client: one build at a time, the newest request wins. Every request also writes the design into the link.
 import type { Mesh } from './geom';
-import { $, S, parts, ready, waiting as loading, type Built, type Placed } from './state';
+import { $, S, ownKeys, parts, ready, waiting as loading, type Built, type Placed } from './state';
 
 export const onBuilt: ((r: Built) => void)[] = [], onPrinted: ((r: { body: Mesh; ink: Mesh }) => void)[] = [], onCoupon: ((m: Mesh) => void)[] = [];
 const stat = $('#stat'), warn = $('#warn'), sent = new Set<number>();
@@ -62,5 +62,7 @@ function built(r: Built) {
   S.last = r; ready(); document.body.classList.add('ready');
   onBuilt.forEach(f => f(r));
   warn.textContent = [...r.warn, ...(r.left?.warn ?? []).filter(w => !r.warn.includes(w)).map(w => `Left half: ${w}`)].join(' ');
-  stat.textContent = [`${r.size.map(v => v.toFixed(0)).join(' × ')} mm`, ...r.keys.length ? [`${r.keys.length} keys`] : [], `built in ${r.ms.toFixed(0)} ms`].join(' · ');
+  const size = (h: { size: number[] }) => `${h.size.map(v => v.toFixed(0)).join(' × ')} mm`;   // the left half's too when it is built apart and comes out another size
+  const two = !!r.left && size(r.left) !== size(r); stat.classList.toggle('two', two);
+  stat.textContent = [two ? `${size(r.left!).slice(0, -3)} left, ${size(r)} right` : size(r), ...r.keys.length ? [ownKeys(r) ? `${r.left!.keys.length} keys left, ${r.keys.length} right${r.left!.keys.length === r.keys.length ? ', not the same keys' : ''}` : `${r.keys.length} keys`] : [], `built in ${r.ms.toFixed(0)} ms`].join(' · ');
 }
