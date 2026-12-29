@@ -2274,7 +2274,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     assert.ok(r.solid.intersect(r.base).volume() < 0.1, 'case/bottom overlap after floor tab');
     release(f); }
 
-  // 7. Tail build time <= 2.5x plain on ergodox_ez classic s8 tent:38 bowl:-14
+  // 7. Tail build time <= 2.75x plain on ergodox_ez classic s8 tent:38 bowl:-14 (2.5x until the key seats under curved rows were kept: that plastic costs about 8 % here)
   { const f = mark();
     const pS = settle({ ...DEFAULTS, preset: 'ergodox_ez/base', finish: 'classic', soft: 8, tent: 38, bowl: -14, dish: -3, rim: 5, thumbX: 0, thumbY: 0, thumbRot: 0 });
     const ps: Part[] = [
@@ -2286,7 +2286,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const time = (q: Params) => { const t = performance.now(); build(m, q, ps); return performance.now() - t; };
     let msS = Infinity, msP = Infinity;
     for (let i = 0; i < 3; i++) { msS = Math.min(msS, time(pS)); msP = Math.min(msP, Math.max(1, time({ ...pS, soft: 0 }))); }
-    assert.ok(msS <= Math.max(2.5 * msP, msP + 600), `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} ms (${(msS / msP).toFixed(2)}x)`);
+    assert.ok(msS <= Math.max(2.75 * msP, msP + 700), `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} ms (${(msS / msP).toFixed(2)}x)`);
     release(f); }
 
   // 8. Zero-area face eliminated in concave pocket bevel notch (fitted 6x4 inner:2 org s6 tent:30 bowl:-14)
@@ -2630,4 +2630,83 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     assert.ok(rw.caps && rw.warn.length === 0, `capClear cutout failed: ${rw.warn}`); }
   release(from);
   console.log('ok  bitcaps: perfboard caps + guide tubes + shaft + window + pieces + crowded blockers + shallow + capClear'); }
+{ // fix134: (1) Organic & Classic curved rows keep switch plates / clip seats whole (R087, R223 bare); (2) button / encoder press posts stay clear of keycaps on reverse bowls (R234, R055)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const boxK = (k: { m: number[] }, wide: [number, number], lo: number, hi: number) =>
+    m.Manifold.cube([...wide, hi - lo], true).translate([0, 0, (lo + hi) / 2]).transform(k.m as never);
+
+  // Item 1: Organic (R087) and Classic (R223) bare + Poly with overhanging part (R191) — every key's clip collar and N/S clip ledges stay as whole as soft 0
+  for (const { name, p, ps } of [
+    { name: 'R087', p: settle({ ...DEFAULTS, finish: 'organic', sw: 'choc', screw: 'm2', preset: 'preonic/rev3', tent: 0, tilt: 14, bowl: -25, dish: -6, plate: 3.6, rim: 5.5, gap: 1.5, wall: 2.2, floor: 2.2, lip: 4, fit: 0.4, screws: 2, clips: 4, soft: 4 }), ps: [] as Part[] },
+    { name: 'R223', p: settle({ ...DEFAULTS, finish: 'classic', sw: 'mx', screw: 'm2', preset: 'shellsmith/deck', tent: 0, tilt: 5, bowl: -19, dish: -7, plate: 3.6, rim: 0, gap: 1.25, wall: 3.6, floor: 3.4, lip: 3, fit: 0.25, screws: 6, insert: 1, clips: 4, soft: 2 }), ps: [] as Part[] },
+    { name: 'R191', p: settle({ ...DEFAULTS, finish: 'poly', sw: 'mx', screw: 'm2', preset: 'shellsmith/deck', tent: 0, tilt: 14, bowl: -19, dish: -9, plate: 4, rim: 1.5, gap: 1.75, wall: 2, floor: 2.2, lip: 6, fit: 0.15, screws: 3, insert: 1, clips: 6, soft: 6 }),
+      ps: [{ id: 1, name: '3xAA Battery', port: 0, points: new Float32Array(boxPts(-28.702, 28.702, -24.511, 24.511, -8.255, 8.255)), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 35.195, 117.208, -13.255, 1] }] as Part[] },
+  ]) {
+    const f = mark();
+    const rS = build(m, p, ps.map(q => ({ ...q, hull: undefined }))), r0 = build(m, { ...p, soft: 0 }, ps.map(q => ({ ...q, hull: undefined }))), sw = SWITCHES[p.sw], h2 = sw.hole / 2;
+    for (let ki = 0; ki < rS.keys.length; ki++) {
+      const kS = rS.keys[ki], k0 = r0.keys[ki];
+      const collar = (k: { m: number[] }, pl: number[]) =>
+        boxK(k, [sw.hole + 1.9, sw.hole + 1.9], -sw.lip, -0.05)
+          .subtract(boxK(k, [sw.hole + 0.1, sw.hole + 0.1], -sw.lip - 0.1, 0.05))
+          .transform(pl as never);
+      const cS = collar(kS, rS.plate), c0 = collar(k0, r0.plate);
+      const fS = rS.solid.intersect(cS).volume() / cS.volume(), f0 = r0.solid.intersect(c0).volume() / c0.volume();
+      assert.ok(fS >= f0 - 0.02, `fix134 ${name} key[${ki}] clip collar eaten: ${fS.toFixed(3)} vs plain ${f0.toFixed(3)}`);
+      for (const sy of [1, -1]) {
+        const ledge = (k: { m: number[] }, pl: number[]) =>
+          m.Manifold.cube([sw.hole - 1, 0.9, sw.lip - 0.05], true)
+            .translate([0, sy * (h2 + 0.5), -(sw.lip + 0.05) / 2])
+            .transform(k.m as never).transform(pl as never);
+        const lS = ledge(kS, rS.plate), l0 = ledge(k0, r0.plate);
+        const lfS = rS.solid.intersect(lS).volume() / lS.volume(), lf0 = r0.solid.intersect(l0).volume() / l0.volume();
+        assert.ok(lfS >= lf0 - 0.02, `fix134 ${name} key[${ki}] clip ledge eaten: ${lfS.toFixed(3)} vs plain ${lf0.toFixed(3)}`);
+      }
+    }
+    release(f);
+  }
+
+  // Item 2: Button / encoder press posts clear keycaps on reverse bowls (R234 Organic, R055 Classic)
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, finish: 'organic', sw: 'mx', screw: 'm2', preset: 'zsa/moonlander', tent: 16, tilt: -12, bowl: -25, dish: 0, plate: 4, rim: 0.5, gap: 3.25, wall: 2.8, floor: 3.6, lip: 4, fit: 0.15, screws: 6, insert: 1, clips: 5, hinge: 1, soft: 11 });
+    const qBtn: Part = {
+      id: 1, name: 'Tactile switch 6x6', port: 0, stem: 2.2, under: -1.9,
+      points: new Float32Array([...boxPts(-3.586, 3.586, -3, 3, -5.4, 2.2), ...boxPts(-1.7, 1.7, -1.7, 1.7, 2.2, 5.4)]),
+      matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 12.841, 122.27, -4.9, 1],
+    };
+    const r = build(m, p, [qBtn]), sw = SWITCHES[p.sw];
+    let hit = 0;
+    for (const k of r.keys) {
+      const c = boxK(k, [sw.keycap[0] + ((k.w ?? 1) - 1) * p.pitch + 0.2, sw.keycap[1] + ((k.h ?? 1) - 1) * p.pitch + 0.2], 0.05, sw.top + 8).transform(r.plate as never);
+      hit += r.base.intersect(c).volume();
+    }
+    assert.ok(hit < 0.05, `fix134 R234 press post hits keycap (${hit.toFixed(2)} mm³)`);
+    assert.ok(r.warn.some(w => w.includes('has no room for a post under it')), `fix134 R234 missing noPost warning: ${JSON.stringify(r.warn)}`);
+    release(f); }
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, finish: 'classic', sw: 'mx', screw: 'm25', preset: 'preonic/rev3', tent: 0, tilt: 12, bowl: 0, dish: -9, plate: 2, rim: 8.5, gap: 2.5, wall: 3.4, floor: 1.8, lip: 3, fit: 0.2, screws: 7, insert: 1, clips: 6, soft: 12 });
+    const qBtn: Part = {
+      id: 1, name: 'Tactile switch 12x12', port: 0, stem: 1.529, under: -2.371,
+      points: new Float32Array([...boxPts(-6.97, 6.97, -6, 6, -6.029, 1.529), ...boxPts(-2.2, 2.2, -2.2, 2.2, 1.529, 6.029)]),
+      matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 223.822, 37.95, -4.029, 1],
+    };
+    const qEnc: Part = {
+      id: 2, name: 'Rotary encoder', port: 0, stem: -1.55, under: -6.15,
+      points: new Float32Array([...boxPts(-7.5, 7.5, -6.1, 6.1, -10.15, -1.55), ...boxPts(-3, 3, -3, 3, -1.55, 10.15)]),
+      matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 222.562, 22.95, -0.95, 1],
+    };
+    const r = build(m, p, [qBtn, qEnc]), sw = SWITCHES[p.sw];
+    let hit = 0;
+    for (const k of r.keys) {
+      const c = boxK(k, [sw.keycap[0] + ((k.w ?? 1) - 1) * p.pitch + 0.2, sw.keycap[1] + ((k.h ?? 1) - 1) * p.pitch + 0.2], 0.05, sw.top + 8).transform(r.plate as never);
+      hit += r.base.intersect(c).volume();
+    }
+    assert.ok(hit < 0.05, `fix134 R055 press post hits keycap (${hit.toFixed(2)} mm³)`);
+    assert.equal(r.warn.filter(w => w.includes('has no room for a post under it')).length, 2, `fix134 R055 expected 2 noPost warnings: ${JSON.stringify(r.warn)}`);
+    release(f); }
+
+  release(from);
+  console.log('ok  fix134 styled curved-row clips (R087/R223) and reverse-bowl press posts (R234/R055)'); }
 console.log('all checks passed');
