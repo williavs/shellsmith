@@ -18,8 +18,8 @@ import { SOCKET_NAMES, bitsOf, covers, socketByShape, headersOf, holesOf, lowFac
 import { limits, stopAt } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { matrix, qmkInfo } from './src/wiring.ts';
-import { zmkShield, zmkTransform } from './src/zmk.ts';
+import { QMK_BOARDS, matrix, qmkBoardOf, qmkInfo } from './src/wiring.ts';
+import { ZMK_BOARDS, zmkBoardOf, zmkShield, zmkTransform } from './src/zmk.ts';
 import { zip } from './src/zip.ts';
 import { stl } from './src/stl.ts';
 import { step as toStep } from './src/step.ts';
@@ -3006,4 +3006,62 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log(`ok  halves that differ: key ${outer} gone from left only (${L.keys.length} left, ${R.keys.length} right), styled finishes, left-half slider stops, hinged stands, ZMK/QMK`); }
+{ // ZMK controllers (nice!nano v2, Seeed XIAO BLE), one-piece ZMK shields (Planck, Preonic, Atreus), and QMK Pro Micro RP2040 pins
+  const from = mark();
+  assert.equal(zmkBoardOf(['Nice Nano', '1578 500mAh battery']), 'nice_nano');
+  assert.equal(zmkBoardOf(['ScottoKeebs nice!nano v2']), 'nice_nano');
+  assert.equal(zmkBoardOf(['Seeed XIAO (SAMD21, RP2040, nRF52840, ESP32-C3 / S3 outline)']), 'xiao_ble');
+  assert.equal(zmkBoardOf(['4481 ItsyBitsy nRF52840']), 'itsybitsy');
+  assert.equal(zmkBoardOf(['4062-nRF52830-Feather']), 'feather');
+  assert.equal(ZMK_BOARDS.nice_nano.pins.length, 18);
+  assert.equal(ZMK_BOARDS.xiao_ble.pins.length, 11);
+
+  const crkbd = layout(m, { ...DEFAULTS, preset: 'crkbd/rev1', tent: 0, tilt: 0 });
+  // Split Corne on nice!nano: 6 cols (&pro_micro 21..14) + 4 rows = 10 wires; I2C pins 2 and 3 stay unused
+  const nn = zmkShield(crkbd, [['Q', 'W'], ['P', 'O']], 'nice_nano');
+  const nnLeft = nn.find(f => f.name.endsWith('shellsmith_left.overlay'))!.text;
+  const nnDtsi = nn.find(f => f.name.endsWith('shellsmith.dtsi'))!.text;
+  const nnBuild = nn.find(f => f.name === 'build.yaml')!.text;
+  assert.ok(nnBuild.includes('board: nice_nano') && nnBuild.includes('shield: shellsmith_left') && nnBuild.includes('shield: shellsmith_right'));
+  for (const p of [21, 20, 19, 18, 15, 14]) assert.ok(nnLeft.includes(`<&pro_micro ${p} GPIO_ACTIVE_HIGH>`), `missing pro_micro ${p}`);
+  assert.ok(!nnLeft.includes('&pro_micro 2 ') && !nnDtsi.includes('&pro_micro 2 ') && !nnDtsi.includes('&pro_micro 3 '), 'Corne should leave nice!nano I2C pins 2/3 free');
+
+  // Split Sweep (5x4=9 wires) and Corne (6x4=10 wires) fit on XIAO BLE (&xiao_d); Glove80 (13 wires) overflows cleanly without throwing
+  const sweep = layout(m, { ...DEFAULTS, preset: 'ferris/sweep', tent: 0, tilt: 0 });
+  const xiaoSweep = zmkShield(sweep, [[], []], 'xiao_ble');
+  const xsText = xiaoSweep.map(f => f.text).join('\n');
+  assert.ok(xsText.includes('board: xiao_ble') && xsText.includes('<&xiao_d 0 GPIO_ACTIVE_HIGH>') && !xsText.includes('&xiao_d 4 ') && !xsText.includes('&xiao_d 5 '));
+  const xiaoCorne = zmkShield(crkbd, [[], []], 'xiao_ble');
+  assert.ok(xiaoCorne.find(f => f.name.endsWith('shellsmith.dtsi'))!.text.includes('<&xiao_d 4 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>'));
+  const glove = layout(m, { ...DEFAULTS, preset: 'zmk/glove80', tent: 0, tilt: 0 });
+  const xiaoGlove = zmkShield(glove, [[], []], 'xiao_ble');
+  assert.ok(xiaoGlove.find(f => f.name.endsWith('shellsmith.dtsi'))!.text.includes('more wires than the controller has free pins'));
+
+  // One-piece ZMK shield: Planck (48 keys = 12 cols x 4 rows = 16 wires) fits on nice!nano, Feather, and ItsyBitsy
+  const planck = layout(m, { ...DEFAULTS, preset: 'planck/rev6', tent: 0, tilt: 0 });
+  const tfOne = zmkTransform(planck, undefined, true);
+  assert.ok(tfOne.includes('columns = <12>;') && tfOne.includes('rows = <4>;') && !tfOne.includes('col-offset'));
+  const oneFiles = zmkShield(planck, [Array.from({ length: 48 }, (_, i) => i === 0 ? 'Q' : ''), []], 'nice_nano', undefined, true);
+  assert.ok(!oneFiles.some(f => f.name.includes('_left') || f.name.includes('_right')));
+  const oneOv = oneFiles.find(f => f.name.endsWith('shellsmith.overlay'))!.text;
+  const oneDef = oneFiles.find(f => f.name.endsWith('Kconfig.defconfig'))!.text;
+  const oneYml = oneFiles.find(f => f.name.endsWith('shellsmith.zmk.yml'))!.text;
+  const oneKm = oneFiles.find(f => f.name.endsWith('shellsmith.keymap'))!.text;
+  assert.ok(oneOv.includes('columns = <12>;') && oneOv.includes('col-gpios') && oneOv.includes('row-gpios') && oneOv.includes('<&pro_micro 21 GPIO_ACTIVE_HIGH>'));
+  assert.ok(!oneDef.includes('ZMK_SPLIT') && !oneYml.includes('siblings') && oneKm.includes('&kp Q'));
+  assert.equal((oneOv.match(/RC\(\d+,\d+\)/g) ?? []).length, 48);
+
+  // QMK Pro Micro RP2040 pin mapping and backward compatibility with kb2040 boolean
+  assert.equal(qmkBoardOf(['rroels/kicad_pro_micro_rp2040', 'pro_micro_rp2040']), 'promicro_rp2040');
+  assert.equal(qmkBoardOf(['5302 KB2040']), 'kb2040');
+  assert.equal(qmkBoardOf(['Nice Nano']), false);
+  assert.deepEqual(qmkInfo(crkbd, 19.05, true), qmkInfo(crkbd, 19.05, 'kb2040'));
+  const pmSplit = qmkInfo(crkbd, 19.05, 'promicro_rp2040', false) as { development_board?: string; matrix_pins: { cols: string[]; rows: string[] } };
+  assert.equal(pmSplit.development_board, 'promicro_rp2040');
+  assert.equal(pmSplit.matrix_pins.cols.length + pmSplit.matrix_pins.rows.length, 10);
+  const pmPlanck = qmkInfo(planck, 19.05, 'promicro_rp2040', true) as { development_board?: string; matrix_pins: { cols: string[]; rows: string[] } };
+  assert.equal(pmPlanck.development_board, 'promicro_rp2040');
+  assert.deepEqual([...pmPlanck.matrix_pins.cols, ...pmPlanck.matrix_pins.rows], QMK_BOARDS.promicro_rp2040.slice(0, 16));
+  release(from);
+  console.log('ok  ZMK nice!nano v2, XIAO BLE, one-piece shields (Planck), and QMK Pro Micro RP2040'); }
 console.log('all checks passed');
