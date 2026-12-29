@@ -21,7 +21,10 @@ async function answer(d: Ask) {
   if (d.caps) { const { body, ink } = keycaps(await ready, d.blanks!, d.caps); postMessage({ printed: { body, ink } }); return; }
   const { n, p, parts } = d, t = performance.now();
   try {
-    for (const q of parts) { if (q.points.length) hulls.delete(q.id); q.hull = hulls.get(q.id); if (q.points.length) points.set(q.id, { points: q.points, pieces: q.pieces, glass: q.glass, holes: q.holes, bits: q.bits }); else { const c = points.get(q.id); if (c) Object.assign(q, c, q.bits !== undefined ? { bits: q.bits } : {}); } }
+    const dropHull = (id: number) => { const h = hulls.get(id) as unknown as { delete(): void; isDeleted(): boolean } | undefined; if (h && !h.isDeleted()) h.delete(); hulls.delete(id); };
+    const live = new Set(parts.map(q => q.id));
+    for (const id of [...hulls.keys()]) if (!live.has(id)) { dropHull(id); points.delete(id); }
+    for (const q of parts) { if (q.points.length) dropHull(q.id); q.hull = hulls.get(q.id); if (q.points.length) points.set(q.id, { points: q.points, pieces: q.pieces, glass: q.glass, holes: q.holes, bits: q.bits }); else { const c = points.get(q.id); if (c) Object.assign(q, c, q.bits !== undefined ? { bits: q.bits } : {}); } }
     const m = await ready, half = (not: number, of = p) => { const { solid, base, hinged, board, ...r } = build(m, of, parts.filter(q => q.side !== not)); return r; };
     const r = p.mode === 'box' ? (({ solid, base, parts: placed, ...r }) => r)(box(m, p, parts)) : half(2), own = p.mode === 'box' ? undefined : leftShape(m, p, r.keys);   // an enclosure is one piece, no halves
     const left = p.mode !== 'box' && (own || parts.some(q => q.side)) ? half(1, own ?? p) : undefined;   // the left half is the right one mirrored, unless a part sits in one half only or its keys differ

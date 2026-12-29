@@ -37,23 +37,27 @@ export function wants(name: string, geo: THREE.BufferGeometry): Spot {
 }
 /** Turn an LED board LEDs side up: its flattest side is the bare back, so the side with more to it (the LEDs, the most vertices) goes up */
 function lightsUp(geo: THREE.BufferGeometry) {
-  const p = geo.attributes.position, mid = (geo.boundingBox!.min.z + geo.boundingBox!.max.z) / 2;
+  const p = geo.attributes.position, pa = p.array, item = p.itemSize, mid = (geo.boundingBox!.min.z + geo.boundingBox!.max.z) / 2;
   let up = 0;
-  for (let i = 0; i < p.count; i++) up += p.getZ(i) > mid ? 1 : -1;
+  for (let i = 0, n = p.count * item; i < n; i += item) up += pa[i + 2] > mid ? 1 : -1;
   if (up < 0) { geo.rotateX(Math.PI); geo.computeBoundingBox(); }
 }
 /** Turn a display glass side up. Its glass is one big flat face at its outermost surface; the other side's outermost is pin tips and
  *  connector tops, small flat bits. So: the flat area facing out within 1.2 mm of each side's extreme, and the bigger side goes up. */
 function screenUp(geo: THREE.BufferGeometry) {
-  const p = geo.attributes.position, idx = geo.index, b = geo.boundingBox!, a = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3(), n = new THREE.Vector3();
+  const p = geo.attributes.position.array, idx = geo.index, b = geo.boundingBox!;
   if (!idx) return;
+  const ia = idx.array, hiZ = b.max.z - 1.2, loZ = b.min.z + 1.2;
   let up = 0, down = 0;
-  for (let t = 0; t < idx.count; t += 3) {
-    a.fromBufferAttribute(p, idx.getX(t)); c.fromBufferAttribute(p, idx.getX(t + 1)); d.fromBufferAttribute(p, idx.getX(t + 2));
-    n.crossVectors(c.clone().sub(a), d.clone().sub(a));
-    const area = n.length() / 2, z = (a.z + c.z + d.z) / 3;
-    if (area && n.z / (2 * area) > 0.98 && z > b.max.z - 1.2) up += area;
-    else if (area && n.z / (2 * area) < -0.98 && z < b.min.z + 1.2) down += area;
+  for (let t = 0, n = idx.count; t < n; t += 3) {
+    const a = 3 * ia[t], c = 3 * ia[t + 1], d = 3 * ia[t + 2];
+    const z = (p[a + 2] + p[c + 2] + p[d + 2]) / 3;
+    if (z <= hiZ && z >= loZ) continue;
+    const ux = p[c] - p[a], uy = p[c + 1] - p[a + 1], uz = p[c + 2] - p[a + 2];
+    const vx = p[d] - p[a], vy = p[d + 1] - p[a + 1], vz = p[d + 2] - p[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz);
+    if (len && nz / len > 0.98 && z > hiZ) up += len / 2;
+    else if (len && nz / len < -0.98 && z < loZ) down += len / 2;
   }
   if (down > up) { geo.rotateX(Math.PI); geo.computeBoundingBox(); }
 }
@@ -62,12 +66,12 @@ function screenUp(geo: THREE.BufferGeometry) {
  *  When `solids` carries a named display solid or the shape fallback finds a screen under taller buttons, that glass wins. */
 export function glassOf(geo: THREE.BufferGeometry, solids?: Solid[]) {
   if (solids) { const g = bitsOf(geo, solids).glass; if (g?.length) return g; }
-  const p = geo.attributes.position, idx = geo.index!, top = geo.boundingBox!.max.z - 1.2, out: number[] = [];
-  const a = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3();
-  for (let t = 0; t < idx.count; t += 3) {
-    a.fromBufferAttribute(p, idx.getX(t)); c.fromBufferAttribute(p, idx.getX(t + 1)); d.fromBufferAttribute(p, idx.getX(t + 2));
-    const z = (c.x - a.x) * (d.y - a.y) - (c.y - a.y) * (d.x - a.x);               // twice its area seen from above, + when it looks up
-    if (z > 1e-6 && a.z > top && c.z > top && d.z > top) out.push(a.x, a.y, c.x, c.y, d.x, d.y);
+  const p = geo.attributes.position.array, idx = geo.index!, ia = idx.array, top = geo.boundingBox!.max.z - 1.2, out: number[] = [];
+  for (let t = 0, n = idx.count; t < n; t += 3) {
+    const a = 3 * ia[t], c = 3 * ia[t + 1], d = 3 * ia[t + 2];
+    if (p[a + 2] <= top || p[c + 2] <= top || p[d + 2] <= top) continue;
+    const ax = p[a], ay = p[a + 1], cx = p[c], cy = p[c + 1], dx = p[d], dy = p[d + 1];
+    if ((cx - ax) * (dy - ay) - (cy - ay) * (dx - ax) > 1e-6) out.push(ax, ay, cx, cy, dx, dy);
   }
   return new Float32Array(out);
 }
@@ -108,12 +112,12 @@ const micShaped = (sb: Box, faceZ: number, backZ?: number) => {
     (sb.min[2] >= faceZ - 0.05 && sb.min[2] <= faceZ + 0.5 || backZ !== undefined && sb.max[2] <= backZ + 0.05 && sb.max[2] >= backZ - 0.5);
 };
 function solidBoxes(geo: THREE.BufferGeometry, solids: Solid[]): (Box | undefined)[] {
-  const p = geo.attributes.position as THREE.BufferAttribute;
+  const pa = geo.attributes.position.array;
   return solids.map(s => {
     if (!s.count) return undefined;
     const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-    for (let v = s.start; v < s.start + s.count; v++) {
-      const x = p.getX(v), y = p.getY(v), z = p.getZ(v);
+    for (let v = s.start * 3, end = (s.start + s.count) * 3; v < end; v += 3) {
+      const x = pa[v], y = pa[v + 1], z = pa[v + 2];
       if (x < min[0]) min[0] = x; if (x > max[0]) max[0] = x;
       if (y < min[1]) min[1] = y; if (y > max[1]) max[1] = y;
       if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
@@ -210,23 +214,40 @@ const wallCode = (longX: boolean, axis: 0 | 1, sign: 1 | -1): -2 | -3 | -7 | -8 
 const rectPlan = (x0: number, x1: number, y0: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y1];
 const boxesTouch = (a: [number, number, number, number], b: [number, number, number, number], pad = 0) => a[0] <= b[1] + pad && b[0] <= a[1] + pad && a[2] <= b[3] + pad && b[2] <= a[3] + pad;
 function hull2D(pts: [number, number][]): number[] {
-  const s = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const h: [number, number][] = [];
-  for (const half of [s, [...s].reverse()]) {
-    const from = h.length;
-    for (const q of half) { while (h.length - from >= 2 && cross(h[h.length - 2], h[h.length - 1], q) <= 1e-9) h.pop(); h.push(q); }
-    h.pop();
+  const chain = (arr: [number, number][]) => {
+    const s = [...arr].sort((a, b) => a[0] - b[0] || a[1] - b[1]), h: [number, number][] = [];
+    for (const half of [s, [...s].reverse()]) {
+      const from = h.length;
+      for (const q of half) { while (h.length - from >= 2 && cross(h[h.length - 2], h[h.length - 1], q) <= 1e-9) h.pop(); h.push(q); }
+      h.pop();
+    }
+    return h;
+  };
+  let cand = pts;
+  if (pts.length > 256) {
+    let e0 = pts[0], e1 = pts[0], e2 = pts[0], e3 = pts[0], e4 = pts[0], e5 = pts[0], e6 = pts[0], e7 = pts[0];
+    for (let i = 1; i < pts.length; i++) {
+      const q = pts[i], s = q[0] + q[1], d = q[0] - q[1];
+      if (q[0] < e0[0] || q[0] === e0[0] && q[1] < e0[1]) e0 = q;
+      if (q[0] > e4[0] || q[0] === e4[0] && q[1] > e4[1]) e4 = q;
+      if (q[1] < e2[1]) e2 = q; if (q[1] > e6[1]) e6 = q;
+      if (s < e1[0] + e1[1]) e1 = q; if (s > e5[0] + e5[1]) e5 = q;
+      if (d > e3[0] - e3[1]) e3 = q; if (d < e7[0] - e7[1]) e7 = q;
+    }
+    const oct = chain([e0, e1, e2, e3, e4, e5, e6, e7]);
+    if (oct.length >= 3) cand = pts.filter(q => { for (let k = 0; k < oct.length; k++) if (cross(oct[k], oct[(k + 1) % oct.length], q) <= 1e-6) return true; return false; });
   }
+  const h = chain(cand);
   return h.length >= 3 ? h.flat() : [];
 }
 /** A part's extra openings beyond its main `port`, and its display glass when one is identified: by solid name first, else by shape
  *  (islands higher than the screen for buttons, overhanging blocks at the four board edges for sockets). Called after wants() has turned `geo`. */
 export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0): { bits: Bit[]; glass?: Float32Array } {
   geo.computeBoundingBox();
-  const p = geo.attributes.position as THREE.BufferAttribute, idx = geo.index, b = geo.boundingBox!;
+  const p = geo.attributes.position as THREE.BufferAttribute, pa = p.array, idx = geo.index, ia = idx?.array, b = geo.boundingBox!;
   const partDx = b.max.x - b.min.x, partDy = b.max.y - b.min.y, longX = partDx > partDy;
-  const triCount = idx ? idx.count : p.count, vi = (k: number) => idx ? idx.getX(k) : k;
+  const triCount = idx ? idx.count : p.count;
   const sboxes = solidBoxes(geo, solids);
   const { boardSet, boardIdx } = boardSolids(solids, sboxes, partDx * partDy);
   const B = boardIdx >= 0 ? sboxes[boardIdx]! : undefined;
@@ -245,8 +266,8 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       m.set(k, cur);
     };
     for (let t = 0; t < triCount; t += 3) {
-      const i0 = vi(t), i1 = vi(t + 1), i2 = vi(t + 2);
-      const ax = p.getX(i0), ay = p.getY(i0), az = p.getZ(i0), cx = p.getX(i1), cy = p.getY(i1), cz = p.getZ(i1), dx = p.getX(i2), dy = p.getY(i2), dz = p.getZ(i2);
+      const a = 3 * (ia ? ia[t] : t), c = 3 * (ia ? ia[t + 1] : t + 1), d = 3 * (ia ? ia[t + 2] : t + 2);
+      const ax = pa[a], ay = pa[a + 1], az = pa[a + 2], cx = pa[c], cy = pa[c + 1], cz = pa[c + 2], dx = pa[d], dy = pa[d + 1], dz = pa[d + 2];
       const ux = cx - ax, uy = cy - ay, uz = cz - az, vx = dx - ax, vy = dy - ay, vz = dz - az;
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz);
       if (len > 1e-6 && Math.abs(nz) / len > 0.98) addP(nz > 0 ? upP : dnP, (az + cz + dz) / 3, len / 2, ax, ay, cx, cy, dx, dy);
@@ -306,25 +327,29 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       if (down && kind !== 'sound' && kind !== 'mic') continue;
       if (rule) matched = true;
       const pts: [number, number][] = [];
-      for (let v = s.start; v < s.start + s.count; v++) pts.push([p.getX(v), p.getY(v)]);
+      for (let v = s.start * 3, end = (s.start + s.count) * 3; v < end; v += 3) pts.push([pa[v], pa[v + 1]]);
       const box: [number, number, number, number] = [sb.min[0], sb.max[0], sb.min[1], sb.max[1]];
       // merge multi-body solids of the same component (e.g. switch body + plunger, USB shell + tongue) when their footprints overlap
       const what = kind === 'socket' ? SOCKET_NAMES.find(([, re]) => re.test(s.name))?.[0] : undefined;
       const same = hits.find(h => h.kind === kind && h.wall === wall && h.what === what && boxesTouch(h.box, box));
       if (same && !down) {
         same.box = [Math.min(same.box[0], box[0]), Math.max(same.box[1], box[1]), Math.min(same.box[2], box[2]), Math.max(same.box[3], box[3])];
-        same.lo = Math.min(same.lo, sb.min[2]); same.hi = Math.max(same.hi, sb.max[2]); same.pts.push(...pts);
+        same.lo = Math.min(same.lo, sb.min[2]); same.hi = Math.max(same.hi, sb.max[2]); for (let k = 0; k < pts.length; k++) same.pts.push(pts[k]);
         same.past = Math.max(same.past, wall ? -near.d : 0);
       } else hits.push({ kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? Math.max(0, -near.d) : 0, down, what });
     }
     if (dispSolids.length && triCount >= 3) {
-      const out: number[] = [];
+      for (let i = 1; i < dispSolids.length; i++) if (dispSolids[i].s.start < dispSolids[i - 1].s.start) throw new Error('dispSolids must be sorted by start');
+      const out: number[] = [], dLo = dispSolids[0].s.start, dHi = dispSolids[dispSolids.length - 1].s.start + dispSolids[dispSolids.length - 1].s.count;
       for (let t = 0; t < triCount; t += 3) {
-        const i0 = vi(t), i1 = vi(t + 1), i2 = vi(t + 2);
-        const d = dispSolids.find(({ s }) => i0 >= s.start && i0 < s.start + s.count);
+        const i0 = ia ? ia[t] : t;
+        if (i0 < dLo || i0 >= dHi) continue;
+        const d = dispSolids.length === 1 ? dispSolids[0] : dispSolids.find(({ s }) => i0 >= s.start && i0 < s.start + s.count);
         if (!d) continue;
-        const ax = p.getX(i0), ay = p.getY(i0), az = p.getZ(i0), cx = p.getX(i1), cy = p.getY(i1), cz = p.getZ(i1), dx = p.getX(i2), dy = p.getY(i2), dz = p.getZ(i2);
-        if ((cx - ax) * (dy - ay) - (cy - ay) * (dx - ax) > 1e-6 && az > d.top - 1.2 && cz > d.top - 1.2 && dz > d.top - 1.2) out.push(ax, ay, cx, cy, dx, dy);
+        const a = 3 * i0, c = 3 * (ia ? ia[t + 1] : t + 1), e = 3 * (ia ? ia[t + 2] : t + 2), zMin = d.top - 1.2;
+        if (pa[a + 2] <= zMin || pa[c + 2] <= zMin || pa[e + 2] <= zMin) continue;
+        const ax = pa[a], ay = pa[a + 1], cx = pa[c], cy = pa[c + 1], dx = pa[e], dy = pa[e + 1];
+        if ((cx - ax) * (dy - ay) - (cy - ay) * (dx - ax) > 1e-6) out.push(ax, ay, cx, cy, dx, dy);
       }
       if (out.length) glass = new Float32Array(out);
     }
@@ -346,10 +371,11 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       type Span = { stick: number; cLo: number; cHi: number; zLo: number; zHi: number };
       const spans: Span[] = [];
       for (let t = 0; t < triCount; t += 3) {
-        if (boardAt && vi(t) >= boardAt.start && vi(t) < boardAt.start + boardAt.count) continue;   // a 1.8 mm board's bottom edge (the Nice Nano's) is past the 1.75 below, and would join its socket into one edge-long run
+        const i0 = ia ? ia[t] : t;
+        if (boardAt && i0 >= boardAt.start && i0 < boardAt.start + boardAt.count) continue;   // a 1.8 mm board's bottom edge (the Nice Nano's) is past the 1.75 below, and would join its socket into one edge-long run
         let stick = -Infinity, cLo = Infinity, cHi = -Infinity, zLo = Infinity, zHi = -Infinity;
         for (let k = 0; k < 3; k++) {
-          const v = vi(t + k), x = p.getX(v), y = p.getY(v), z = p.getZ(v);
+          const v = 3 * (ia ? ia[t + k] : t + k), x = pa[v], y = pa[v + 1], z = pa[v + 2];
           const at = axis === 0 ? x : y, cv = axis === 0 ? y : x;
           stick = Math.max(stick, sign * (at - edge));
           cLo = Math.min(cLo, cv); cHi = Math.max(cHi, cv); zLo = Math.min(zLo, z); zHi = Math.max(zHi, z);
@@ -382,11 +408,12 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     // (a) buttons above the glass: up-facing flat faces at every height above the board's top face, grouped into islands
     if (boardTop !== undefined && triCount >= 3) {
       type Tri = { z: number; hi: number; area: number; ax: number; ay: number; cx: number; cy: number; dx: number; dy: number; i0: number };
-      const tris: Tri[] = [];
+      const tris: Tri[] = [], zCut = boardTop + 0.15;
       for (let t = 0; t < triCount; t += 3) {
-        const i0 = vi(t), i1 = vi(t + 1), i2 = vi(t + 2);
-        const ax = p.getX(i0), ay = p.getY(i0), az = p.getZ(i0), cx = p.getX(i1), cy = p.getY(i1), cz = p.getZ(i1), dx = p.getX(i2), dy = p.getY(i2), dz = p.getZ(i2);
-        if (Math.min(az, cz, dz) <= boardTop + 0.15) continue;
+        const i0 = ia ? ia[t] : t, a = 3 * i0, c = 3 * (ia ? ia[t + 1] : t + 1), d = 3 * (ia ? ia[t + 2] : t + 2);
+        const az = pa[a + 2], cz = pa[c + 2], dz = pa[d + 2];
+        if (az <= zCut || cz <= zCut || dz <= zCut) continue;
+        const ax = pa[a], ay = pa[a + 1], cx = pa[c], cy = pa[c + 1], dx = pa[d], dy = pa[d + 1];
         const ux = cx - ax, uy = cy - ay, uz = cz - az, vx = dx - ax, vy = dy - ay, vz = dz - az;
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz);
         if (len > 1e-6 && nz / len > 0.98) tris.push({ z: (az + cz + dz) / 3, hi: Math.max(az, cz, dz), area: len / 2, ax, ay, cx, cy, dx, dy, i0 });
@@ -460,11 +487,47 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
 /** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
  *  everything from that end down to there spans (as shares, lower axis first). */
 export function run(geo: THREE.BufferGeometry, axis: number, sign: number, narrow: (shares: number[]) => boolean) {
-  const p = geo.attributes.position, b = geo.boundingBox!, size = b.getSize(new THREE.Vector3()), edge = (sign > 0 ? b.max : b.min).getComponent(axis);
-  const sides = [0, 1, 2].filter(a => a !== axis), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
-  for (const i of Array.from({ length: p.count }, (_, i) => i).sort((i, j) => sign * (p.getComponent(j, axis) - p.getComponent(i, axis)))) {
-    sides.forEach((a, n) => { lo[n] = Math.min(lo[n], p.getComponent(i, a)); hi[n] = Math.max(hi[n], p.getComponent(i, a)); });
-    if (!narrow(sides.map((a, n) => (hi[n] - lo[n]) / size.getComponent(a)))) return Math.abs(edge - p.getComponent(i, axis));
+  const p = geo.attributes.position, count = p.count;
+  if (!count) return 0;
+  const b = geo.boundingBox!, a0 = axis === 0 ? 1 : 0, a1 = axis === 2 ? 1 : 2;
+  const sz0 = b.max.getComponent(a0) - b.min.getComponent(a0), sz1 = b.max.getComponent(a1) - b.min.getComponent(a1);
+  const edge = (sign > 0 ? b.max : b.min).getComponent(axis), opp = (sign > 0 ? b.min : b.max).getComponent(axis);
+  const raw = p.array, item = p.itemSize, span = Math.abs(edge - opp);
+  let lo0 = Infinity, hi0 = -Infinity, lo1 = Infinity, hi1 = -Infinity;
+  if (!(span > 0) || !Number.isFinite(span)) {
+    for (let i = 0; i < count; i++) {
+      const base = i * item, v0 = raw[base + a0], v1 = raw[base + a1];
+      if (v0 < lo0) lo0 = v0; if (v0 > hi0) hi0 = v0;
+      if (v1 < lo1) lo1 = v1; if (v1 > hi1) hi1 = v1;
+      if (!narrow([(hi0 - lo0) / sz0, (hi1 - lo1) / sz1])) return Math.abs(edge - raw[base + axis]);
+    }
+    return 0;
+  }
+  const SLABS = 64, minK = -sign * edge, inv = SLABS / span;
+  const counts = new Uint32Array(SLABS), offsets = new Uint32Array(SLABS + 1), order = new Uint32Array(count);
+  for (let i = 0; i < count; i++) {
+    let s = ((-sign * raw[i * item + axis] - minK) * inv) | 0;
+    if (s < 0) s = 0; else if (s >= SLABS) s = SLABS - 1;
+    counts[s]++;
+  }
+  for (let s = 0; s < SLABS; s++) offsets[s + 1] = offsets[s] + counts[s];
+  const cursor = offsets.slice(0, SLABS);
+  for (let i = 0; i < count; i++) {
+    let s = ((-sign * raw[i * item + axis] - minK) * inv) | 0;
+    if (s < 0) s = 0; else if (s >= SLABS) s = SLABS - 1;
+    order[cursor[s]++] = i;
+  }
+  for (let s = 0; s < SLABS; s++) {
+    const start = offsets[s], end = offsets[s + 1];
+    if (start === end) continue;
+    const sub = order.subarray(start, end);
+    sub.sort((i, j) => sign * (raw[j * item + axis] - raw[i * item + axis]));
+    for (let k = 0; k < sub.length; k++) {
+      const base = sub[k] * item, v0 = raw[base + a0], v1 = raw[base + a1];
+      if (v0 < lo0) lo0 = v0; if (v0 > hi0) hi0 = v0;
+      if (v1 < lo1) lo1 = v1; if (v1 > hi1) hi1 = v1;
+      if (!narrow([(hi0 - lo0) / sz0, (hi1 - lo1) / sz1])) return Math.abs(edge - raw[base + axis]);
+    }
   }
   return 0;
 }
@@ -502,37 +565,108 @@ function nose(geo: THREE.BufferGeometry) {
  *  loop inside that face's outline, its drill (the wall's narrowest) 1.95 to 3.6 mm across (an M2 passes it, up to M3: a header pin's 1 mm hole is not one),
  *  its low and high z where the wall ends, the board's two faces. A part drawn without its holes has none */
 export function holesOf(geo: THREE.BufferGeometry) {
-  const p = geo.attributes.position.array, idx = geo.index, area = new Map<number, number>(), keys: number[] = [];
+  const p = geo.attributes.position.array, idx = geo.index;
   if (!idx) return new Float32Array();
-  const plane = (t: number) => { const [a, b, c] = [0, 1, 2].map(k => 3 * idx.getX(t + k)); const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+  const ia = idx.array, nTri = Math.floor(idx.count / 3), nVert = Math.floor(p.length / 3);
+  const keys = new Float64Array(nTri), area = new Map<number, number>();
+  for (let f = 0; f < nTri; f++) {
+    const a = 3 * ia[3 * f], b = 3 * ia[3 * f + 1], c = 3 * ia[3 * f + 2];
+    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+    const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
     const nz = ux * vy - uy * vx, l = Math.hypot(nz, uy * vz - uz * vy, uz * vx - ux * vz);
-    return l && Math.abs(nz) / l > 0.999 ? { key: Math.sign(nz) * (Math.round(p[a + 2] * 100) + 1e6), area: l / 2 } : undefined; };
-  for (let t = 0; t < idx.count; t += 3) { const f = plane(t); keys.push(f?.key ?? 0); if (f) area.set(f.key, (area.get(f.key) ?? 0) + f.area); }
-  const key = (i: number) => `${Math.round(p[3 * i] * 1e3)},${Math.round(p[3 * i + 1] * 1e3)}`;
+    if (l && Math.abs(nz) / l > 0.999) {
+      const k = Math.sign(nz) * (Math.round(p[a + 2] * 100) + 1e6);
+      keys[f] = k;
+      area.set(k, (area.get(k) ?? 0) + l / 2);
+    }
+  }
+  const MASK = 4095, SHIFT = 2097152, SPAN = 4194304, ESTRIDE = 67108864;
+  let vHead: Int32Array | undefined, vNext: Int32Array | undefined, tHead: Int32Array | undefined, tNext: Int32Array | undefined;
+  const ensureGrid = () => {
+    if (vHead) return;
+    vHead = new Int32Array(MASK + 1).fill(-1); vNext = new Int32Array(nVert);
+    for (let v = 0; v < nVert; v++) {
+      const bk = ((Math.floor(p[3 * v] * 0.25) * 73856093) ^ (Math.floor(p[3 * v + 1] * 0.25) * 19349663)) & MASK;
+      vNext[v] = vHead[bk]; vHead[bk] = v;
+    }
+    tHead = new Int32Array(MASK + 1).fill(-1); tNext = new Int32Array(nTri);
+    for (let f = 0; f < nTri; f++) {
+      if (!keys[f]) continue;
+      const a = 3 * ia[3 * f], b = 3 * ia[3 * f + 1], c = 3 * ia[3 * f + 2];
+      const bk = ((Math.floor((p[a] + p[b] + p[c]) / 12) * 73856093) ^ (Math.floor((p[a + 1] + p[b + 1] + p[c + 1]) / 12) * 19349663)) & MASK;
+      tNext[f] = tHead[bk]; tHead[bk] = f;
+    }
+  };
   for (const [best] of [...area].sort((a, b) => b[1] - a[1]).slice(0, 6)) {
     // its outline's edges (on one triangle only), by position: each face of the file is its own mesh, so a shared edge is not a shared index
-    const edges = new Map<string, number>(), next = new Map<string, string[]>(), out: number[] = [];
-    for (let t = 0; t < idx.count; t += 3) if (keys[t / 3] === best) for (const [u, v] of [[0, 1], [1, 2], [2, 0]]) { const e = [key(idx.getX(t + u)), key(idx.getX(t + v))].sort().join('|'); edges.set(e, (edges.get(e) ?? 0) + 1); }
-    for (const [e, n] of edges) if (n === 1) { const [u, v] = e.split('|'); (next.get(u) ?? next.set(u, []).get(u)!).push(v); (next.get(v) ?? next.set(v, []).get(v)!).push(u); }
-    const seen = new Set<string>(), z = (Math.abs(best) - 1e6) / 100, side = Math.sign(best);
-    for (const start of next.keys()) {
-      if (seen.has(start)) continue;
-      const todo = [start], xs: number[] = [], ys: number[] = [];
-      while (todo.length) { const u = todo.pop()!; if (seen.has(u)) continue; seen.add(u); const [x, y] = u.split(',').map(v => +v / 1e3); xs.push(x); ys.push(y); todo.push(...next.get(u)!); }
-      const d = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys), cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
-      if (d > 6 || Math.abs(d - h) > 0.15 || xs.length < 8) continue;
-      // the hole's wall runs from this face through the board: the furthest its points reach the other way, within 3 mm (a board is 0.8 to 2.4;
-      // a wall under 0.5 is a dimple, not a hole through a board: an LED panel's back has 2048, 0.1 deep).
-      // Its drill is where that wall is narrowest: a pad drawn round it leaves the face's loop the pad's size (a CYD's: 5 mm round a 3 mm drill)
-      let far = z, r = d / 2;
-      for (let i = 0; i < p.length; i += 3) {
-        const at = Math.hypot(p[i] - cx, p[i + 1] - cy), into = side * (z - p[i + 2]);
-        if (at < d / 2 + 0.01 && into > 0.05 && into < 3) { r = Math.min(r, at); if (into > side * (z - far)) far = p[i + 2]; }
+    const vMap = new Map<number, number>(), vBig = new Map<string, number>(), vxs: number[] = [], vys: number[] = [];
+    const vidOf = (i: number) => {
+      const qx = Math.round(p[3 * i] * 1e3) || 0, qy = Math.round(p[3 * i + 1] * 1e3) || 0;
+      if (qx > -SHIFT && qx < SHIFT && qy > -SHIFT && qy < SHIFT) {
+        const pk = (qx + SHIFT) * SPAN + (qy + SHIFT);
+        let id = vMap.get(pk);
+        if (id === undefined) { id = vxs.length; vMap.set(pk, id); vxs.push(qx / 1e3); vys.push(qy / 1e3); }
+        return id;
       }
-      // a loop with a flat face inside it (a screw's end in a terminal block, or a recess's floor) is not an open hole
+      const sk = `${qx},${qy}`;
+      let id = vBig.get(sk);
+      if (id === undefined) { id = vxs.length; vBig.set(sk, id); vxs.push(qx / 1e3); vys.push(qy / 1e3); }
+      return id;
+    };
+    const edges = new Map<number, number>(), next = new Map<number, number[]>(), out: number[] = [];
+    for (let f = 0; f < nTri; f++) {
+      if (keys[f] !== best) continue;
+      const v0 = vidOf(ia[3 * f]), v1 = vidOf(ia[3 * f + 1]), v2 = vidOf(ia[3 * f + 2]);
+      const e0 = v0 < v1 ? v0 * ESTRIDE + v1 : v1 * ESTRIDE + v0;
+      const e1 = v1 < v2 ? v1 * ESTRIDE + v2 : v2 * ESTRIDE + v1;
+      const e2 = v2 < v0 ? v2 * ESTRIDE + v0 : v0 * ESTRIDE + v2;
+      edges.set(e0, (edges.get(e0) ?? 0) + 1); edges.set(e1, (edges.get(e1) ?? 0) + 1); edges.set(e2, (edges.get(e2) ?? 0) + 1);
+    }
+    for (const [e, n] of edges) if (n === 1) {
+      const v = e % ESTRIDE, u = (e - v) / ESTRIDE;
+      (next.get(u) ?? next.set(u, []).get(u)!).push(v); (next.get(v) ?? next.set(v, []).get(v)!).push(u);
+    }
+    const seen = new Uint8Array(vxs.length), z = (Math.abs(best) - 1e6) / 100, side = Math.sign(best), bkList = new Int32Array(9);
+    for (const start of next.keys()) {
+      if (seen[start]) continue;
+      const todo = [start];
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, len = 0;
+      while (todo.length) {
+        const u = todo.pop()!;
+        if (seen[u]) continue;
+        seen[u] = 1; len++;
+        const x = vxs[u], y = vys[u];
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (y < y0) y0 = y; if (y > y1) y1 = y;
+        const nb = next.get(u)!;
+        for (let k = 0; k < nb.length; k++) todo.push(nb[k]);
+      }
+      const d = x1 - x0, h = y1 - y0, cx = (x1 + x0) / 2, cy = (y1 + y0) / 2;
+      if (d > 6 || Math.abs(d - h) > 0.15 || len < 8) continue;
+      ensureGrid();
+      const rad = d / 2 + 0.01, gx0 = Math.floor((cx - rad) * 0.25), gx1 = Math.floor((cx + rad) * 0.25), gy0 = Math.floor((cy - rad) * 0.25), gy1 = Math.floor((cy + rad) * 0.25);
+      let nBk = 0;
+      for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) {
+        const bk = ((gx * 73856093) ^ (gy * 19349663)) & MASK;
+        let dup = false;
+        for (let k = 0; k < nBk; k++) if (bkList[k] === bk) { dup = true; break; }
+        if (!dup) bkList[nBk++] = bk;
+      }
+      let far = z, r = d / 2;
+      for (let k = 0; k < nBk; k++) for (let v = vHead![bkList[k]]; v >= 0; v = vNext![v]) {
+        const into = side * (z - p[3 * v + 2]);
+        if (into <= 0.05 || into >= 3) continue;
+        const at = Math.hypot(p[3 * v] - cx, p[3 * v + 1] - cy);
+        if (at < rad) { if (at < r) r = at; if (into > side * (z - far)) far = p[3 * v + 2]; }
+      }
       let shut = false;
-      for (let t = 0; t < idx.count && !shut; t += 3) { if (!keys[t / 3]) continue; const [a, b, c] = [0, 1, 2].map(k => 3 * idx.getX(t + k)), dz = side * (z - p[a + 2]);
-        if (dz > -0.05 && dz < 3 && Math.hypot((p[a] + p[b] + p[c]) / 3 - cx, (p[a + 1] + p[b + 1] + p[c + 1]) / 3 - cy) < r - 0.1) shut = true; }
+      const shutR = r - 0.1;
+      if (shutR > 0) for (let k = 0; k < nBk && !shut; k++) for (let f = tHead![bkList[k]]; f >= 0; f = tNext![f]) {
+        const a = 3 * ia[3 * f], dz = side * (z - p[a + 2]);
+        if (dz <= -0.05 || dz >= 3) continue;
+        const b = 3 * ia[3 * f + 1], c = 3 * ia[3 * f + 2];
+        if (Math.hypot((p[a] + p[b] + p[c]) / 3 - cx, (p[a + 1] + p[b + 1] + p[c + 1]) / 3 - cy) < shutR) { shut = true; break; }
+      }
       if (!shut && Math.abs(far - z) >= 0.5 && 2 * r >= 1.95 && 2 * r <= 3.6) out.push(cx, cy, 2 * r, Math.min(z, far), Math.max(z, far));
     }
     if (out.length >= 10) return new Float32Array(out);

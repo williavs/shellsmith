@@ -220,12 +220,22 @@ const RENAMED: Record<string, string> = {
 };
 /** Its real underside at its middle, in its own frame: a ray up from below. Its hull's is lower wherever legs or pins hang under it (a tactile
  *  switch's hull runs between its four leg tips), and a post up to that would end on a pin, not under the body (mount.ts) */
-const upRay = new THREE.Raycaster();
+const upRay = new THREE.Ray(), triA = new THREE.Vector3(), triB = new THREE.Vector3(), triC = new THREE.Vector3(), triHit = new THREE.Vector3();
 function underside(geo: THREE.BufferGeometry) {
-  const b = geo.boundingBox!, c = b.getCenter(new THREE.Vector3());
-  upRay.set(new THREE.Vector3(c.x, c.y, b.min.z - 1), new THREE.Vector3(0, 0, 1));
-  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-  return upRay.intersectObject(m, false)[0]?.point.z;
+  const b = geo.boundingBox!, cx = (b.min.x + b.max.x) / 2, cy = (b.min.y + b.max.y) / 2;
+  const pa = geo.attributes.position.array, idx = geo.index, ia = idx?.array, n = idx ? idx.count : geo.attributes.position.count;
+  upRay.origin.set(cx, cy, b.min.z - 1); upRay.direction.set(0, 0, 1);
+  let best = Infinity;
+  for (let t = 0; t < n; t += 3) {
+    const a = 3 * (ia ? ia[t] : t), c = 3 * (ia ? ia[t + 1] : t + 1), d = 3 * (ia ? ia[t + 2] : t + 2);
+    const ax = pa[a], bx = pa[c], dx = pa[d];
+    if (ax < cx && bx < cx && dx < cx || ax > cx && bx > cx && dx > cx) continue;
+    const ay = pa[a + 1], by = pa[c + 1], dy = pa[d + 1];
+    if (ay < cy && by < cy && dy < cy || ay > cy && by > cy && dy > cy) continue;
+    triA.set(ax, ay, pa[a + 2]); triB.set(bx, by, pa[c + 2]); triC.set(dx, dy, pa[d + 2]);
+    if (upRay.intersectTriangle(triA, triB, triC, false, triHit) && triHit.z < best) best = triHit.z;
+  }
+  return Number.isFinite(best) ? best : undefined;
 }
 /** An LED as read, standing lens up: its legs pressed flat to its flange's underside, its lens's axis at x, y 0 */
 export function ledGeo(res: NonNullable<Read>) {
