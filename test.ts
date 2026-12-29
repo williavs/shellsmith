@@ -1207,7 +1207,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(Math.abs(size.z - 26) < 1e-6 && Math.abs(knob.boundingBox!.max.z - w.stem! - 14) < 1e-6, `a knob on its side was not stood stem up: ${size.toArray()}, stem ${w.stem}`);
   assert.equal(wants('some USB board', boxes([-15, -9, 0, 15, 9, 1.6], [15, -4.5, 1.6, 16.2, 4.5, 4.8])).port, -2);
   assert.equal(wants('some USB board', boxes([-15, -9, 0, 15, 9, 1.6], [-16.2, -4.5, 1.6, -15, 4.5, 4.8])).port, -3);
-  assert.deepEqual([wants('1578 500mAh battery', knob), wants('931 OLED 128x32 I2C', knob).port, wants('3923 Mini Oval Speaker', knob).port, wants('2900 Feather OLED Wing', knob).port], [{}, -1, -4, -1]);
+  assert.deepEqual([wants('1578 500mAh battery', knob), wants('931 OLED 128x32 I2C', knob).port, wants('3923 Mini Oval Speaker', knob).port, wants('2900 Feather OLED Wing', knob).port], [{ bare: true }, -1, -4, -1]);
   const shelf = JSON.parse(readFileSync('public/adafruit.json', 'utf8')) as [string, number, number, number][];
   assert.ok(shelf.length > 300 && shelf.every(([path, long, wide, thick]) => /\.ste?p$/i.test(path) && long <= 110 && wide <= 75 && thick <= 30), 'the shelf has a part too big for a keyboard');
   console.log(`ok  parts: a knob stands stem up, a plug end is found, ${shelf.length} parts on the shelf all fit a case`); }
@@ -2282,8 +2282,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
       { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atM(-25, 130, -5) },
     ];
     build(m, pS, ps); // warm shell cache fairly
-    // best of three each, taken in turn: on a busy machine one run can be several times slow
-    const time = (q: Params) => { const t = performance.now(); build(m, q, ps); return performance.now() - t; };
+    // best of three each, taken in turn, in process CPU ms so another job on a shared machine cannot stretch the longer run
+    const time = (q: Params) => { const u = process.cpuUsage(); build(m, q, ps); const d = process.cpuUsage(u); return (d.user + d.system) / 1000; };
     let msS = Infinity, msP = Infinity;
     for (let i = 0; i < 3; i++) { msS = Math.min(msS, time(pS)); msP = Math.min(msP, Math.max(1, time({ ...pS, soft: 0 }))); }
     assert.ok(msS <= Math.max(2.75 * msP, msP + 700), `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} ms (${(msS / msP).toFixed(2)}x)`);
@@ -3109,4 +3109,30 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(wOpen.ports[0].volume() > 1000, 'window opening over small top islands falls back to board outline');
   release(from);
   console.log('ok  dense dimpled board holesOf, run and window island pre-filter'); }
+// multi-socket enclosure bosses keep off severed sills and low openings at box/wall 1.2/7 and hug/10-16; slide DIPs, trimmers and bare buzzers get no false sockets
+{ const from = mark();
+  const mk3 = (): Part => ({
+    id: 1, name: 'three sockets', port: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -16.604, 10.176, 1],
+    points: new Float32Array([-15.875, -16.604, -8.176, -15.875, 16.604, -8.176, 15.875, -16.604, -8.176, 15.875, 16.604, -8.176, -15.875, -16.604, 8.176, -15.875, 16.604, 8.176, 15.875, -16.604, 8.176, 15.875, 16.604, 8.176]),
+    bits: [
+      { kind: 'socket', plan: [-15.156, 8.733, -9.844, 8.733, -9.844, 15.604, -15.156, 15.604], lo: -0.399, hi: 4.201, wall: -2, past: 2.87, on: true },
+      { kind: 'socket', plan: [-7.834, 8.733, 7.834, 8.733, 7.834, 16.604, -7.834, 16.604], lo: -2.049, hi: 5.851, wall: -2, past: 3.87, on: true },
+      { kind: 'socket', plan: [9.844, 8.733, 15.156, 8.733, 15.156, 15.604, 9.844, 15.604], lo: -0.399, hi: 4.201, wall: -2, past: 2.87, on: true },
+    ],
+  });
+  for (const [shape, wall, screws] of [['box', 1.2, 7], ['hug', 1.2, 12], ['hug', 2, 16]] as const) {
+    const r = box(m, { ...DEFAULTS, mode: 'box', shape, wall, screws }, [mk3()]);
+    assert.ok(!r.warn.some(w => w.includes('pieces')), `${shape} wall=${wall} screws=${screws} split: ${JSON.stringify(r.warn)}`);
+  }
+  // the flag itself: a board with a block past its edge (the shape rule's socket) gives that socket unless its kind is bare
+  const eb = [new THREE.BoxGeometry(18, 33.2, 1.8).translate(0, 0, -0.42), new THREE.BoxGeometry(8.98, 6.5, 2.64).translate(0, 14.35, 0)], es: Solid[] = [];
+  for (let at = 0, i = 0; i < eb.length; at += eb[i].attributes.position.count, i++) es.push({ name: '', start: at, count: eb[i].attributes.position.count });
+  const edged = mergeGeometries(eb);
+  assert.equal(bitsOf(edged, es, 0, false).bits.filter(b => b.kind === 'socket').length, 1, 'an edge block is a socket on a part that is not bare');
+  assert.equal(bitsOf(edged, es, 0, true).bits.filter(b => b.kind === 'socket').length, 0, 'a bare part still got the edge socket');
+  for (const n of ['Button Switch THT: SW_DIP_SPSTx04_Slide_9.78x12.34mm_W7.62mm_P2.54mm', 'Potentiometer THT: Potentiometer_Bourns_3009P_Horizontal', 'Battery: BatteryHolder_Keystone_2993']) assert.deepEqual(wants(n, edged.clone()), { bare: true }, n);
+  assert.equal(wants('JS202011JCQN', edged.clone()).bare, true);
+  assert.equal(wants('Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', edged.clone()).bare, undefined, 'speaker|buzzer is mixed: not bare');
+  release(from);
+  console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flag on DIP switches, trimmers, batteries and slide switches'); }
 console.log('all checks passed');

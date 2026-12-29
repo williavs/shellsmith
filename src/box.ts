@@ -18,11 +18,11 @@ const NO_CAP = /potentiometer|neopot|trim|encoder|rotary|joystick|thumbstick|gam
 
 // a cut can leave a boss standing apart from the case (an opening through the wall beside it): `dead` are the places that happened, which the next try keeps off
 export function box(m: ManifoldToplevel, p: Params, given: Part[]) {
-  const dead: [number, number][] = [];
-  for (let tries = 1; ; tries++) { const { loose, ...r } = enclose(m, p, given, dead); if (!loose.length || tries === 4) return r; dead.push(...loose); }   // ponytail: 4 builds at most; past that the case says it is in pieces
+  const dead: [number, number][][] = [];
+  for (let tries = 1; ; tries++) { const { loose, ...r } = enclose(m, p, given, dead); if (!loose.length || tries === 3) return r; dead.push(...loose); }
 }
 
-function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, number][]) {
+function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, number][][]) {
   const { Manifold: M, CrossSection: CS } = m, warn: string[] = [], slide = p.lid === 'slide';
   // a knob or button stands up through the top. A fingertip (8 mm round) dips w²/64 into a hole w wide: 0.25 mm into a 4 mm plunger's, 2 mm into
   // a 12 mm cap's. When a plunger ends further under the outside top than that, the button sits lower and gets a printed cap — unless its flange has no room
@@ -120,7 +120,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     const round = (slide || p.shape === 'box' ? rect(b) : hug().offset(-r, 'Round').offset(r, 'Round')).add(need);
     // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
     // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
-    const low = CS.union([...op.grown.map(g => g.project()), ...flanges, ...shaftFoot, ...dead.map(at => CS.circle(0.1, 8).translate(at))]), s = SCREWS[p.screw];
+    const low = CS.union([...op.grown.map(g => g.project()), ...flanges, ...shaftFoot, ...(dead.length ? [new CS(dead as never, 'Positive')] : [])]), s = SCREWS[p.screw];
     const place = (round: CrossSection) => {
       // a box's corners: where its wall line comes nearest each corner of its bounds, so the boss sits in the rounded corner
       const line = (round.offset(-into(s, p.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = round.bounds();
@@ -328,7 +328,14 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     if (lumps.slice(1).some(l => l.volume() > 0.01 * lumps[0].volume())) warn.push(`The ${what} came out as ${lumps.length} pieces.`);
     return lumps[0];
   };
-  const apart = body.decompose().sort((a, c) => c.volume() - a.volume()).slice(1), loose = fixings.filter(f => apart.some(l => l.intersect(f.boss).volume() > 0.01)).map(f => f.at as [number, number]);
+  const apart = body.decompose().sort((a, c) => c.volume() - a.volume()).slice(1), hitFix = fixings.filter(f => apart.some(l => l.intersect(f.boss).volume() > 0.01));
+  let loose: [number, number][][] = [];
+  if (hitFix.length) {
+    const s = SCREWS[p.screw], lowCuts = M.union([none, ...ports, ...noses.map(n => n.plan.extrude(n.hi))]).trimByPlane([0, 0, -1], -s.tall - 1);
+    const allBosses = M.union(fixings.map(f => f.boss));
+    const sills = apart.filter(l => fixings.some(f => l.intersect(f.boss).volume() > 0.01)).map(l => { const rest = l.subtract(allBosses); return (rest.isEmpty() ? l : rest).project(); });
+    loose = CS.union([...(lowCuts.isEmpty() ? [] : [lowCuts.project().intersect(outer)]), ...sills, ...hitFix.map(f => CS.circle(s.r, 16).translate(f.at as [number, number]))]).toPolygons() as [number, number][][];
+  }
   body = one(body, 'case'); lid = one(lid, slide ? 'lid' : 'bottom plate');
   parts.forEach((q, i) => {
     const solid = shafts[i] ? hulls[i].add(shafts[i]!) : hulls[i];
