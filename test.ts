@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
+import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, stabsOf, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
 import { fromLink } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
@@ -2709,4 +2709,242 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
 
   release(from);
   console.log('ok  fix134 styled curved-row clips (R087/R223) and reverse-bowl press posts (R234/R055)'); }
+{ // fix136: (item 6) styled bottom screw tap stays under solid roof (R081); (item 4) panel jack nut bulkhead leaves no <0.8 mm roll skin or U-channel curtain (TA004/TA014); (item 5) low horizontal port opens cleanly to z=0 without a thin bed bridge (TD106/R196)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    new Float32Array([x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z]))));
+  const trsPts = () => {
+    const pts: number[] = [];
+    for (const y of [-13.8, 9.8]) for (const [x, z] of [[-4.6, -2.5], [4.6, -2.5], [4.6, 2.5], [-4.6, 2.5], [-2.5, -4], [2.5, -4], [2.5, 4], [-2.5, 4]]) pts.push(x, y, z);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pts.push(Math.cos(a) * 3.15, 13.8, Math.sin(a) * 3.15); }
+    return new Float32Array(pts);
+  };
+  // Item 6: R081 organic s7 with tilted E-Ink window — every screw tap has solid roof above it
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, finish: 'organic', sw: 'low', screw: 'm3', preset: 'maple_computing/minidox/rev1', tent: 13, tilt: 15, bowl: 9, dish: 12, plate: 4, rim: 0, gap: 1, wall: 1.6, floor: 3.2, lip: 3.5, fit: 0.3, screws: 7, clips: 3, gone: [15], soft: 7 });
+    const r = build(m, p, [{ id: 1, name: '4778 2.9 inch E-Ink Featherwing', port: -1, points: boxPts(-41.03, 41.03, -23.62, 23.62, -2.84, 3.34), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -32.019, 88.612, -4.335, 1] }]);
+    const sDef = SCREWS[p.screw], pr = Math.max(0.35, sDef.tap * 0.6);
+    assert.equal(r.screws.length, 7, `fix136 R081 screws=${r.screws.length}`);
+    for (const [x, y] of r.screws) {
+      const rv = r.solid.intersect(m.Manifold.cylinder(200, pr, pr, 16).translate([x, y, sDef.tall + 0.5])).volume();
+      assert.ok(rv >= 0.5 * Math.PI * pr * pr, `fix136 R081 screw at (${x.toFixed(1)},${y.toFixed(1)}) has no roof (${rv.toFixed(3)} mm³)`);
+    }
+    release(f); }
+  // Item 4: TA004 top-roll skin & TA014 U-channel curtain around panel-mount TRS jack
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, finish: 'organic', sw: 'low', screw: 'm3', preset: 'splitkb/kyria/rev3', tent: 27, tilt: 8, bowl: -9, dish: 6, plate: 3, rim: 5, gap: 1, wall: 3.2, floor: 1.8, lip: 5, fit: 0.25, screws: 6, clips: 3, soft: 7 });
+    const r = build(m, p, [{ id: 1, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts(), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3.334, 94.298, -8, 1] }]);
+    const sl = r.solid.slice(75.5).intersect(m.CrossSection.square([34, 34], true).translate([5, 100]));
+    const a = sl.isEmpty() ? 0 : sl.subtract(sl.offset(-0.4, 'Miter', 2).offset(0.4, 'Miter', 2)).area();
+    assert.ok(a < 0.5, `fix136 TA004 top-roll thin wall: ${a.toFixed(2)} mm²`);
+    release(f); }
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, finish: 'organic', sw: 'mx', screw: 'm3', preset: 'draculad', tent: 10, tilt: 1, bowl: -21, dish: -2, plate: 3, rim: 7, gap: 1, wall: 1.8, floor: 3.2, lip: 4.5, fit: 0.25, screws: 5, clips: 3, soft: 10 });
+    const r = build(m, p, [{ id: 1, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts(), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -23.134, -0.611, -8, 1] }]);
+    const box2 = m.CrossSection.square([36, 36], true).translate([-24, -0.5]);
+    for (const z of [43, 46, 47.5, 48.5]) {
+      const sl = r.solid.slice(z).intersect(box2);
+      const a = sl.isEmpty() ? 0 : sl.subtract(sl.offset(-0.4, 'Miter', 2).offset(0.4, 'Miter', 2)).area();
+      assert.ok(a < 0.5, `fix136 TA014 U-channel curtain at z=${z}: ${a.toFixed(2)} mm²`);
+    }
+    release(f); }
+  // Item 5: TD106 & R196 low horizontal USB port opens cleanly to z=0 (no <0.8 mm bed bridge)
+  { const f = mark();
+    const kbPts = boxPts(-17.09, 17.09, -8.89, 8.89, -2.38, 2.38);
+    const p106 = settle({ ...DEFAULTS, finish: 'poly', sw: 'low', screw: 'm2', preset: '', cols: 7, rows: 3, inner: 3, thumbs: 1, splay: 7.5, tent: 0, tilt: -2, bowl: -8, dish: -2, plate: 3, rim: 10, gap: 1.5, wall: 1.6, floor: 2, lip: 2, fit: 0.25, screws: 7, clips: 3, gone: [2], soft: 5, lift: 22.8 });
+    const r106 = build(m, p106, [{ id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 39.151, 14.594, -16.718, 1] }]);
+    const br106 = r106.solid.slice(0.15).subtract(r106.solid.slice(1.2)).intersect(m.CrossSection.square([40, 40], true).translate([37, 35])).area();
+    assert.ok(br106 < 1.5, `fix136 TD106 z=0 port bridge: ${br106.toFixed(2)} mm²`);
+    const p196 = settle({ ...DEFAULTS, finish: 'classic', sw: 'low', screw: 'm25', preset: 'ferris/sweep', tent: 0, tilt: -2, bowl: 18, dish: 0, plate: 2.2, rim: 10, gap: 2, wall: 3.2, floor: 2.4, lip: 3.5, fit: 0.3, cradle: 0, screws: 2, clips: 4, hinge: 1, soft: 5 });
+    const r196 = build(m, p196, [
+      { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -10.255, 36.622, -5.585, 1] },
+      { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts(), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -18.255, 10.476, -7.2, 1] },
+    ]);
+    const br196 = r196.solid.slice(0.15).subtract(r196.solid.slice(1.2)).area();
+    assert.ok(br196 < 0.1, `fix136 R196 z=0 port bridge: ${br196.toFixed(2)} mm²`);
+    release(f); }
+  release(from);
+  console.log('ok  fix136 styled screw roof (R081), jack bulkhead walls (TA004/TA014), and z=0 port sills (TD106/R196)'); }
+{ // fix138 item 1: button(q) keepClips (R137), stabilizer seats in keyClipBoxes (R191), bare Poly/Organic bowl clip seats (R167, R402)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const minClipStab = (p: Params, ps: Part[]) => {
+    const r = build(m, p, ps.map(q => ({ ...q, hull: undefined }))), sw = SWITCHES[p.sw], hs = sw.hole / 2;
+    let minC = 1, minS = 1;
+    for (const k of r.keys) {
+      for (const [w, h, ox, oy] of [[1, sw.hole - 0.4, -(hs + 0.5), 0], [1, sw.hole - 0.4, hs + 0.5, 0], [sw.hole - 0.4, 1, 0, -(hs + 0.5)], [sw.hole - 0.4, 1, 0, hs + 0.5]]) {
+        const s = m.Manifold.cube([w, h, sw.lip], true).translate([ox, oy, -sw.lip / 2]).transform(k.m as never).transform(r.plate as never);
+        minC = Math.min(minC, r.solid.intersect(s).volume() / s.volume());
+      }
+      for (const sx of stabsOf(k, p.sw)) {
+        for (const oy of [-0.62 - 12.3 / 2 - 0.5, -0.62 + 12.3 / 2 + 0.5]) {
+          const s = m.Manifold.cube([6.75 - 0.4, 1, sw.lip], true).translate([sx, oy, -sw.lip / 2]).transform(k.m as never).transform(r.plate as never);
+          minS = Math.min(minS, r.solid.intersect(s).volume() / s.volume());
+        }
+      }
+    }
+    return { minC, minS };
+  };
+  // R137: button(q) EC11 encoder must not eat switch clip seat below it
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, finish: 'poly', sw: 'choc', screw: 'm3', preset: 'ergodox_ez/base', tent: 34, tilt: 4, dish: -8.5, plate: 3.2, rim: 0, gap: 2.25, wall: 2.2, floor: 3.6, lip: 2, fit: 0.15, screws: 8, insert: 1, clips: 5, soft: 8 });
+    const enc: Part = { id: 1, name: 'Rotary encoder (EC11-style)', port: 0, stem: -1.55, under: -6.15,
+      points: new Float32Array([...boxPts(-7.5, 7.5, -6.1, 6.1, -10.15, -1.55), ...boxPts(-3, 3, -3, 3, -1.55, 10.15)]),
+      matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -11.142, 105.149, -2.15, 1] };
+    const { minC } = minClipStab(p, [enc]);
+    assert.ok(minC >= 0.90, `fix138 item1 R137 EC11 clip=${minC.toFixed(3)}`);
+    release(f); }
+  // R191: stabilizer seats kept under overhanging part
+  { const f = mark();
+    const p = settle({ ...DEFAULTS, finish: 'poly', sw: 'mx', screw: 'm2', preset: 'shellsmith/deck', tent: 0, tilt: 14, bowl: -19, dish: -9, plate: 4, rim: 1.5, gap: 1.75, wall: 2, floor: 2.2, lip: 6, fit: 0.15, screws: 3, insert: 1, clips: 6, soft: 6 });
+    const feather: Part = { id: 1, name: 'Feather', port: -3, points: new Float32Array(boxPts(-25.4, 25.4, -11.4, 11.4, -4, 4)),
+      matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 241.624, 120.825, -8.495, 1] };
+    const { minS } = minClipStab(p, [feather]);
+    assert.ok(minS >= 0.90, `fix138 item1 R191 stab=${minS.toFixed(3)}`);
+    release(f); }
+  // R167 bare Poly & R402 bare Organic bowls keep clip seats >= 0.90
+  { const f = mark();
+    const p167 = settle({ ...DEFAULTS, finish: 'poly', sw: 'choc', screw: 'm25', preset: 'keebio/iris/rev4', tent: 32, tilt: -14, bowl: -18, dish: -11, plate: 3.6, rim: 2.5, gap: 1.25, wall: 3.8, floor: 1.6, lip: 4.5, fit: 0.45, screws: 2, insert: 1, clips: 6, soft: 8 });
+    assert.ok(minClipStab(p167, []).minC >= 0.90, 'fix138 item1 R167 bare poly clip');
+    const p402 = settle({ ...DEFAULTS, finish: 'organic', sw: 'mx', screw: 'm3', preset: '', cols: 7, rows: 3, inner: 1, thumbs: 3, thumbRows: 3, splay: 2.5, tent: 0, tilt: 20, bowl: 24, dish: 8.5, thumbX: -2, thumbY: 6, thumbRot: 16, thumbFan: 3, thumbDrop: 12, plate: 3.4, rim: 0, gap: 2.75, wall: 3, floor: 2, lip: 0, fit: 0.3, screws: 6, insert: 1, clips: 2, soft: 11 });
+    assert.ok(minClipStab(p402, []).minC >= 0.90, 'fix138 item1 R402 bare organic clip');
+    release(f); }
+  release(from);
+  console.log('ok  fix138 item 1: button/stab keepClips (R137/R191) and bare bowl clip seats (R167/R402)'); }
+{ // fix138 item 2: styled bottom lip never clashes with or jams against low body (R226)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    new Float32Array([x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z]))));
+  const p = settle({ ...DEFAULTS, finish: 'classic', sw: 'low', screw: 'm3', preset: 'lily58/rev1', tent: 0, tilt: 4, bowl: 24, dish: 0, plate: 2, rim: 1.5, gap: 1, wall: 3, floor: 1.8, lip: 5, fit: 0.5, screws: 1, clips: 1, soft: 3 });
+  const feather: Part = { id: 1, name: 'Feather', port: -3, points: boxPts(-25.4, 25.4, -11.4, 11.4, -4, 4), matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -2.9275, 75.956, -6.495, 1] };
+  const r = build(m, p, [feather]);
+  assert.ok(r.solid.intersect(r.base).volume() < 1e-3, `fix138 item2 R226 body∩bot=${r.solid.intersect(r.base).volume().toFixed(3)}`);
+  for (const dz of [0.5, 2, 5]) assert.ok(r.solid.translate([0, 0, dz]).intersect(r.base).volume() < 1e-3, `fix138 item2 R226 lift jam at dz=+${dz}`);
+  release(from);
+  console.log('ok  fix138 item 2: styled bottom lip clears low body (R226)'); }
+{ // fix138 item 3: panel jack bulkhead keeps clamping ring under negative bowl where overBot was cut by the jack (R339)
+  const from = mark();
+  const trsPts = (() => {
+    const pts: number[] = [];
+    for (const y of [-13.8, 9.8]) for (const [x, z] of [[-4.6, -2.5], [4.6, -2.5], [4.6, 2.5], [-4.6, 2.5], [-2.5, -4], [2.5, -4], [2.5, 4], [-2.5, 4]]) pts.push(x, y, z);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pts.push(Math.cos(a) * 3.15, 13.8, Math.sin(a) * 3.15); }
+    return new Float32Array(pts);
+  })();
+  const p = settle({ ...DEFAULTS, finish: 'organic', sw: 'mx', screw: 'm25', preset: '', cols: 7, rows: 4, thumbs: 3, thumbRows: 3, splay: 10.5, tent: 0, tilt: -13, bowl: -8, dish: 0, thumbX: 8.5, thumbY: -3.5, thumbRot: -14, thumbFan: 21, thumbDrop: 9.5, thumbRoll: 12, plate: 3.2, rim: 5.5, gap: 2.75, wall: 3.2, floor: 2.4, lip: 2, fit: 0.15, screws: 6, insert: 1, clips: 3, soft: 10 });
+  const trs: Part = { id: 1, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -14.76, 45.558, -8.2, 1] };
+  const r = build(m, p, [trs]);
+  const ring = m.Manifold.cylinder(1.2, 5.15, 5.15, 32).subtract(m.Manifold.cylinder(1.4, 3.5, 3.5, 32).translate([0, 0, -0.1]))
+    .rotate([-90, 0, 0]).translate([0, 13.8 - (4 - 0.35) + 0.1, 0]).transform(trs.matrix as never).transform(r.plate as never);
+  const clampFrac = r.solid.add(r.base).intersect(ring).volume() / ring.volume();
+  assert.ok(clampFrac >= 0.90, `fix138 item3 R339 clampFrac=${clampFrac.toFixed(3)}`);
+  assert.ok(r.solid.intersect(r.base).volume() < 1e-3, 'fix138 item3 R339 body∩bot');
+  release(from);
+  console.log('ok  fix138 item 3: panel jack bulkhead keeps clamping ring under negative bowl (R339)'); }
+{ // fix138 item 4: keepClips only keeps seats where plain has them so styled lift-off never jams worse than plain (R193)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    new Float32Array([x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z]))));
+  const p = settle({ ...DEFAULTS, finish: 'classic', sw: 'choc', screw: 'm2', preset: 'sofle/rev1', tent: 19, tilt: -3, bowl: -17, dish: 2.5, thumbX: -2, thumbY: -4.5, thumbRot: -13, thumbFan: 5, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0, plate: 2.6, rim: 0, gap: 1, wall: 1.6, floor: 3, lip: 4.5, fit: 0.25, cradle: 0, screws: 6, insert: 1, clips: 6, soft: 9 });
+  const q: Part = { id: 1, name: '4481 ItsyBitsy nRF52840', port: -3, points: boxPts(-18.11, 18.11, -8.89, 8.89, -2.87, 2.87), matrix: [2.220446049250313e-16, -1, 0, 0, 1, 2.220446049250313e-16, 0, 0, 0, 0, 1, 0, -2.814838, 86.577715, -6.47, 1] };
+  const r = build(m, p, [{ ...q, hull: undefined }]);
+  const qw = hullOf(m, q).transform(q.matrix as never).transform(r.plate as never);
+  const down = m.Manifold.hull([qw, qw.translate([0, 0, -(qw.boundingBox().max[2] + 5)])]);
+  const jam = r.solid.intersect(down).volume();
+  assert.ok(jam < 0.05, `fix138 item4 R193 lift jam=${jam.toFixed(3)} mm³`);
+  release(from);
+  console.log('ok  fix138 item 4: keepClips yields to lift-off where plain has no seat (R193)'); }
+{ // fix138 item 5: propNearCaps tests real cap travel (sw.top + 3.5), not a 40 mm column, so posts with room are kept (R338)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const p = settle({ ...DEFAULTS, finish: 'poly', sw: 'choc', screw: 'm3', preset: '', cols: 3, rows: 4, inner: 2, thumbs: 4, thumbRows: 3, splay: 2, tent: 0, tilt: 0, bowl: -21, dish: 10.5, thumbX: 5, thumbY: -8, thumbRot: -13, thumbFan: 22, thumbDrop: 10.5, thumbTilt: 0, thumbRoll: 3, plate: 2.2, rim: 4, gap: 0.75, wall: 3.8, floor: 3, lip: 5, fit: 0.35, screws: 5, clips: 3, rest: 30, restDrop: 5, soft: 6 });
+  const enc: Part = { id: 1, name: 'Rotary encoder (EC11-style)', port: 0, stem: -1.55, under: -6.15,
+    points: new Float32Array([...boxPts(-7.5, 7.5, -6.1, 6.1, -10.15, -1.55), ...boxPts(-3, 3, -3, 3, -1.55, 10.15)]),
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0.588, 58.879, -1.15, 1] };
+  const r = build(m, p, [enc]);
+  assert.ok(!r.warn.some(w => w.includes('has no room for a post under it')), `fix138 item5 R338 dropped post with room: ${JSON.stringify(r.warn)}`);
+  release(from);
+  console.log('ok  fix138 item 5: propNearCaps uses real cap travel so posts with room stay (R338)'); }
+{ // fix138 item 6: panel-jack frontWall back-edge curtain cleared into cavity (R133)
+  const from = mark();
+  const trsPts = (() => {
+    const pts: number[] = [];
+    for (const y of [-13.8, 9.8]) for (const [x, z] of [[-4.6, -2.5], [4.6, -2.5], [4.6, 2.5], [-4.6, 2.5], [-2.5, -4], [2.5, -4], [2.5, 4], [-2.5, 4]]) pts.push(x, y, z);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pts.push(Math.cos(a) * 3.15, 13.8, Math.sin(a) * 3.15); }
+    return new Float32Array(pts);
+  })();
+  const p = settle({ ...DEFAULTS, finish: 'classic', sw: 'low', screw: 'm3', preset: 'cantor', tent: 0, tilt: -6, bowl: 21, dish: 0, thumbX: -12, thumbY: -1, thumbRot: 25, thumbFan: 14, thumbDrop: -0.5, thumbTilt: 0, thumbRoll: 0, plate: 4.2, rim: 9.5, gap: 2.25, wall: 3, floor: 3.2, lip: 0.5, fit: 0.4, screws: 8, clips: 2, soft: 4 });
+  const trs: Part = { id: 1, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -20.298, 13.131, -9.2, 1] };
+  const r = build(m, p, [trs]);
+  const sl = r.solid.slice(8.5).intersect(m.CrossSection.square([30, 30], true).translate([-30, 13]));
+  const thin = sl.isEmpty() ? 0 : sl.subtract(sl.offset(-0.4, 'Miter', 2).offset(0.4, 'Miter', 2)).area();
+  assert.ok(thin < 0.5, `fix138 item6 R133 back-curtain thin wall=${thin.toFixed(2)} mm²`);
+  release(from);
+  console.log('ok  fix138 item 6: panel-jack frontWall back curtain and flared side wedge cleared (R133)'); }
+{ // fix138 item 7: portSillCuts opens <0.85 mm bed bridge under threaded jacks (R096) and Poly swing<=0.95 avoids 0.02 mm outward bed flange (R212)
+  const from = mark();
+  const trsPts = (() => {
+    const pts: number[] = [];
+    for (const y of [-13.8, 9.8]) for (const [x, z] of [[-4.6, -2.5], [4.6, -2.5], [4.6, 2.5], [-4.6, 2.5], [-2.5, -4], [2.5, -4], [2.5, 4], [-2.5, 4]]) pts.push(x, y, z);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pts.push(Math.cos(a) * 3.15, 13.8, Math.sin(a) * 3.15); }
+    return new Float32Array(pts);
+  })();
+  const p96 = settle({ ...DEFAULTS, finish: 'organic', sw: 'choc', screw: 'm25', preset: 'crkbd/rev1', tent: 0, tilt: 7, bowl: -15, dish: 5.5, thumbX: -4.5, thumbY: 4, thumbRot: 2, thumbDrop: 5.5, thumbTilt: 0, thumbRoll: 0, plate: 2.8, rim: 0, gap: 2.5, wall: 3.8, floor: 1.4, lip: 1.5, fit: 0.35, screws: 2, insert: 1, clips: 2, soft: 7 });
+  const r96 = build(m, p96, [{ id: 1, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -18.841, 16.482, -7.8, 1] }]);
+  const br96 = r96.solid.slice(0.15).subtract(r96.solid.slice(0.85)).area();
+  assert.ok(br96 < 1.0, `fix138 item7 R096 TRS bed bridge=${br96.toFixed(2)} mm²`);
+  const p212 = settle({ ...DEFAULTS, finish: 'poly', sw: 'low', screw: 'm2', preset: 'lets_split/rev2', tent: 28, tilt: 18, bowl: 0, dish: 0, plate: 2, rim: 1, gap: 2.5, wall: 3.2, floor: 2.2, lip: 0, fit: 0.4, screws: 8, clips: 6, rest: 40, restDrop: 3.5, soft: 12 });
+  const r212 = build(m, p212, []);
+  const br212 = r212.solid.slice(0.05).subtract(r212.solid.slice(0.85)).area();
+  assert.ok(br212 < 0.5, `fix138 item7 R212 poly bed flange=${br212.toFixed(2)} mm²`);
+  release(from);
+  console.log('ok  fix138 item 7: low z=0 bed bridges opened under TRS jacks (R096) and Poly bed flange removed (R212)'); }
+{ // fix138 item 8: merged multi-slot reaches through curved inner wall so no detached bed nubs remain (TB18)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    new Float32Array([x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z]))));
+  const p = settle({ ...DEFAULTS, finish: 'organic', sw: 'low', screw: 'm25', preset: '', cols: 7, rows: 3, thumbs: 2, thumbRows: 1, splay: 4, tent: 10, tilt: -10, bowl: 11, dish: 1, thumbX: -6, thumbY: -3, thumbRot: 10, thumbFan: 12, thumbDrop: 7, thumbTilt: -17, thumbRoll: -24, plate: 2, rim: 1.5, gap: 1, wall: 1.6, floor: 2, lip: 2, fit: 0.25, screws: 5, clips: 3, soft: 3 });
+  const parts: Part[] = [
+    { id: 1, name: '4062-nRF52830-Feather', port: -3, points: boxPts(-25.4, 25.4, -11.4, 11.4, -4, 4), matrix: [2.220446049250313e-16, -1, 0, 0, 1, 2.220446049250313e-16, 0, 0, 0, 0, 1, 0, -21.33, 5.103, -12.295, 1] },
+    { id: 2, name: '805 slide switch', port: -8, points: boxPts(-5.8, 5.8, -2.8, 2.8, -2.5, 2.5), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -40.17, 26.83, -10.217, 1] },
+  ];
+  const r = build(m, p, parts);
+  const bedLumps = r.solid.slice(0.25).decompose().map(l => l.area());
+  assert.ok(bedLumps.every(a => a >= 10), `fix138 item8 TB18 detached bed nubs=${JSON.stringify(bedLumps.map(a => +a.toFixed(1)))}`);
+  release(from);
+  console.log('ok  fix138 item 8: merged multi-slot leaves no detached bed nubs (TB18)'); }
+{ // fix138 item 9: bottom screw tap roof test requires >=0.35 mm solid roof over the whole bore circle, not a volume sliver (TA29)
+  const from = mark();
+  const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    new Float32Array([x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z]))));
+  const p = settle({ ...DEFAULTS, finish: 'poly', sw: 'low', screw: 'm25', preset: 'preonic/rev3', tent: 0, tilt: -4, bowl: 15, dish: 11.5, plate: 2.4, rim: 3.5, gap: 1.75, wall: 1.8, floor: 3.4, lip: 4, fit: 0.25, screws: 3, insert: 1, clips: 3, soft: 12 });
+  const eink: Part = { id: 1, name: '4778 2.9 inch E-Ink Featherwing', port: -1, points: boxPts(-41.03, 41.03, -23.62, 23.62, -2.84, 3.34), matrix: [2.220446049250313e-16, 1, 0, 0, -1, 2.220446049250313e-16, 0, 0, 0, 0, 1, 0, 255.009, 28.335, -4.335, 1] };
+  const r = build(m, p, [eink]);
+  const sDef = SCREWS[p.screw], bore = sDef.insert;
+  const above = r.solid.trimByPlane([0, 0, 1], sDef.tall + 0.5).project();
+  assert.equal(r.screws.length, 3, `fix138 item9 TA29 screws=${r.screws.length}`);
+  for (const [x, y] of r.screws) {
+    const sky = m.CrossSection.circle(bore, 32).translate([x, y]).subtract(above).area();
+    assert.ok(sky < 0.02, `fix138 item9 TA29 screw at (${x.toFixed(1)},${y.toFixed(1)}) open sky=${sky.toFixed(2)} mm²`);
+  }
+  release(from);
+  console.log('ok  fix138 item 9: screw tap roof covers whole bore circle (TA29)'); }
+{ // fix138 item 10: softSlots cuts stop at tabTop + fit so wall port openings match plug width instead of widening to >30 mm (R096)
+  const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
+    [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const kbPts = new Float32Array([...cubeP(-15.5, 17.1, -8.9, 8.9, -2.4, 2.4), ...cubeP(-17.1, -15.5, -4.47, 4.47, -0.88, 2.38)]);
+  const p = settle({ ...DEFAULTS, finish: 'organic', sw: 'choc', screw: 'm25', preset: 'crkbd/rev1', tent: 0, tilt: 7, bowl: -15, dish: 5.5, thumbX: -4.5, thumbY: 4, thumbRot: 2, thumbDrop: 5.5, thumbTilt: 0, thumbRoll: 0, plate: 2.8, rim: 0, gap: 2.5, wall: 3.8, floor: 1.4, lip: 1.5, fit: 0.35, screws: 2, insert: 1, clips: 2, soft: 7 });
+  const kb: Part = { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: [2.220446049250313e-16, -1, 0, 0, 1, 2.220446049250313e-16, 0, 0, 0, 0, 1, 0, -9.097, 49.89, -6.185, 1] };
+  const r = build(m, p, [kb]);
+  const M = r.plate, fx = M[0] * (-9.097) + M[4] * (49.89 + 17.1) + M[8] * (-6.185) + M[12], fy = M[1] * (-9.097) + M[5] * (49.89 + 17.1) + M[9] * (-6.185) + M[13], fz = M[2] * (-9.097) + M[6] * (49.89 + 17.1) + M[10] * (-6.185) + M[14];
+  const sl = r.solid.add(r.base).slice(fz);
+  const isOpen = (dx: number) => sl.intersect(m.CrossSection.square([0.2, 30], true).translate([fx + dx, fy + 12])).area() < 0.05;
+  let lo = 0, hi = 0;
+  for (let d = 0.25; d <= 26; d += 0.25) { if (isOpen(d)) hi = d; else break; }
+  for (let d = -0.25; d >= -26; d -= 0.25) { if (isOpen(d)) lo = d; else break; }
+  assert.ok(hi - lo <= 16, `fix138 item10 R096 USB-C opening too wide: ${(hi - lo).toFixed(2)} mm`);
+  release(from);
+  console.log('ok  fix138 item 10: softSlots stops at tabTop + fit so wall port openings stay narrow (R096)'); }
 console.log('all checks passed');
