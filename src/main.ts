@@ -21,9 +21,9 @@ import './viewbar';
 import './press';
 import './keyedit';
 import './shelf';
-import { qmkInfo } from './wiring';
+import { qmkBoardOf, qmkInfo } from './wiring';
 import { zip } from './zip';
-import { zmkShield, zmkTransform } from './zmk';
+import { zmkBoardOf, zmkShield, zmkTransform } from './zmk';
 import { stopAt, unlocked, willUnlock, type Limit } from './limits';
 
 // how far each layout slider goes before the keys stop working (limits.ts), worked out off the main thread after every change
@@ -394,9 +394,9 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-stl]')) b.on
   catch (err) { $('#warn').textContent = `Could not export ${name}.${asStep ? 'step' : 'stl'} (${err})${asStep ? '; use STL' : ''}.`; }
 };
 
-// the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 placed the pins are filled in; otherwise they are left for you
-$('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, parts.some(q => q.name.includes('KB2040')), whole(), S.last.left?.keys), null, 2)).buffer as ArrayBuffer, 'shellsmith_info.json'); };
-$('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys, S.last.left?.keys)).buffer as ArrayBuffer, 'shellsmith_transform.dtsi'); };
+// the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 or Pro Micro RP2040 placed the pins are filled in; otherwise they are left for you
+$('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, qmkBoardOf(parts.map(q => q.name)), whole(), S.last.left?.keys), null, 2)).buffer as ArrayBuffer, 'shellsmith_info.json'); };
+$('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys, S.last.left?.keys, whole())).buffer as ArrayBuffer, 'shellsmith_transform.dtsi'); };
 // every printed piece of this design, named for the download: both halves' cases and bottoms (the left mirrored), the tenting base and stand
 function pieces(): { name: string; mesh: Mesh; left?: boolean }[] {
   if (!S.last) return [];
@@ -452,7 +452,7 @@ $('#glb').onclick = async () => save(await assembly(), 'assembly.glb');
 async function downloadAll() {
   if (!S.last) return;
   const want = (k: string) => document.querySelector<HTMLInputElement>(`[data-pack="${k}"]`)!.checked, ps = pieces(), one = whole(), box = S.p.mode === 'box';
-  const lines = (id: string) => $<HTMLTextAreaElement>(id).value.split('\n'), kb = parts.some(q => q.name.includes('KB2040'));
+  const lines = (id: string) => $<HTMLTextAreaElement>(id).value.split('\n'), names = parts.map(q => q.name), qmk = qmkBoardOf(names), zmk = zmkBoardOf(names);
   inspect();
   const stepErrs: string[] = [];
   const stepFiles = want('step') ? ps.flatMap(p => {
@@ -472,8 +472,8 @@ async function downloadAll() {
     ...stepFiles,
     ...(box && want('glb') ? [{ name: 'assembly.glb', data: new Uint8Array(await assembly()) }] : []),
     ...(rows.length ? [{ name: 'bill_of_materials.csv', data: text(csv(rows)) }] : []),
-    ...(box ? [] : [{ name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, kb, one, S.last.left?.keys), null, 2)) },
-      ...(one ? [] : zmkShield(S.last.keys, [lines('#legends'), lines('#legendsLeft')], parts.some(q => q.name.includes('ItsyBitsy')) ? 'itsybitsy' : 'feather', S.last.left?.keys).map(f => ({ name: 'zmk/' + f.name, data: text(f.text) })))]),   // ponytail: the ZMK shield is written for two halves; a one-piece one when someone asks
+    ...(box ? [] : [{ name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, qmk, one, S.last.left?.keys), null, 2)) },
+      ...zmkShield(S.last.keys, [lines('#legends'), lines('#legendsLeft')], zmk, S.last.left?.keys, one).map(f => ({ name: 'zmk/' + f.name, data: text(f.text) }))]),
     { name: 'README.md', data: text(readme) }, { name: 'checks.txt', data: text(report + '\n') }, { name: 'hardware.txt', data: text(hardware() + '\n') }, { name: 'design_link.txt', data: text(location.href + '\n') },
   ];
   save(zip(files).buffer as ArrayBuffer, box ? 'enclosure.zip' : 'shellsmith.zip');

@@ -37,6 +37,14 @@ const KB_KITS: Record<string, Kit> = {
     note: 'The screen is a FeatherWing: it plugs onto the Feather, or, laid apart as here, takes 3V, GND, SCK, MOSI, MISO and its ECS and DC pins by wire. 61 keys are 5 rows and 14 columns, more pins than the Feather has left beside the screen, so the columns go on the expander (two wires, SDA and SCL). The AA pack goes through the slide switch and a diode to the Feather\u2019s USB pin, never its battery socket: that one charges, and AA cells must not be charged. The cells change from inside: the bottom plate is the lid.',
   },
   // a controller with no charger of its own gets one: the Feather above charges its battery itself, an ItsyBitsy (or a Pico) does not
+  'Wireless, Pro Micro footprint (nice!nano v2, 500 mAh)': {
+    parts: [['Nice Nano', -2, 'mcu'], ['1578 500mAh battery', 0], ['805 slide switch', -8]],
+    note: `The nice!nano charges its battery over USB-C with no separate charger board: wire the battery's negative lead to B- and its positive lead through the slide switch to B+. The zip carries a ZMK shield pinned for nice_nano. ${SPLIT}`,
+  },
+  'Wireless, thumb-sized (Seeed XIAO BLE, 500 mAh)': {
+    parts: [['Seeed XIAO (SAMD21, RP2040, nRF52840, ESP32-C3 / S3 outline)', -3, 'mcu'], ['1578 500mAh battery', 0], ['805 slide switch', -8]],
+    note: `The XIAO nRF52840 charges its battery over USB-C from the BAT+ / BAT- pads on its back (wire BAT+ through the slide switch). It has 11 pins (D0 to D10), enough for splits up to 11 wires a half (6x4 or 6x5); the zip carries a ZMK shield pinned for xiao_ble. ${SPLIT}`,
+  },
   'Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)': {
     parts: [['4481 ItsyBitsy nRF52840', undefined, 'mcu'], ['4410 Micro Lipo USBC'], ['1578 500mAh battery', 0], ['805 slide switch', -8]],
     note: `The ItsyBitsy cannot charge a battery, so a charger board rides along inside: battery into the charger's JST socket, the charger's BAT pad through the slide switch to the ItsyBitsy's BAT pin. Two USB sockets come out through the wall: the charger's to charge, the ItsyBitsy's to flash and to type over a cable. ${SPLIT}`,
@@ -112,6 +120,8 @@ function inUse() {
   if (pending > 0 && active) return active.startsWith('Wired') ? WIRED() : active === DECK ? WIRELESS[500] : active;
   if (has('5302 KB2040')) return WIRED();
   if (has(FEATHER)) return WIRELESS[has('258 1200mAh lipo') ? 1200 : 500];                // the deck's own set, off the deck, is the plain wireless one
+  if (has('Nice Nano')) return 'Wireless, Pro Micro footprint (nice!nano v2, 500 mAh)';
+  if (has('Seeed XIAO (SAMD21, RP2040, nRF52840, ESP32-C3 / S3 outline)')) return 'Wireless, thumb-sized (Seeed XIAO BLE, 500 mAh)';
   if (has('4481 ItsyBitsy nRF52840')) return 'Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)';
   if (has('4410 Micro Lipo USBC')) return 'Battery power for your own controller (USB-C charger, 500 mAh)';
 }
@@ -129,6 +139,8 @@ onBuilt.push(() => {
 });
 conn.onchange = () => { if (conn.value === 'none') clear(); else setup(conn.value === 'wired' ? WIRED() : WIRELESS[battery.value]); };
 battery.onchange = () => setup(WIRELESS[battery.value]);
+$('#kitNice').onclick = () => setup('Wireless, Pro Micro footprint (nice!nano v2, 500 mAh)');
+$('#kitXiao').onclick = () => setup('Wireless, thumb-sized (Seeed XIAO BLE, 500 mAh)');
 $('#kitItsy').onclick = () => setup('Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)');
 $('#kitOwn').onclick = () => setup('Battery power for your own controller (USB-C charger, 500 mAh)');
 const shows = [segment(conn), segment(battery)];
