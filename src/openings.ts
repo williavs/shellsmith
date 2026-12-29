@@ -82,14 +82,35 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
    *  The whole part when nothing stands out half a mm. */
   const nose = (q: Part) => {
     const { b, onX, s } = facing(q), a = onX ? 0 : 1, c = 1 - a, P = q.points, end = s > 0 ? b.max[a] : b.min[a], wide = b.max[c] - b.min[c];
-    const deep = (i: number) => Math.abs(end - P[i * 3 + a]), idx = Array.from({ length: P.length / 3 }, (_, i) => i).sort((i, j) => deep(i) - deep(j));
-    let lo = Infinity, hi = -Infinity, n = 0;
-    for (; n < idx.length; n++) { const v = P[idx[n] * 3 + c]; lo = Math.min(lo, v); hi = Math.max(hi, v); if (hi - lo >= 0.8 * wide) break; }
-    const edge = n < idx.length ? deep(idx[n]) : 0;
+    const count = Math.floor(P.length / 3), span = b.max[a] - b.min[a];
+    let edge = 0;
+    if (count && span > 0) {
+      const SLABS = 64, minK = -s * end, inv = SLABS / span;
+      const counts = new Uint32Array(SLABS), offsets = new Uint32Array(SLABS + 1), order = new Uint32Array(count);
+      for (let i = 0; i < count; i++) { let k = ((-s * P[i * 3 + a] - minK) * inv) | 0; if (k < 0) k = 0; else if (k >= SLABS) k = SLABS - 1; counts[k]++; }
+      for (let k = 0; k < SLABS; k++) offsets[k + 1] = offsets[k] + counts[k];
+      const cur = offsets.slice(0, SLABS);
+      for (let i = 0; i < count; i++) { let k = ((-s * P[i * 3 + a] - minK) * inv) | 0; if (k < 0) k = 0; else if (k >= SLABS) k = SLABS - 1; order[cur[k]++] = i; }
+      let lo = Infinity, hi = -Infinity;
+      outer: for (let k = 0; k < SLABS; k++) {
+        if (offsets[k] === offsets[k + 1]) continue;
+        const sub = order.subarray(offsets[k], offsets[k + 1]);
+        sub.sort((i, j) => s * (P[j * 3 + a] - P[i * 3 + a]));
+        for (let m = 0; m < sub.length; m++) {
+          const idx = sub[m] * 3, v = P[idx + c];
+          if (v < lo) lo = v; if (v > hi) hi = v;
+          if (hi - lo >= 0.8 * wide) { edge = Math.abs(end - P[idx + a]); break outer; }
+        }
+      }
+    }
+    if (edge < 0.5) return q.hull!;
     // each point also 0.25 further in along the axis: a socket drawn as its end face alone is flat, and a flat hull projects to nothing (an
     // empty opening empties the whole case). Seen down the axis, as the opening is, the shape is the same
-    const pts = idx.filter(i => deep(i) < edge - 0.25).flatMap(i => { const v: V3 = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], w: V3 = [...v]; w[a] -= s * 0.25; return [v, w]; });
-    return edge >= 0.5 ? Manifold.hull(pts) : q.hull!;
+    const cut = edge - 0.25, pts: V3[] = [];
+    for (let i = 0; i < count; i++) if (Math.abs(end - P[i * 3 + a]) < cut) {
+      const v: V3 = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], w: V3 = [v[0], v[1], v[2]]; w[a] -= s * 0.25; pts.push(v, w);
+    }
+    return Manifold.hull(pts);
   };
   // what the case is carved out for. A panel-mount part (a jack with a nut) is carved only as far as its shoulder: past that the wall gets
   // a hole the size of its thread, not of the whole part, so there is wall for the nut to clamp
@@ -105,10 +126,63 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       // from its edge so the case holds it. A part whose top is a small thing on a big board (a connector) gets its outline less 1 instead
       // its top faces fall in islands, each taken whole (a ring's top is one window, not a slot round a loose disc): the biggest is the glass, 0.5 in so the case holds it; each other (a button, a joystick) its own hole, 0.5 round
       const g = q.glass ?? new Float32Array(), board = q.hull!.project();
-      const pts = q.points, zs = Array.from({ length: pts.length / 3 }, (_, i) => pts[i * 3 + 2]), top = zs.reduce((a, b) => a > b ? a : b, -Infinity);   // not Math.max(...): a 200-solid board overflows the stack
-      const isles = g.length ? new CrossSection(Array.from({ length: g.length / 6 }, (_, t) => [0, 2, 4].map(k => [g[t * 6 + k], g[t * 6 + k + 1]])) as never, 'Positive').decompose().map(i => i.hull()).sort((a, b) => b.area() - a.area())
-        : [CrossSection.hull([zs.flatMap((z, i) => z > top - 1.2 ? [[pts[i * 3], pts[i * 3 + 1]] as [number, number]] : [])] as never)];   // no faces sent (the tests): its top points' hull
-      if (q.loose || !isles.length || isles[0].area() < 0.25 * board.area()) return board.offset(-1).extrude(upH);   // a loose part, or a small top on a big board: its outline less 1
+      if (q.loose) return board.offset(-1).extrude(upH);
+      const minMain = 0.25 * board.area();
+      let isles: CrossSection[];
+      if (g.length) {
+        const nT = Math.floor(g.length / 6);
+        let polys: [number, number][][];
+        if (nT > 128) {
+          // Every 2D union island lies inside one connected component of triangle AABBs: skip Clipper2 when no AABB reaches 0.25 * board.area(), and drop isolated AABBs <= 3 mm^2.
+          const par = new Int32Array(nT); for (let i = 0; i < nT; i++) par[i] = i;
+          const find = (i: number): number => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+          const vOwner = new Map<number, number>(), SHIFT = 2097152, SPAN = 4194304;
+          for (let t = 0; t < nT; t++) for (let k = 0; k < 6; k += 2) {
+            const qx = Math.round(g[t * 6 + k] * 1e3) || 0, qy = Math.round(g[t * 6 + k + 1] * 1e3) || 0;
+            if (qx <= -SHIFT || qx >= SHIFT || qy <= -SHIFT || qy >= SHIFT) continue;
+            const pk = (qx + SHIFT) * SPAN + (qy + SHIFT), prev = vOwner.get(pk);
+            if (prev === undefined) vOwner.set(pk, t); else par[find(t)] = find(prev);
+          }
+          const compIdx = new Int32Array(nT).fill(-1), boxes: [number, number, number, number][] = [];
+          for (let t = 0; t < nT; t++) {
+            const r = find(t);
+            let ci = compIdx[r];
+            if (ci < 0) { ci = boxes.length; compIdx[r] = ci; boxes.push([Infinity, -Infinity, Infinity, -Infinity]); }
+            compIdx[t] = ci;
+            const bx = boxes[ci], x0 = g[t * 6], y0 = g[t * 6 + 1], x1 = g[t * 6 + 2], y1 = g[t * 6 + 3], x2 = g[t * 6 + 4], y2 = g[t * 6 + 5];
+            bx[0] = Math.min(bx[0], x0, x1, x2); bx[1] = Math.max(bx[1], x0, x1, x2);
+            bx[2] = Math.min(bx[2], y0, y1, y2); bx[3] = Math.max(bx[3], y0, y1, y2);
+          }
+          const mC = boxes.length, cPar = new Int32Array(mC); for (let i = 0; i < mC; i++) cPar[i] = i;
+          const cFind = (i: number): number => { while (cPar[i] !== i) { cPar[i] = cPar[cPar[i]]; i = cPar[i]; } return i; };
+          const ord = Array.from({ length: mC }, (_, i) => i).sort((a, b) => boxes[a][0] - boxes[b][0]);
+          for (let i = 0; i < mC; i++) {
+            const a = ord[i], ba = boxes[a];
+            for (let j = i + 1; j < mC && boxes[ord[j]][0] <= ba[1]; j++) {
+              const bb = boxes[ord[j]];
+              if (bb[2] <= ba[3] && ba[2] <= bb[3]) cPar[cFind(ord[j])] = cFind(a);
+            }
+          }
+          for (let i = 0; i < mC; i++) { const r = cFind(i); if (r !== i) { const br = boxes[r], bi = boxes[i]; br[0] = Math.min(br[0], bi[0]); br[1] = Math.max(br[1], bi[1]); br[2] = Math.min(br[2], bi[2]); br[3] = Math.max(br[3], bi[3]); } }
+          let maxA = 0;
+          const keepC = new Uint8Array(mC);
+          for (let i = 0; i < mC; i++) if (cPar[i] === i) { const bx = boxes[i], ar = (bx[1] - bx[0]) * (bx[3] - bx[2]); if (ar > maxA) maxA = ar; if (ar > 3 || ar >= minMain) keepC[i] = 1; }
+          if (maxA < minMain) return board.offset(-1).extrude(upH);
+          polys = [];
+          for (let t = 0; t < nT; t++) if (keepC[cFind(compIdx[t])]) polys.push([[g[t * 6], g[t * 6 + 1]], [g[t * 6 + 2], g[t * 6 + 3]], [g[t * 6 + 4], g[t * 6 + 5]]]);
+        } else {
+          polys = Array.from({ length: nT }, (_, t) => [[g[t * 6], g[t * 6 + 1]], [g[t * 6 + 2], g[t * 6 + 3]], [g[t * 6 + 4], g[t * 6 + 5]]]);
+        }
+        isles = polys.length ? new CrossSection(polys as never, 'Positive').decompose().map(i => i.hull()).sort((a, b) => b.area() - a.area()) : [];
+      } else {
+        const pts = q.points, nP = Math.floor(pts.length / 3);
+        let top = -Infinity;
+        for (let i = 0; i < nP; i++) if (pts[i * 3 + 2] > top) top = pts[i * 3 + 2];
+        const ring: [number, number][] = [];
+        for (let i = 0; i < nP; i++) if (pts[i * 3 + 2] > top - 1.2) ring.push([pts[i * 3], pts[i * 3 + 1]]);
+        isles = [CrossSection.hull([ring] as never)];
+      }
+      if (!isles.length || isles[0].area() < minMain) return board.offset(-1).extrude(upH);   // a loose part, or a small top on a big board: its outline less 1
       return CrossSection.union([isles[0].offset(-0.5), ...isles.slice(1).filter(i => i.area() > 3).map(i => i.offset(0.5))]).extrude(upH);
     }
     if (q.port! <= -4 && q.port! >= -6) { const g = grill(q.hull!.project().offset(-1), q.port!); return g.isEmpty() ? none : g.extrude(upH); }

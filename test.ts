@@ -14,7 +14,7 @@ import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
-import { SOCKET_NAMES, bitsOf, covers, socketByShape, headersOf, holesOf, lowFaces, wants, withoutSolids, type Solid } from './src/kind.ts';
+import { SOCKET_NAMES, bitsOf, covers, glassOf, socketByShape, headersOf, holesOf, lowFaces, run, wants, withoutSolids, type Solid } from './src/kind.ts';
 import { limits, stopAt } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -3006,4 +3006,22 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log(`ok  halves that differ: key ${outer} gone from left only (${L.keys.length} left, ${R.keys.length} right), styled finishes, left-half slider stops, hinged stands, ZMK/QMK`); }
+// part analysis on a dense dimpled board (holesOf spatial grid + progressive slab run + window AABB pre-filter): exact 4 mounting holes, sub-second
+{ const from = mark();
+  const holes = [[-36, -16], [-36, 16], [36, -16], [36, 16]];
+  const dimples = Array.from({ length: 16 }, (_, ix) => Array.from({ length: 8 }, (_, iy) => m.Manifold.cylinder(0.2, 1.1, 1.1, 12).translate([-30 + ix * 4, -14 + iy * 4, 0.7]))).flat();
+  const noseTab = m.Manifold.cube([8, 3, 2], true).translate([0, 21.5, 1.8]);
+  const solid = m.Manifold.cube([80, 40, 1.6], true).add(noseTab)
+    .subtract(m.Manifold.union([...holes.map(([x, y]) => m.Manifold.cylinder(4, 1.25, 1.25, 24, true).translate([x, y, 0])), ...dimples]));
+  const gm = solid.getMesh();
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(gm.vertProperties.slice(), 3)).setIndex(new THREE.BufferAttribute(gm.triVerts.slice(), 1));
+  geo.computeBoundingBox();
+  const t0 = performance.now(), h = holesOf(geo), rY = run(geo, 1, 1, ([u]) => u < 0.8), g = glassOf(geo), elapsed = performance.now() - t0;
+  assert.equal(h.length / 5, 4, `expected 4 through-holes among 128 dimples, got ${h.length / 5}`);
+  assert.ok(Math.abs(rY - 3) < 0.05, `expected 3 mm nose run, got ${rY}`);
+  assert.ok(elapsed < 400, `dense board analysis took ${elapsed.toFixed(0)} ms`);
+  const wOpen = openings(m, [{ id: 1, name: 'panel', points: gm.vertProperties.slice(), glass: g, port: -1, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0.8, 1] }], DEFAULTS);
+  assert.ok(wOpen.ports[0].volume() > 1000, 'window opening over small top islands falls back to board outline');
+  release(from);
+  console.log('ok  dense dimpled board holesOf, run and window island pre-filter'); }
 console.log('all checks passed');
