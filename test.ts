@@ -2282,8 +2282,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
       { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atM(-25, 130, -5) },
     ];
     build(m, pS, ps); // warm shell cache fairly
-    // best of three each, taken in turn: on a busy machine one run can be several times slow
-    const time = (q: Params) => { const t = performance.now(); build(m, q, ps); return performance.now() - t; };
+    // best of three each, taken in turn, in process CPU ms so another job on a shared machine cannot stretch the longer run
+    const time = (q: Params) => { const u = process.cpuUsage(); build(m, q, ps); const d = process.cpuUsage(u); return (d.user + d.system) / 1000; };
     let msS = Infinity, msP = Infinity;
     for (let i = 0; i < 3; i++) { msS = Math.min(msS, time(pS)); msP = Math.min(msP, Math.max(1, time({ ...pS, soft: 0 }))); }
     assert.ok(msS <= Math.max(2.75 * msP, msP + 700), `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} ms (${(msS / msP).toFixed(2)}x)`);
@@ -3006,4 +3006,35 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log(`ok  halves that differ: key ${outer} gone from left only (${L.keys.length} left, ${R.keys.length} right), styled finishes, left-half slider stops, hinged stands, ZMK/QMK`); }
+// multi-socket enclosure bosses keep off severed sills and low openings at box/wall 1.2/7 and hug/10-16; slide DIPs, trimmers and bare buzzers get no false sockets
+{ const from = mark();
+  const mk3 = (): Part => ({
+    id: 1, name: 'three sockets', port: 0, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -16.604, 10.176, 1],
+    points: new Float32Array([-15.875, -16.604, -8.176, -15.875, 16.604, -8.176, 15.875, -16.604, -8.176, 15.875, 16.604, -8.176, -15.875, -16.604, 8.176, -15.875, 16.604, 8.176, 15.875, -16.604, 8.176, 15.875, 16.604, 8.176]),
+    bits: [
+      { kind: 'socket', plan: [-15.156, 8.733, -9.844, 8.733, -9.844, 15.604, -15.156, 15.604], lo: -0.399, hi: 4.201, wall: -2, past: 2.87, on: true },
+      { kind: 'socket', plan: [-7.834, 8.733, 7.834, 8.733, 7.834, 16.604, -7.834, 16.604], lo: -2.049, hi: 5.851, wall: -2, past: 3.87, on: true },
+      { kind: 'socket', plan: [9.844, 8.733, 15.156, 8.733, 15.156, 15.604, 9.844, 15.604], lo: -0.399, hi: 4.201, wall: -2, past: 2.87, on: true },
+    ],
+  });
+  for (const [shape, wall, screws] of [['box', 1.2, 7], ['hug', 1.2, 12], ['hug', 2, 16]] as const) {
+    const r = box(m, { ...DEFAULTS, mode: 'box', shape, wall, screws }, [mk3()]);
+    assert.ok(!r.warn.some(w => w.includes('pieces')), `${shape} wall=${wall} screws=${screws} split: ${JSON.stringify(r.warn)}`);
+  }
+  const mkGeo = (dx: number, dy: number, dz: number) => {
+    const g = m.Manifold.cube([dx, dy, dz], true).getMesh();
+    const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(g.vertProperties.slice(), 3)).setIndex(new THREE.BufferAttribute(g.triVerts.slice(), 1));
+    geo.computeBoundingBox();
+    return geo;
+  };
+  const dipName = 'Button Switch THT: SW_DIP_SPSTx04_Slide_9.78x12.34mm_W7.62mm_P2.54mm', dipGeo = mkGeo(12.34, 9.78, 5.1);
+  assert.deepEqual(wants(dipName, dipGeo), {});
+  assert.deepEqual(bitsOf(dipGeo, [{ name: 'SW_DIP_SPSTx04_Slide_978x1234mm_W762mm_P254mm', start: 0, count: dipGeo.attributes.position.count }], 0, dipName).bits, []);
+  const buzName = 'Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', buzGeo = mkGeo(8.5, 8.5, 3);
+  assert.deepEqual(wants(buzName, buzGeo), { port: -4 });
+  assert.deepEqual(bitsOf(buzGeo, [{ name: 'PUIAudio_SMT_0825_S_4_R', start: 0, count: buzGeo.attributes.position.count }], -4, buzName).bits, []);
+  const trimName = 'Potentiometer THT: Potentiometer_Bourns_3009P_Horizontal', trimGeo = mkGeo(19.05, 6.35, 4.8);
+  assert.deepEqual(bitsOf(trimGeo, [{ name: 'Bourns_3009P', start: 0, count: trimGeo.attributes.position.count }], 0, trimName).bits, []);
+  release(from);
+  console.log('ok  multi-socket enclosure boss keep-out, slide DIP switches, horizontal trimmers and bare buzzers'); }
 console.log('all checks passed');

@@ -13,8 +13,8 @@ const WANTS: [RegExp, Spot][] = [
   [/speaker|buzzer/i, { port: -4 }],                                                                             // behind a grill
   [/\bmic\b|microphone|sensor audio/i, { port: 2 }],
   [/wroom|wrover|esp-12|^rf module|sipeed|coral/i, {}],                                                          // a bare radio / compute module: no socket of its own
+  [/sw_dip|potentiometer.*horizontal/i, {}],                                                                     // a DIP switch's levers and a side-adjust trimmer's screw are no knob or wall slide to stand out (KiCad names slide DIPs 'SW_DIP_*_Slide')
   [/slide|js20\d/i, { port: -3 }],                                                                              // a slide switch's lever comes out through a wall (before 'switch' makes it a knob)
-  [/sw_dip|potentiometer.*horizontal/i, {}],                                                                     // a DIP switch's levers and a side-adjust trimmer's screw are no knob to stand up (their KiCad category word, 'Button Switch THT:', would say so)
   [/encoder|rotary|joystick|thumbstick|gamepad|potentiometer|neopot|neoslider|button|pb86|trellis|toggle|tactile|trackball/i, { stem: 0 }],             // stands up through the top
   [/(tft|oled|e-?ink|display|segment|alphanum|lcd|8x8.*matrix).*(wing|bonnet|backpack)|whisplay|cheap yellow|pyportal|pybadge|pygamer|edgebadge|magtag|funhouse|hallowing|clue\b/i, { port: -1 }],                           // a display on a wing is still a display
   [/wing|bff|cowbell|bonnet|backpack/i, {}],                                                                     // rides on another board: no socket of its own
@@ -78,7 +78,7 @@ const DISPLAY_RE = /jd-t|tft|lcd|oled|epd|display|ili9|st77/i;
 const BIT_RULES: [Bit['kind'], RegExp][] = [
   ['socket', /usb|uconn|micro ?sd|sd.?card|tf.?card|jack|pj-?3|trrs|hdmi|barrel|rj45/i],
   ['button', /btn|button|tact|kmr|evq|6mm_smt|skrp|pts\d|sw_?push/i],
-  ['switch', /spdt|slide|ss-?12|js20|mss/i],
+  ['switch', /^(?!.*sw_dip).*(?:spdt|slide|ss-?12|js20|mss)/i],
   ['light', /led|neopixel|ws2812|sk6812|apa102/i],
   ['mic', /\bmic|ics-?4|sph0|spk0|inmp|mems/i],
   ['sensor', /\bals\b|als-|ldr|pt26|photo|vcnl|apds/i],
@@ -220,9 +220,10 @@ function hull2D(pts: [number, number][]): number[] {
   }
   return h.length >= 3 ? h.flat() : [];
 }
+const NO_BOARD_SOCKETS = /speaker|buzzer|\bmic\b|microphone|potentiometer|sw_dip|ese-\d|mlx906|photo.?transistor|_stem_|keycap/i;
 /** A part's extra openings beyond its main `port`, and its display glass when one is identified: by solid name first, else by shape
  *  (islands higher than the screen for buttons, overhanging blocks at the four board edges for sockets). Called after wants() has turned `geo`. */
-export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0): { bits: Bit[]; glass?: Float32Array } {
+export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, name = ''): { bits: Bit[]; glass?: Float32Array } {
   geo.computeBoundingBox();
   const p = geo.attributes.position as THREE.BufferAttribute, idx = geo.index, b = geo.boundingBox!;
   const partDx = b.max.x - b.min.x, partDy = b.max.y - b.min.y, longX = partDx > partDy;
@@ -342,7 +343,8 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     // sticking past, so they cannot swallow the socket into one edge-long run
     // Grouped by triangle span along the edge (not bare vertices: a box face has vertices only at its two corners).
     const edgeBoxes: [number, number, number, number][] = [];
-    for (const [axis, sign, edge, opp] of [[0, 1, bx1, bx0], [0, -1, bx0, bx1], [1, 1, by1, by0], [1, -1, by0, by1]] as const) {
+    const skipSockets = (boardTop === undefined || solids.length <= 1) && NO_BOARD_SOCKETS.test(name);
+    for (const [axis, sign, edge, opp] of skipSockets ? [] : [[0, 1, bx1, bx0], [0, -1, bx0, bx1], [1, 1, by1, by0], [1, -1, by0, by1]] as const) {
       type Span = { stick: number; cLo: number; cHi: number; zLo: number; zHi: number };
       const spans: Span[] = [];
       for (let t = 0; t < triCount; t += 3) {
