@@ -3101,10 +3101,10 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const gm = solid.getMesh();
   const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(gm.vertProperties.slice(), 3)).setIndex(new THREE.BufferAttribute(gm.triVerts.slice(), 1));
   geo.computeBoundingBox();
-  const t0 = performance.now(), h = holesOf(geo), rY = run(geo, 1, 1, ([u]) => u < 0.8), g = glassOf(geo), elapsed = performance.now() - t0;
+  const c0 = process.cpuUsage(), h = holesOf(geo), rY = run(geo, 1, 1, ([u]) => u < 0.8), g = glassOf(geo), cpu = process.cpuUsage(c0), elapsed = (cpu.user + cpu.system) / 1000;   // CPU time, not wall clock: a loaded machine does not fail it
   assert.equal(h.length / 5, 4, `expected 4 through-holes among 128 dimples, got ${h.length / 5}`);
   assert.ok(Math.abs(rY - 3) < 0.05, `expected 3 mm nose run, got ${rY}`);
-  assert.ok(elapsed < 400, `dense board analysis took ${elapsed.toFixed(0)} ms`);
+  assert.ok(elapsed < 400, `dense board analysis took ${elapsed.toFixed(0)} ms of CPU`);
   const wOpen = openings(m, [{ id: 1, name: 'panel', points: gm.vertProperties.slice(), glass: g, port: -1, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0.8, 1] }], DEFAULTS);
   assert.ok(wOpen.ports[0].volume() > 1000, 'window opening over small top islands falls back to board outline');
   release(from);
