@@ -91,8 +91,8 @@ const headerUI = new WeakMap<Placed, { hdr: number[]; sync: () => void }>();
 
 // a jack (panel-mount, or the one on a keyboard's PCB) is its own socket, out through its wall: a socket its file gives is that same jack, read
 // again at its solder end or its sides
-function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, jack = false, name = '') {
-  const found = !loose && stem === undefined ? bitsOf(geo, solids, port, name) : undefined;
+function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, jack = false, bare = false) {
+  const found = !loose && stem === undefined ? bitsOf(geo, solids, port, bare) : undefined;
   if (found && jack) found.bits = found.bits.filter(b => b.kind !== 'socket');
   const under = underside(geo);
   return {
@@ -117,7 +117,7 @@ export function setHeaders(q: Placed, on: boolean) {
   geo.computeBoundingBox();
   q.mesh.position.z += was - low();                                              // its lowest point stays put: with headers it stands on its pins, without them it sits down where they were
   const off = new Set(q.bits?.filter(b => !b.on).map(bitKey));
-  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, !!q.mount, q.name));
+  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, !!q.mount, q.bare));
   for (const b of q.bits ?? []) if (off.has(bitKey(b))) b.on = false;        // the openings turned off stay off: the headers are not one of them
   forget(q.id);                                                                  // its new points go to the worker, which then remakes its hull
   entry.sync();
@@ -125,7 +125,7 @@ export function setHeaders(q: Placed, on: boolean) {
   draw();
 }
 
-function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind, headers = false, off = 0 }: Spot = {}) {
+function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind, headers = false, off = 0, bare = false }: Spot = {}) {
   const full = mesh.geometry, solids = full.userData.solids as Solid[] | undefined;
   full.computeBoundingBox();
   const hdr = !loose && stem === undefined && solids?.length ? headersOf(full, solids) : [];
@@ -138,7 +138,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind, side, mount: src ? MOUNTS[src] : undefined });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK), name), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
+  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK), bare), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top, bare,
     drop: () => { select(); plate.remove(mesh); if (mesh.geometry !== full) mesh.geometry.dispose(); full.dispose(); forget(q.id); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys

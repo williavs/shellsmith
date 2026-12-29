@@ -9,12 +9,12 @@ export type Solid = { name: string; start: number; count: number };
 // ponytail: what a part is, guessed from its name, first match wins. The opening is one click to change, and changing it moves the part.
 // Tag the shelf index by hand if the guesses annoy.
 const WANTS: [RegExp, Spot][] = [
-  [/batter|mah\b|coin ?cell|cr2032/i, {}],                                                                       // hidden away
+  [/batter|mah\b|coin ?cell|cr2032/i, { bare: true }],                                                           // hidden away
   [/speaker|buzzer/i, { port: -4 }],                                                                             // behind a grill
   [/\bmic\b|microphone|sensor audio/i, { port: 2 }],
-  [/wroom|wrover|esp-12|^rf module|sipeed|coral/i, {}],                                                          // a bare radio / compute module: no socket of its own
-  [/sw_dip|potentiometer.*horizontal/i, {}],                                                                     // a DIP switch's levers and a side-adjust trimmer's screw are no knob or wall slide to stand out (KiCad names slide DIPs 'SW_DIP_*_Slide')
-  [/slide|js20\d/i, { port: -3 }],                                                                              // a slide switch's lever comes out through a wall (before 'switch' makes it a knob)
+  [/wroom|wrover|esp-12|^rf module|sipeed|coral/i, { bare: true }],                                              // a bare radio / compute module: no socket of its own
+  [/sw_dip|potentiometer.*horizontal/i, { bare: true }],                                                         // a DIP switch's levers and a side-adjust trimmer's screw are no knob or wall slide to stand out (KiCad names slide DIPs 'SW_DIP_*_Slide')
+  [/slide|js20\d/i, { port: -3, bare: true }],                                                                   // a slide switch's lever comes out through a wall (before 'switch' makes it a knob)
   [/encoder|rotary|joystick|thumbstick|gamepad|potentiometer|neopot|neoslider|button|pb86|trellis|toggle|tactile|trackball/i, { stem: 0 }],             // stands up through the top
   [/(tft|oled|e-?ink|display|segment|alphanum|lcd|8x8.*matrix).*(wing|bonnet|backpack)|whisplay|cheap yellow|pyportal|pybadge|pygamer|edgebadge|magtag|funhouse|hallowing|clue\b/i, { port: -1 }],                           // a display on a wing is still a display
   [/wing|bff|cowbell|bonnet|backpack/i, {}],                                                                     // rides on another board: no socket of its own
@@ -33,7 +33,7 @@ export function wants(name: string, geo: THREE.BufferGeometry): Spot {
   const w = WANTS.find(([re]) => re.test(name))?.[1] ?? {};
   if (w.port === -1) (/neopixel|neoring|jewel|dotstar/i.test(name) ? lightsUp : screenUp)(geo);
   if (UPSIDE.has(name)) geo.rotateX(Math.PI);
-  return w.port === -3 ? { port: ENDS[name] ?? nose(geo) } : w.stem === 0 ? { stem: stand(geo) } : w;
+  return w.port === -3 ? { ...w, port: ENDS[name] ?? nose(geo) } : w.stem === 0 ? { ...w, stem: stand(geo) } : w;
 }
 /** Turn an LED board LEDs side up: its flattest side is the bare back, so the side with more to it (the LEDs, the most vertices) goes up */
 function lightsUp(geo: THREE.BufferGeometry) {
@@ -220,10 +220,9 @@ function hull2D(pts: [number, number][]): number[] {
   }
   return h.length >= 3 ? h.flat() : [];
 }
-const NO_BOARD_SOCKETS = /speaker|buzzer|\bmic\b|microphone|potentiometer|sw_dip|ese-\d|mlx906|photo.?transistor|_stem_|keycap/i;
 /** A part's extra openings beyond its main `port`, and its display glass when one is identified: by solid name first, else by shape
  *  (islands higher than the screen for buttons, overhanging blocks at the four board edges for sockets). Called after wants() has turned `geo`. */
-export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, name = ''): { bits: Bit[]; glass?: Float32Array } {
+export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, bare = false): { bits: Bit[]; glass?: Float32Array } {
   geo.computeBoundingBox();
   const p = geo.attributes.position as THREE.BufferAttribute, idx = geo.index, b = geo.boundingBox!;
   const partDx = b.max.x - b.min.x, partDy = b.max.y - b.min.y, longX = partDx > partDy;
@@ -343,8 +342,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     // sticking past, so they cannot swallow the socket into one edge-long run
     // Grouped by triangle span along the edge (not bare vertices: a box face has vertices only at its two corners).
     const edgeBoxes: [number, number, number, number][] = [];
-    const skipSockets = (boardTop === undefined || solids.length <= 1) && NO_BOARD_SOCKETS.test(name);
-    for (const [axis, sign, edge, opp] of skipSockets ? [] : [[0, 1, bx1, bx0], [0, -1, bx0, bx1], [1, 1, by1, by0], [1, -1, by0, by1]] as const) {
+    for (const [axis, sign, edge, opp] of [[0, 1, bx1, bx0], [0, -1, bx0, bx1], [1, 1, by1, by0], [1, -1, by0, by1]] as const) {
       type Span = { stick: number; cLo: number; cHi: number; zLo: number; zHi: number };
       const spans: Span[] = [];
       for (let t = 0; t < triCount; t += 3) {
@@ -375,6 +373,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
           const x0 = axis === 0 ? Math.min(inner, outer) : cl.cLo, x1 = axis === 0 ? Math.max(inner, outer) : cl.cHi;
           const y0 = axis === 0 ? cl.cLo : Math.min(inner, outer), y1 = axis === 0 ? cl.cHi : Math.max(inner, outer);
           edgeBoxes.push([x0, x1, y0, y1]);
+          if (bare) continue;
           const what = socketByShape(across, tall);
           bits.push({ kind: 'socket', plan: rectPlan(x0, x1, y0, y1), lo: cl.zLo, hi: cl.zHi, wall: wallCode(longX, axis, sign), past: Math.max(0, cl.stick), ...(what ? { what } : {}), on: true });
         }

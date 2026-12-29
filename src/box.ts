@@ -334,7 +334,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     const s = SCREWS[p.screw], lowCuts = M.union([none, ...ports, ...noses.map(n => n.plan.extrude(n.hi))]).trimByPlane([0, 0, -1], -s.tall - 1);
     const allBosses = M.union(fixings.map(f => f.boss));
     const sills = apart.filter(l => fixings.some(f => l.intersect(f.boss).volume() > 0.01)).map(l => { const rest = l.subtract(allBosses); return (rest.isEmpty() ? l : rest).project(); });
-    loose = CS.union([...(lowCuts.isEmpty() ? [] : [lowCuts.project()]), ...sills, ...hitFix.map(f => CS.circle(s.r, 16).translate(f.at as [number, number]))]).toPolygons() as [number, number][][];
+    loose = CS.union([...(lowCuts.isEmpty() ? [] : [lowCuts.project().intersect(outer)]), ...sills, ...hitFix.map(f => CS.circle(s.r, 16).translate(f.at as [number, number]))]).toPolygons() as [number, number][][];
   }
   body = one(body, 'case'); lid = one(lid, slide ? 'lid' : 'bottom plate');
   parts.forEach((q, i) => {

@@ -1207,7 +1207,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(Math.abs(size.z - 26) < 1e-6 && Math.abs(knob.boundingBox!.max.z - w.stem! - 14) < 1e-6, `a knob on its side was not stood stem up: ${size.toArray()}, stem ${w.stem}`);
   assert.equal(wants('some USB board', boxes([-15, -9, 0, 15, 9, 1.6], [15, -4.5, 1.6, 16.2, 4.5, 4.8])).port, -2);
   assert.equal(wants('some USB board', boxes([-15, -9, 0, 15, 9, 1.6], [-16.2, -4.5, 1.6, -15, 4.5, 4.8])).port, -3);
-  assert.deepEqual([wants('1578 500mAh battery', knob), wants('931 OLED 128x32 I2C', knob).port, wants('3923 Mini Oval Speaker', knob).port, wants('2900 Feather OLED Wing', knob).port], [{}, -1, -4, -1]);
+  assert.deepEqual([wants('1578 500mAh battery', knob), wants('931 OLED 128x32 I2C', knob).port, wants('3923 Mini Oval Speaker', knob).port, wants('2900 Feather OLED Wing', knob).port], [{ bare: true }, -1, -4, -1]);
   const shelf = JSON.parse(readFileSync('public/adafruit.json', 'utf8')) as [string, number, number, number][];
   assert.ok(shelf.length > 300 && shelf.every(([path, long, wide, thick]) => /\.ste?p$/i.test(path) && long <= 110 && wide <= 75 && thick <= 30), 'the shelf has a part too big for a keyboard');
   console.log(`ok  parts: a knob stands stem up, a plug end is found, ${shelf.length} parts on the shelf all fit a case`); }
@@ -3027,14 +3027,21 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     geo.computeBoundingBox();
     return geo;
   };
-  const dipName = 'Button Switch THT: SW_DIP_SPSTx04_Slide_9.78x12.34mm_W7.62mm_P2.54mm', dipGeo = mkGeo(12.34, 9.78, 5.1);
-  assert.deepEqual(wants(dipName, dipGeo), {});
-  assert.deepEqual(bitsOf(dipGeo, [{ name: 'SW_DIP_SPSTx04_Slide_978x1234mm_W762mm_P254mm', start: 0, count: dipGeo.attributes.position.count }], 0, dipName).bits, []);
-  const buzName = 'Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', buzGeo = mkGeo(8.5, 8.5, 3);
-  assert.deepEqual(wants(buzName, buzGeo), { port: -4 });
-  assert.deepEqual(bitsOf(buzGeo, [{ name: 'PUIAudio_SMT_0825_S_4_R', start: 0, count: buzGeo.attributes.position.count }], -4, buzName).bits, []);
-  const trimName = 'Potentiometer THT: Potentiometer_Bourns_3009P_Horizontal', trimGeo = mkGeo(19.05, 6.35, 4.8);
-  assert.deepEqual(bitsOf(trimGeo, [{ name: 'Bourns_3009P', start: 0, count: trimGeo.attributes.position.count }], 0, trimName).bits, []);
+  const dipName = 'Button Switch THT: SW_DIP_SPSTx04_Slide_9.78x12.34mm_W7.62mm_P2.54mm', dipGeo = mkGeo(12.34, 9.78, 5.1), dipW = wants(dipName, dipGeo);
+  assert.deepEqual(dipW, { bare: true });
+  assert.deepEqual(bitsOf(dipGeo, [{ name: 'SW_DIP_SPSTx04_Slide_978x1234mm_W762mm_P254mm', start: 0, count: dipGeo.attributes.position.count }], 0, dipW.bare).bits, []);
+  const buzName = 'Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', buzGeo = mkGeo(8.5, 8.5, 3), buzW = wants(buzName, buzGeo);
+  assert.deepEqual(buzW, { port: -4 });
+  assert.deepEqual(bitsOf(buzGeo, [{ name: 'PUIAudio_SMT_0825_S_4_R', start: 0, count: buzGeo.attributes.position.count }], -4, true).bits, []);
+  const trimName = 'Potentiometer THT: Potentiometer_Bourns_3009P_Horizontal', trimGeo = mkGeo(19.05, 6.35, 4.8), trimW = wants(trimName, trimGeo);
+  assert.deepEqual(trimW, { bare: true });
+  assert.deepEqual(bitsOf(trimGeo, [{ name: 'Bourns_3009P', start: 0, count: trimGeo.attributes.position.count }], 0, trimW.bare).bits, []);
+  const batGeo = mkGeo(15.88, 9.14, 2.67), batW = wants('Battery: BatteryHolder_Keystone_2993', batGeo);
+  assert.deepEqual(batW, { bare: true });
+  assert.deepEqual(bitsOf(batGeo, [{ name: 'Keystone_2993', start: 0, count: batGeo.attributes.position.count }], 0, batW.bare).bits, []);
+  const sldGeo = mkGeo(9, 5.6, 3.6), sldW = wants('JS202011JCQN', sldGeo);
+  assert.equal(sldW.bare, true);
+  assert.deepEqual(bitsOf(sldGeo, [{ name: '', start: 0, count: sldGeo.attributes.position.count }], sldW.port, sldW.bare).bits, []);
   release(from);
-  console.log('ok  multi-socket enclosure boss keep-out, slide DIP switches, horizontal trimmers and bare buzzers'); }
+  console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flag on DIP switches, trimmers, batteries and slide switches'); }
 console.log('all checks passed');
