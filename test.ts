@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
 import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, stabsOf, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
-import { fromLink } from './src/state.ts';
+import { encodeOff, fromLink, isBitOff, parseSaved } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -3006,4 +3006,30 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log(`ok  halves that differ: key ${outer} gone from left only (${L.keys.length} left, ${R.keys.length} right), styled finishes, left-half slider stops, hinged stands, ZMK/QMK`); }
+
+{ // >30-bit openings mask round-trip (64-LED matrix, bit 31 and bit 32 without mod-32 wraparound, <=31-bit links stay numeric, crafted values rejected)
+  assert.equal(encodeOff([]), 0);
+  assert.equal(encodeOff([{ on: true }, { on: false }, { on: true }, { on: false }]), 0b1010);
+  const bits31 = Array.from({ length: 31 }, (_, i) => ({ on: i !== 30 }));
+  assert.equal(encodeOff(bits31), 1 << 30);
+  assert.equal(typeof encodeOff(bits31), 'number');
+  for (let i = 0; i < 31; i++) assert.equal(isBitOff(encodeOff(bits31), i), i === 30);
+
+  // Bit 31 (sign bit in 32-bit JS) and bit 32 (which wrapped to bit 0 under 1 << 32) round-trip as hex without touching bit 0
+  const bits64 = Array.from({ length: 64 }, (_, i) => ({ on: i !== 31 && i !== 32 && i !== 63 }));
+  const hex = encodeOff(bits64);
+  assert.equal(typeof hex, 'string');
+  for (let i = 0; i < 64; i++) assert.equal(isBitOff(hex, i), i === 31 || i === 32 || i === 63, `bit ${i} wrong under ${hex}`);
+
+  // parseSaved accepts <=31-bit numbers and hex masks, and rejects non-hex strings or out-of-bounds positions
+  const goodNum = ['5646 NeoPixel Grid 5x5 BFF', -9, 0, 0, 2, 0, 0, 0, 1, 0, 0, 10];
+  const goodHex = ['64-LED Matrix', -1, 0, 0, 2, 0, 0, 0, 1, 0, 0, hex];
+  const badStr = ['64-LED Matrix', -1, 0, 0, 2, 0, 0, 0, 1, 0, 0, 'not-hex!'];
+  const badPos = ['64-LED Matrix', -1, 5000, 0, 2, 0, 0, 0, 1, 0, 0, hex];
+  const parsed = parseSaved([goodNum, goodHex, badStr, badPos]);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0][11], 10);
+  assert.equal(parsed[1][11], hex);
+  assert.equal(isBitOff(-1, 5), false, 'negative crafted number must not sign-extend');
+  console.log('ok  >30-bit openings mask round-trips 64+ openings without mod-32 wraparound'); }
 console.log('all checks passed');

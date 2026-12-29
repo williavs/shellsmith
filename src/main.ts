@@ -389,7 +389,9 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-stl]')) b.on
   const which = b.dataset.stl as 'body' | 'bottom' | 'tentBase' | 'stand', left = 'left' in b.dataset, m = (left && S.last.left || S.last)[which];
   const flip = left && which !== 'stand', twoStands = which === 'stand' && !$('#standLeft').hidden;
   const name = `shellsmith_${which}${whole() || which === 'stand' && !twoStands ? '' : left ? '_left' : '_right'}`, asStep = $<HTMLSelectElement>('#format').value === 'step';
-  if (m) save(asStep ? step(m, flip, name) : stl(m, flip), `${name}.${asStep ? 'step' : 'stl'}`);
+  if (!m) return;
+  try { save(asStep ? step(m, flip, name) : stl(m, flip), `${name}.${asStep ? 'step' : 'stl'}`); }
+  catch (err) { $('#warn').textContent = `Could not export ${name}.${asStep ? 'step' : 'stl'} (${err})${asStep ? '; use STL' : ''}.`; }
 };
 
 // the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 placed the pins are filled in; otherwise they are left for you
@@ -452,7 +454,13 @@ async function downloadAll() {
   const want = (k: string) => document.querySelector<HTMLInputElement>(`[data-pack="${k}"]`)!.checked, ps = pieces(), one = whole(), box = S.p.mode === 'box';
   const lines = (id: string) => $<HTMLTextAreaElement>(id).value.split('\n'), kb = parts.some(q => q.name.includes('KB2040'));
   inspect();
-  const report = checked.map(c => `${c.ok ? 'ok  ' : 'BAD '} ${c.name}  ${c.size.join(' x ')} mm  ${c.tris} faces  ${c.volume} mm3${c.issues.length ? '\n     ' + c.issues.join('\n     ') : ''}`).join('\n');
+  const stepErrs: string[] = [];
+  const stepFiles = want('step') ? ps.flatMap(p => {
+    try { return [{ name: `step/${p.name}.step`, data: new Uint8Array(step(p.mesh, !!p.left, p.name)) }]; }
+    catch (err) { stepErrs.push(`BAD  step/${p.name}.step  ${err}`); return []; }
+  }) : [];
+  if (stepErrs.length) $('#warn').textContent = `${stepErrs.join('; ')}; the STL and 3MF files are in the zip.`;
+  const report = [...checked.map(c => `${c.ok ? 'ok  ' : 'BAD '} ${c.name}  ${c.size.join(' x ')} mm  ${c.tris} faces  ${c.volume} mm3${c.issues.length ? '\n     ' + c.issues.join('\n     ') : ''}`), ...stepErrs].join('\n');
   const rows = box && want('bom') ? await billed() : [], note = $('#powerNote').textContent?.trim();
   const readme = [`# ${box ? 'Enclosure' : 'Keyboard case'} from shellsmith`, '', `Open it again: ${location.href}`, '',
     ...(note && box ? ['## How it goes together', '', note, ''] : []),
@@ -461,7 +469,7 @@ async function downloadAll() {
   const files = [
     ...(want('stl') ? ps.map(p => ({ name: `${p.name}.stl`, data: new Uint8Array(stl(p.mesh, !!p.left)) })) : []),
     ...(want('3mf') ? [{ name: `${box ? 'enclosure' : 'shellsmith'}.3mf`, data: threeMf(ps.map(p => ({ name: p.name, mesh: p.left ? mirror(p.mesh) : p.mesh }))) }] : []),
-    ...(want('step') ? ps.map(p => ({ name: `step/${p.name}.step`, data: new Uint8Array(step(p.mesh, !!p.left, p.name)) })) : []),
+    ...stepFiles,
     ...(box && want('glb') ? [{ name: 'assembly.glb', data: new Uint8Array(await assembly()) }] : []),
     ...(rows.length ? [{ name: 'bill_of_materials.csv', data: text(csv(rows)) }] : []),
     ...(box ? [] : [{ name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, kb, one, S.last.left?.keys), null, 2)) },

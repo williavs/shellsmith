@@ -1,6 +1,6 @@
 // The geometry worker's client: one build at a time, the newest request wins. Every request also writes the design into the link.
 import type { Mesh } from './geom';
-import { $, S, ownKeys, parts, ready, waiting as loading, type Built, type Placed } from './state';
+import { $, S, encodeOff, ownKeys, parts, ready, waiting as loading, type Built, type Placed } from './state';
 
 export const onBuilt: ((r: Built) => void)[] = [], onPrinted: ((r: { body: Mesh; ink: Mesh }) => void)[] = [], onCoupon: ((m: Mesh) => void)[] = [];
 const stat = $('#stat'), warn = $('#warn'), sent = new Set<number>();
@@ -23,8 +23,8 @@ let last = 0, merge = false;
 /** The design before the current one, as link JSON, dropping the current one; nothing when there is none. */
 export const undo = () => past.length > 1 ? (past.pop(), past.at(-1)) : undefined;
 
-// the choices a part's panel makes past its opening, only when there are any: headers on, and a mask of the openings turned off. ponytail: 31 openings at most
-const flags = (q: Placed) => { const off = (q.bits ?? []).reduce((m, b, i) => b.on ? m : m | 1 << i, 0); return q.headers || off ? [q.headers ? 1 : 0, off] : []; };
+// the choices a part's panel makes past its opening, only when there are any: headers on, and a mask of the openings turned off (number under 2^31, hex string above)
+const flags = (q: Placed) => { const off = encodeOff(q.bits); return q.headers || off ? [q.headers ? 1 : 0, off] : []; };
 const hash = () => JSON.stringify({ ...S.p, parts: parts.filter(q => q.src).map(q => [q.src, q.port, ...q.mesh.position.toArray().map(v => +v.toFixed(1)), ...q.mesh.quaternion.toArray().map(v => +v.toFixed(4)), q.side, ...flags(q)]) });
 /** Rewrite the current link and undo's top without adding an undo step or rebuilding (for edits the layout skipped). */
 export function syncLink() {

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { label, type Bit } from './geom';
 import { forget, onBuilt, rebuild } from './build';
-import { $, S, first, parts, saved, waiting, type Placed, type Spot } from './state';
+import { $, S, first, isBitOff, parts, saved, waiting, type Placed, type Spot } from './state';
 import { bitsOf, covers, glassOf, headersOf, holesOf, lowFaces, run, wants, withoutSolids, type Solid } from './kind';
 import { OUT, arrange, inKeys, spot, underKeys } from './spot';
 import { faceUp } from './openings';
@@ -196,7 +196,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   }
   dropdown(hole); dropdown(where);
   if (headers) setHeaders(q, true);                                  // a link's choices: headers back on, then the openings it turned off
-  q.bits?.forEach((b, i) => { if (off >> i & 1) b.on = false; });
+  q.bits?.forEach((b, i) => { if (isBitOff(off, i)) b.on = false; });
   showBits();
   li.onclick = () => select(q);
   x.onclick = e => { e.stopPropagation(); q.drop(); };
@@ -429,9 +429,9 @@ export async function fromShelf(name: string, opt: Spot = {}) {
   await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
 for (const row of saved) {
-  const [was, port, ...at] = row, src = Object.hasOwn(WAS, was) ? WAS[was] : was;
+  const [was, port, ...at] = row, coords = at.slice(0, 7) as number[], side = at[7] as number | undefined, src = Object.hasOwn(WAS, was) ? WAS[was] : was;
   waiting.add(row);
-  (src === PCB_JACK ? pcbJack({ port, at: at.slice(0, 7), side: at[7] }) : fromShelf(src, { port, at: at.slice(0, 7), side: at[7], headers: !!at[8], off: at[9] ?? 0 }))
+  (src === PCB_JACK ? pcbJack({ port, at: coords, side }) : fromShelf(src, { port, at: coords, side, headers: !!at[8], off: at[9] ?? 0 }))
     .catch(e => { stat.textContent = `${label(src)} did not load (${e?.message ?? e}).`; })   // offline, or the library refused: say so, not 'Fetching' for ever
     .finally(() => { waiting.delete(row); if (!waiting.size) rebuild(); });
 }   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from

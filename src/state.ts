@@ -15,7 +15,7 @@ type Half = { keys: Key[]; all?: Key[]; size: number[]; screws: number[][]; reac
 export type Built = Half & { n: number; error?: string; ms: number; smooth?: boolean; left?: Half; caps?: Mesh; lifts?: number[][]; standoffs?: { size: 'm2' | 'm25' | 'm3'; reach: number }[] };
 export type Placed = { id: number; name: string; mesh: THREE.Mesh; full: THREE.BufferGeometry; solids?: Solid[]; headers: boolean; points: Float32Array; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; under?: number; low?: Float32Array; li: HTMLElement; port: number; loose: boolean; side: number; mount?: number[]; stem?: number; top?: number; src?: string; drop: () => void };
 /** port / loose / side: see Part. top: where its upper face sits. src: its name on the shelf, so the link can bring it back. at: a saved position + quaternion. to: a seat to take, [x, y, quarter turns]. behind: in the row behind the keys, this far across them (0 to 1). stem: it stands up through the top (a knob, a stick): the height its stem starts at, in its own frame. */
-export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number; behind?: number; headers?: boolean; off?: number; mount?: number[] };
+export type Spot = { port?: number; loose?: boolean; side?: number; top?: number; src?: string; at?: number[]; to?: number[]; stem?: number; behind?: number; headers?: boolean; off?: number | string; mount?: number[] };
 
 export const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 
@@ -71,9 +71,26 @@ export const S = { p: fromLink(), last: undefined as Built | undefined, picked: 
 export const parts: Placed[] = [];
 /** The board on the page is one piece (a Planck), not two halves: one case, one controller, nothing mirrored. */
 export const whole = () => S.p.mode === 'box' || !!PRESETS[S.p.preset]?.one;
-/** Parts saved in the link: [shelf name, opening, x, y, z, quaternion, which half, headers on (1), the openings turned off (a mask, bit i: its i-th)]. */
-export const saved = ((Array.isArray(link.parts) ? link.parts : []) as unknown[])
-  .filter((a): a is [string, ...number[]] => Array.isArray(a) && [9, 10, 12].includes(a.length) && typeof a[0] === 'string' && a.slice(1).every(Number.isFinite) && a.slice(2, 5).every(v => Math.abs(v as number) <= 1000)).slice(0, 20);   // a part a metre off is a crafted link, not a case
+/** Encode turned-off bit indices: a plain positive integer under 2^31 (keeping <=31-bit links byte-identical), or a hex BigInt above that so 32+ LEDs/buttons never wrap mod 32. */
+export function encodeOff(bits?: { on?: boolean }[]): number | string {
+  const mask = (bits ?? []).reduce((m, b, i) => b.on !== false ? m : m | (1n << BigInt(i)), 0n);
+  return mask === 0n ? 0 : mask < (1n << 31n) ? Number(mask) : mask.toString(16);
+}
+export function isBitOff(off: number | string | undefined, i: number): boolean {
+  if (!off || i < 0) return false;
+  if (typeof off === 'number') return Number.isFinite(off) && off > 0 && i < 31 ? Boolean((Math.trunc(off) >>> i) & 1) : false;
+  return /^[0-9a-f]{1,128}$/i.test(off) ? Boolean((BigInt('0x' + off) >> BigInt(i)) & 1n) : false;
+}
+export type SavedRow = [string, number, number, number, number, number, number, number, number, ...(number | string)[]];
+const validOff = (v: unknown): v is number | string => typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && /^[0-9a-f]{1,128}$/i.test(v);
+export function parseSaved(raw: unknown): SavedRow[] {
+  return ((Array.isArray(raw) ? raw : []) as unknown[])
+    .filter((a): a is SavedRow => Array.isArray(a) && [9, 10, 12].includes(a.length) && typeof a[0] === 'string'
+      && a.slice(1, 11).every(Number.isFinite) && (a.length < 12 || validOff(a[11])) && a.slice(2, 5).every(v => Math.abs(v as number) <= 1000))
+    .slice(0, 20);   // a part a metre off is a crafted link, not a case
+}
+/** Parts saved in the link: [shelf name, opening, x, y, z, quaternion, which half, headers on (1), the openings turned off (number under 2^31 or hex string)]. */
+export const saved = parseSaved(link.parts);
 /** The link's parts still loading: until they are in, the link and undo keep the link as it was opened, not one without them */
 export const waiting = new Set<unknown>();
 export let ready = () => {};
