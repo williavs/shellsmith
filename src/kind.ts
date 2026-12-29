@@ -339,6 +339,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       } else hits.push({ kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? Math.max(0, -near.d) : 0, down, what });
     }
     if (dispSolids.length && triCount >= 3) {
+      for (let i = 1; i < dispSolids.length; i++) if (dispSolids[i].s.start < dispSolids[i - 1].s.start) throw new Error('dispSolids must be sorted by start');
       const out: number[] = [], dLo = dispSolids[0].s.start, dHi = dispSolids[dispSolids.length - 1].s.start + dispSolids[dispSolids.length - 1].s.count;
       for (let t = 0; t < triCount; t += 3) {
         const i0 = ia ? ia[t] : t;
