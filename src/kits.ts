@@ -6,7 +6,7 @@ import { seat, seated } from './hardware';
 import { fromShelf, pcbJack, PCB_JACK, select, setHeaders, stock } from './parts';
 import { PRESETS } from './boards';
 import { label, onPcb } from './geom';
-import { $, S, parts, waiting, whole } from './state';
+import { $, S, ownKeys, parts, waiting, whole } from './state';
 import { arrange } from './spot';
 import { segment } from './ui';
 import { BATTERY, BUILDS } from './builds';
@@ -120,7 +120,7 @@ function inUse() {
 export const reseat = () => setup(S.p.preset === 'shellsmith/deck' ? DECK : inUse() ?? WIRED());   // the deck's setup is part of that board
 // the keys moved (a slider, a board unlocked into your own layout): the setup moves with them, or it is left standing where the old keys were.
 // One reseat at a time: it reads the keys as they are when it runs, so a slider's many builds need only the one queued
-const keysAt = () => (S.last?.keys.map(k => `${k.x.toFixed(1)},${k.y.toFixed(1)}`).join(' ') ?? '') + (S.p.soft > 0 ? `|s${S.p.soft}|${S.p.finish}` : '');
+const keysAt = () => [S.last, ...(S.last && ownKeys(S.last) ? [S.last.left!] : [])].map(h => h?.keys.map(k => `${k.x.toFixed(1)},${k.y.toFixed(1)}`).join(' ') ?? '').join('//') + (S.p.soft > 0 ? `|s${S.p.soft}|${S.p.finish}` : '');
 let seatedAt = '';
 onBuilt.push(() => {
   if (S.p.mode === 'box' || pending || !hasSetup() || keysAt() === seatedAt) return;

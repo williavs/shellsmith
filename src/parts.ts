@@ -18,7 +18,7 @@ const partPaint = paint(0xffffff, { vertexColors: true });
 const before = (m: THREE.Mesh) => [m.position.clone(), m.quaternion.clone()] as const;
 // a button is pressed from above: it stays upright (turned about z only), and nothing stands over its plunger (kind.ts covers)
 const upright = (q: Placed) => q.stem === undefined || (q.mesh.updateMatrix(), q.mesh.matrix.elements[10] > 0.999);
-const why = (q: Placed) => inKeys(q.mesh) ? 'cannot go into the keys: it would break the plate. Put it beside or under them'
+const why = (q: Placed) => inKeys(q.mesh, q.side) ? 'cannot go into the keys: it would break the plate. Put it beside or under them'
   : !upright(q) ? 'is pressed from above, so it stays upright: turn it about its own axis only'
   : parts.some(b => covers(q, b) || covers(b, q)) ? 'would cover a button\'s plunger, or be covered over its own: keep the space over a button clear'
   : '';
@@ -41,8 +41,8 @@ onBuilt.push(r => { for (const [id, z] of r.lifts ?? []) { const q = parts.find(
 onBuilt.push(() => {
   if (S.p.mode === 'box') return;
   // nor is any part in the keys (a link, or keys moved onto it): one there would break the plate. The one in hand is the person's to move
-  const wrong = (q: Placed) => (faceUp(q.port) || q.stem !== undefined) && underKeys(q.mesh) || inKeys(q.mesh);
-  const moved = parts.filter(q => q !== S.picked && wrong(q) && (spot(q.mesh, { top: q.top, port: q.port, stem: q.stem, mount: q.mount }), !wrong(q)));
+  const wrong = (q: Placed) => (faceUp(q.port) || q.stem !== undefined) && underKeys(q.mesh, q.side) || inKeys(q.mesh, q.side);
+  const moved = parts.filter(q => q !== S.picked && wrong(q) && (spot(q.mesh, { top: q.top, port: q.port, stem: q.stem, side: q.side, mount: q.mount }), !wrong(q)));
   if (moved.length) rebuild();
 });
 let ids = 0;
@@ -135,7 +135,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   mesh.geometry = geo;
   geo.computeBoundingBox();
   mesh.rotation.order = 'ZYX';                                       // rotation.z is its turn seen from above, flipped over or not (spot.ts arrange, kits.ts stacks)
-  if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind, mount: src ? MOUNTS[src] : undefined });
+  if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind, side, mount: src ? MOUNTS[src] : undefined });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
   const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK)), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top,
@@ -175,7 +175,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   };
   // a new kind of opening is a new place: out through a wall it turns to face one, up through the top it comes out from under the keys
   // (a light with no opening hides under the keys, under its clear switch)
-  hole.onchange = () => { const was = q.port; q.port = +hole.value; showBits(); if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem, mount: q.mount }); rebuild(); draw(); };
+  hole.onchange = () => { const was = q.port; q.port = +hole.value; showBits(); if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem, side: q.side, mount: q.mount }); rebuild(); draw(); };
   // the name gets a line to itself (minus the shelf's product number), the controls the line under it
   const sizeOf = (g: THREE.BufferGeometry) => g.boundingBox!.getSize(new THREE.Vector3()).toArray().map(v => v.toFixed(0)).join(' × ');
   const nameEl = Object.assign(document.createElement('span'), { textContent: label(name), title: `${name}, ${sizeOf(geo)} mm` });

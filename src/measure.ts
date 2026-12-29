@@ -2,7 +2,7 @@
 // Either hand: the left is only drawn (a mirror pass), so a click is also tried against the mirror of the right.
 import * as THREE from 'three';
 import { $ } from './state';
-import { camera, canvas, draw, mirrorX, model, onFrame, overlay, themed } from './view';
+import { camera, canvas, draw, mirrorX, model, onFrame, overlay, posed, themed } from './view';
 
 export const measuring = { on: false };
 const label = $('#readout'), ray = new THREE.Raycaster(), points: THREE.Vector3[] = [];
@@ -21,11 +21,13 @@ function under(at: THREE.Vector2): THREE.Vector3 | undefined {
   let best: { d: number; p: THREE.Vector3; corners: THREE.Vector3[] } | undefined;
   for (const [r, flip] of tries) {
     ray.ray.copy(r);
-    const hit = ray.intersectObject(model, true).find(h => (h.object as THREE.Mesh).isMesh && showing(h.object) && ((h.object as THREE.Mesh).material as THREE.Material).visible);
-    if (!hit || best && hit.distance >= best.d) continue;
-    const pos = (hit.object as THREE.Mesh).geometry.attributes.position, f = hit.face!;
-    const back = (p: THREE.Vector3) => flip ? p.setX(2 * seam! - p.x) : p;
-    best = { d: hit.distance, p: back(hit.point.clone()), corners: [f.a, f.b, f.c].map(i => back(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(hit.object.matrixWorld))) };
+    const got = posed(flip, () => {                                             // as this hand's pass shows it: the left half's own case and caps
+      const hit = ray.intersectObject(model, true).find(h => (h.object as THREE.Mesh).isMesh && showing(h.object) && ((h.object as THREE.Mesh).material as THREE.Material).visible);
+      if (!hit) return;
+      const pos = (hit.object as THREE.Mesh).geometry.attributes.position, f = hit.face!, back = (p: THREE.Vector3) => flip ? p.setX(2 * seam! - p.x) : p;
+      return { d: hit.distance, p: back(hit.point.clone()), corners: [f.a, f.b, f.c].map(i => back(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(hit.object.matrixWorld))) };
+    });
+    if (got && (!best || got.d < best.d)) best = got;
   }
   if (!best) return;
   const px = (p: THREE.Vector3) => { const s = p.clone().project(camera); return new THREE.Vector2(s.x * canvas.clientWidth / 2, s.y * canvas.clientHeight / 2); };

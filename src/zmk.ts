@@ -17,17 +17,19 @@ export const ZMK_BOARDS = {
 const CODES: Record<string, string> = { ',': 'COMMA', '.': 'DOT', '/': 'FSLH', ';': 'SEMI', "'": 'SQT', '-': 'MINUS', '=': 'EQUAL', '[': 'LBKT', ']': 'RBKT', '\\': 'BSLH', '`': 'GRAVE' };
 
 /** Every key of both halves, a row at a time, left to right across the board: the order ZMK's transform and keymap are both written in.
- *  The left half is the mirror, so its matrix columns count from its far side. */
-function order(keys: Key[]) {
-  const at = matrix(keys), rows = Math.max(...at.map(a => a[0])) + 1, cols = Math.max(...at.map(a => a[1])) + 1;
-  const both = [...keys.map((k, i) => ({ id: k.id, left: true, row: at[i][0], col: cols - 1 - at[i][1], x: -k.x - 1e4 })), ...keys.map((k, i) => ({ id: k.id, left: false, row: at[i][0], col: cols + at[i][1], x: k.x }))];
+ *  The left half is the mirror, so its matrix columns count from its far side. left: its own keys when a key is removed from one half only;
+ *  each half is wired on its own, in the matrix size of the larger. */
+function order(keys: Key[], left: Key[]) {
+  const at = matrix(keys), atL = matrix(left), rows = Math.max(...at.map(a => a[0]), ...atL.map(a => a[0])) + 1, cols = Math.max(...at.map(a => a[1]), ...atL.map(a => a[1])) + 1;
+  const both = [...left.map((k, i) => ({ id: k.id, left: true, row: atL[i][0], col: cols - 1 - atL[i][1], x: -k.x - 1e4 })), ...keys.map((k, i) => ({ id: k.id, left: false, row: at[i][0], col: cols + at[i][1], x: k.x }))];
   return { rows, cols, lines: Array.from({ length: rows }, (_, r) => both.filter(k => k.row === r).sort((a, b) => a.x - b.x)) };
 }
 
+const count = (keys: Key[], left: Key[]) => keys.length === left.length ? `${keys.length} keys a half` : `${left.length} keys on the left half and ${keys.length} on the right`;
 /** The matrix-transform block on its own. */
-export function zmkTransform(keys: Key[]) {
-  const { rows, cols, lines } = order(keys);
-  return `// shellsmith: ${keys.length} keys a half, ${rows} rows x ${cols} columns a half. Right half: col-offset = <${cols}>.
+export function zmkTransform(keys: Key[], left = keys) {
+  const { rows, cols, lines } = order(keys, left);
+  return `// shellsmith: ${count(keys, left)}, ${rows} rows x ${cols} columns a half. Right half: col-offset = <${cols}>.
 #include <dt-bindings/zmk/matrix_transform.h>
 
 / {
@@ -45,8 +47,8 @@ ${lines.map(l => '            ' + l.map(k => `RC(${k.row},${k.col})`).join(' '))
 
 /** The whole shield as files. legends: each hand's legend lines ([right, left], one line per key as on the page); a key whose first legend is
  *  a letter, a digit or common punctuation types it, the rest are &none for you to fill in. */
-export function zmkShield(keys: Key[], legends: [string[], string[]] = [[], []], on: keyof typeof ZMK_BOARDS = 'feather'): { name: string; text: string }[] {
-  const { board, name, pins: PINS } = ZMK_BOARDS[on], { rows, cols, lines } = order(keys), fits = rows + cols <= PINS.length, pin = (n: number, flags: string) => `<${PINS[n][1]} ${flags}>`;
+export function zmkShield(keys: Key[], legends: [string[], string[]] = [[], []], on: keyof typeof ZMK_BOARDS = 'feather', left = keys): { name: string; text: string }[] {
+  const { board, name, pins: PINS } = ZMK_BOARDS[on], { rows, cols, lines } = order(keys, left), fits = rows + cols <= PINS.length, pin = (n: number, flags: string) => `<${PINS[n][1]} ${flags}>`;
   const list = (pins: string[]) => fits ? `\n        = ${pins.join('\n        , ')}\n        ;` : ' = < >; /* more wires than the controller has free pins: fill these in */';
   const colPins = fits ? Array.from({ length: cols }, (_, c) => pin(c, 'GPIO_ACTIVE_HIGH')) : [], rowPins = fits ? Array.from({ length: rows }, (_, r) => pin(cols + r, '(GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)')) : [];
   const bind = (k: { id: number; left: boolean }) => {
@@ -55,7 +57,7 @@ export function zmkShield(keys: Key[], legends: [string[], string[]] = [[], []],
   };
   const dir = 'boards/shields/shellsmith/';
   return [
-    { name: 'README.txt', text: `shellsmith ZMK shield: ${keys.length} keys a half on a pair of ${name}s.
+    { name: 'README.txt', text: `shellsmith ZMK shield: ${count(keys, left)} on a pair of ${name}s.
 
 NOT COMPILED. These files follow ZMK's own Corne shield and the pin map of the ${name}, but no build has been run on them.
 Copy the boards folder and build.yaml into your zmk-config repository and let its GitHub build tell you what it thinks.

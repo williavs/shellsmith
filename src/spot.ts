@@ -24,10 +24,14 @@ function over(k: Key, x: number, y: number, w: number, h: number, hx: number, hy
   return Math.abs(c * dx + s * dy) < (Math.abs(c) * w + Math.abs(s) * h) / 2 + hx && Math.abs(c * dy - s * dx) < (Math.abs(s) * w + Math.abs(c) * h) / 2 + hy;
 }
 
+// the keys of the halves a part sits in (side: 0 both, 1 the right only, 2 the left only), each once: a key removed from one half only is still under the other's plate
+const halves = (side = 0) => { const R = S.last!, L = S.last!.left ?? R; return side === 1 ? [R] : side === 2 ? [L] : [R, L]; };
+const uniqKeys = (ks: Key[]) => ks.filter((k, i, all) => all.findIndex(q => q.id === k.id) === i);
+const keysOf = (side = 0) => uniqKeys(halves(side).flatMap(h => h.keys));
 /** Is this part under a keycap (its plan within a cap's half width + 1 of a key's centre, in the key's own turned frame)? */
-export function underKeys(mesh: THREE.Mesh) {
+export function underKeys(mesh: THREE.Mesh, side = 0) {
   const b = boxOf(mesh), pitch = S.p.pitch, x = (b.min.x + b.max.x) / 2, y = (b.min.y + b.max.y) / 2, w = b.max.x - b.min.x, h = b.max.y - b.min.y;
-  return S.last!.keys.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1));
+  return keysOf(side).some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1));
 }
 
 /** The turn that points a part's wall opening at the back wall (+y); 0 for a part with none. */
@@ -126,13 +130,13 @@ export function arrange(gap = 3) {
  *  goes under the keys, where there is height already, and on a flat one beside them. What opens through the top (a display, a light,
  *  a knob) is never under a key or in front of one; what opens through a wall is turned to face the back with nothing behind it. */
 // a long key's stabilizer housings hang under the plate like switches: each counts as a key of its own, so nothing is put through one
-const allKeys = () => S.last!.keys.flatMap(k => [k, ...stabsOf(k, S.p.sw).map(d => ({ ...k, x: k.x + d * k.m[0] / Math.hypot(k.m[0], k.m[1]), y: k.y + d * k.m[1] / Math.hypot(k.m[0], k.m[1]), w: 1 }))]);
+const allKeys = (side = 0) => keysOf(side).flatMap(k => [k, ...stabsOf(k, S.p.sw).map(d => ({ ...k, x: k.x + d * k.m[0] / Math.hypot(k.m[0], k.m[1]), y: k.y + d * k.m[1] / Math.hypot(k.m[0], k.m[1]), w: 1 }))]);
 const bodyOf = () => (SWITCHES[S.p.sw].hole + 2) / 2 + 1, deepOf = () => S.p.plate + SWITCHES[S.p.sw].below;
 // the bottom of a key's switch, as deep as it reaches when it leans in a bowl
 const floorOf = (k: Key) => k.m[14] - deepOf() * k.m[10] - 9 * Math.sqrt(1 - k.m[10] ** 2);
 
 /** Does this part reach into the keys: over a switch and higher than its bottom? It would break the plate, so no part may sit there. */
-export function inKeys(mesh: THREE.Mesh) {
+export function inKeys(mesh: THREE.Mesh, side = 0) {
   if (S.p.mode === 'box' || !S.last) return false;
   // the switch's own hole less 1 mm, not the berth spot() keeps round it: a board's own seat for its jack sits closer than that (the
   // Ferris Sweep's jack board is 0.5 mm into a thumb switch's outline, 4 mm under the plate)
@@ -148,20 +152,20 @@ export function inKeys(mesh: THREE.Mesh) {
       return Math.max(...a) <= Math.min(...c) || Math.max(...c) <= Math.min(...a);
     });
   };
-  return allKeys().some(k => b.max.z > floorOf(k) - 0.5 && !apart(k));
+  return allKeys(side).some(k => b.max.z > floorOf(k) - 0.5 && !apart(k));
 }
 
-export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount }: Spot) {
+export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, side, mount }: Spot) {
   const box = mesh.geometry.boundingBox!, size = box.getSize(new THREE.Vector3()), pitch = S.p.pitch;
-  const keys = allKeys(), tiles = S.p.soft > 0 ? (S.last!.all ?? S.last!.keys) : keys;
-  const M = new THREE.Matrix4().fromArray(S.last!.plate), v = new THREE.Vector3();
+  const keys = allKeys(side), tiles = S.p.soft > 0 ? uniqKeys(halves(side).flatMap(h => h.all ?? h.keys)) : keys;
+  const Ms = halves(side).map(h => new THREE.Matrix4().fromArray(h.plate)), v = new THREE.Vector3();   // each half's own plate lift
   const straight = S.p.finish === 'classic' || (S.p.hinge && !PRESETS[S.p.preset]?.one);
   const softOut = S.p.soft > 0 ? S.p.soft * (straight ? 1 : 0.4) : 0;
   const mountOut = S.p.soft > 0 && mount ? Math.max(0, mount[1] - 1.2) : 0;
   const body = bodyOf(), edge = pitch / 2 + S.p.gap + 0.6 + S.p.wall + softOut + mountOut;   // edge: from a key's centre to the outside of the wall behind it
   // how high it can hang under some keys: 1 mm under the switches
   const hang = (under: Key[]) => Math.min(...under.map(floorOf)) - 1 - box.max.z;
-  const room = (at: P[], z: number) => Math.min(...at.map(([a, b]) => v.set(a, b, z + box.min.z).applyMatrix4(M).z));   // how far off the floor it would hang there, as the case stands
+  const room = (at: P[], z: number) => Math.min(...Ms.flatMap(M => at.map(([a, b]) => v.set(a, b, z + box.min.z).applyMatrix4(M).z)));   // how far off the floor it would hang there, as the case stands
   const wall = OUT.includes(port), shows = stem !== undefined || top !== undefined || !!port && !wall;
   // a knob's body under the plate, its stem up through it; a stem too short to clear the plate (a tactile switch's plunger) rises until its tip
   // stands 0.5 proud of the top, its body pocketed into the plate's underside
@@ -226,13 +230,12 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount 
   const have: P[] = [...keys.flatMap(k => corners(k.x, k.y, (k.w ?? 1) * pitch, (k.h ?? 1) * pitch)), ...others.flatMap(o => corners((o.min.x + o.max.x) / 2, (o.min.y + o.max.y) / 2, o.max.x - o.min.x, o.max.y - o.min.y))], area = hullArea(have);
   const xs = keys.map(k => k.x), ys = keys.map(k => k.y);
   const hub = others[0]?.getCenter(new THREE.Vector3());
-  const me = M.elements;
   const postWays = S.p.soft > 0 && stem !== undefined ? rest.filter(q => OUT.includes(q.port)).map(q => {
     const g = q.mesh.geometry.boundingBox!.getSize(new THREE.Vector3()), x = (q.port > -4) === (g.x > g.y), s = q.port === -2 || q.port === -7 ? 65 : -65, b = boxOf(q.mesh);
     return b.union(b.clone().translate(new THREE.Vector3(x ? s : 0, x ? 0 : s, 0).applyQuaternion(q.mesh.quaternion))).expandByScalar(3.5);
   }) : [];
-  const postBlocked = (x: number, y: number, z: number) => {
-    const z0 = z + box.min.z, H = v.set(x, y, z0).applyMatrix4(M).z;
+  const postBlocked = (x: number, y: number, z: number) => Ms.some(M => {
+    const me = M.elements, z0 = z + box.min.z, H = v.set(x, y, z0).applyMatrix4(M).z;
     if (H <= 1.2) return true;
     const dx = -me[2], dy = -me[6], dz = -me[10];
     const hitBox = (x0: number, x1: number, y0: number, y1: number, b0: number, b1: number) => {
@@ -253,7 +256,7 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, mount 
       const tm = (t1 + t2) / 2;
       return over(k, x + tm * dx, y + tm * dy, 3.6 + Math.abs(dx) * (t2 - t1), 3.6 + Math.abs(dy) * (t2 - t1), body, body);
     });
-  };
+  });
   let best: number[] | undefined;
   for (const turn of wall ? [0] : [0, 1]) {
     const w = wall ? wide : turn ? size.y : size.x, h = wall ? long : turn ? size.x : size.y;

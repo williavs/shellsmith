@@ -139,6 +139,7 @@ main.drop::after { content: 'Drop the STEP file'; position: absolute; inset: 16p
 #loading progress::-webkit-progress-bar { background: var(--line); } #loading progress::-webkit-progress-value { background: var(--primary); transition: width .3s; } #loading progress::-moz-progress-bar { background: var(--primary); }
 #empty { top: 20px; width: min(460px, calc(100% - 32px)); box-sizing: border-box; }
 #stat { position: absolute; left: 18px; top: 18px; color: var(--dim); font-variant-numeric: tabular-nums; }
+@media (max-width: 1280px) { #stat.two { top: 60px; right: 18px; } }   /* two halves' sizes: too long to sit beside the buttons on a narrow screen, so under them, wrapping in its own box */
 #building { position: absolute; left: 18px; top: 38px; color: var(--dim); opacity: 0; transition: opacity .2s; pointer-events: none; }
 .building #building { opacity: 1; transition-delay: .3s; }
 body:not(.ready) #building { left: 50%; top: 50%; transform: translate(-50%, -50%); opacity: 1; transition: none; }

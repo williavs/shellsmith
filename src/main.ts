@@ -11,7 +11,7 @@ import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
 import { bom, check, csv, flat, mirror, threeMf, type Check } from './pack';
-import { $, S, fromLink, parts, saved, waiting, whole } from './state';
+import { $, S, UNKEYED, fromLink, parts, saved, waiting, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
 import { draw, showBuilt, themed } from './view';
@@ -32,7 +32,13 @@ const limiter = new Worker(new URL('./limitsWorker.ts', import.meta.url), { type
 let asked = 0, limDone = 0;
 limiter.onmessage = (e: MessageEvent<{ n: number; lim: Record<string, Limit> }>) => { if (e.data.n !== asked) return; limDone = e.data.n; for (const k in LIM) delete LIM[k]; Object.assign(LIM, e.data.lim); held.forEach(f => f()); };
 
-onBuilt.push(showBuilt, dress, draw, r => document.body.classList.toggle('hinged', !!r.hinge), () => { $('#empty').hidden = S.p.mode !== 'box' || parts.length > 0; });
+const sameMesh = (a?: Mesh, b?: Mesh) => !!a && !!b && a.pos.length === b.pos.length && a.idx.length === b.idx.length && a.pos.every((v, i) => v === b.pos[i]);
+onBuilt.push(showBuilt, dress, draw, r => {
+  document.body.classList.toggle('hinged', !!(r.hinge || r.left?.hinge));
+  const twoStands = !whole() && !!r.stand && !!r.left?.stand && !sameMesh(r.stand, r.left.stand);
+  $('#standLeft').hidden = !twoStands;
+  $('#standRight').textContent = twoStands ? 'Stand + pins, right' : 'Stand + pins';
+}, () => { $('#empty').hidden = S.p.mode !== 'box' || parts.length > 0; });
 
 const BOX_SCREWS = 4;
 const sync: (() => void)[] = [() => { Object.assign(S.p, settle(S.p)); if (lockable()) Object.assign(S.p, counts(fromLink({ ...S.p, ...counts(nearest({ ...S.p, addThumbs: 0 })) }))); }];   // first: PCB-fixed values and the board's own key counts (never addThumbs) are set before anything shows them
@@ -76,7 +82,9 @@ fillKits();
 // a board whose PCB file matched can be built on it (pcbs.ts)
 sync.push(() => { $('#wiredBox').hidden = !PCBS[S.p.preset]; });
 // what to buy for the bottom plate: said where the size is picked, and written into the zip
-const plate = () => S.last?.screws.length && S.last.reach ? `${S.last.screws.length * (whole() ? 1 : 2)} × ${buy(SCREWS[S.p.screw], S.last.reach, !!S.p.insert)}` : '';
+// each half's own: the left has its own screws when its keys or parts differ; one length, the shortest either takes
+const plate = () => { const hs = !S.last ? [] : whole() ? [S.last] : [S.last, S.last.left ?? S.last], n = hs.reduce((s, h) => s + h.screws.length, 0), reach = Math.min(...hs.filter(h => h.screws.length && h.reach).map(h => h.reach!));
+  return n && reach < Infinity ? `${n} × ${buy(SCREWS[S.p.screw], reach, !!S.p.insert)}` : ''; };
 // the boards' own screws, down through each mounting hole into its standoff: per size, the longest stock length the shortest standoff takes
 const boards = () => (['m2', 'm25', 'm3'] as const).flatMap(size => {
   const ss = (S.last?.standoffs ?? []).filter(s => s.size === size);
@@ -140,7 +148,8 @@ function choose(v: string, seat = true) {
     : (({ tent, tilt, thumbX, thumbY, thumbRot, thumb }) => ({ tent, tilt, thumbX, thumbY, thumbRot, thumb }))(DEFAULTS);
   // what the last board's body set (the typedeck's wrist rest, hinge and floor) goes back to the default first: it was that board's, not yours
   Object.assign(S.p, Object.fromEntries(Object.keys(BODY[S.p.preset] ?? {}).map(k => [k, DEFAULTS[k as keyof Params]])));
-  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, thumbFan: DEFAULTS.thumbFan, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0, thumbRows: DEFAULTS.thumbRows, addThumbs: 0, inner: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', edits: [], gone: [], ...(shape ? { addThumbs: 0, thumbRows: DEFAULTS.thumbRows, inner: 0 } : {}) });   // keys moved or removed by hand belong to the old keys
+  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, thumbFan: DEFAULTS.thumbFan, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0, thumbRows: DEFAULTS.thumbRows, addThumbs: 0, inner: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', ...UNKEYED, ...(shape ? { addThumbs: 0, thumbRows: DEFAULTS.thumbRows, inner: 0 } : {}) });   // keys moved or removed by hand belong to the old keys
+  delete S.p.goneL;
   applyStyleDefault();
   clearHand();
   clearWhys.forEach(f => f());
@@ -220,7 +229,7 @@ onBuilt.push(r => {
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
 const COUNTS = new Set<keyof Params>(['cols', 'rows', 'inner', 'thumbs', 'addThumbs', 'thumbRows']);
-const set = (k: keyof Params, v: number) => { styleLocked = true; if (willUnlock(S.p, k)) unlock(); if (COUNTS.has(k)) { S.p.edits = []; S.p.gone = []; }   // the keys are counted anew: a hand move or removal would land on another key
+const set = (k: keyof Params, v: number) => { styleLocked = true; if (willUnlock(S.p, k)) unlock(); if (COUNTS.has(k)) { Object.assign(S.p, UNKEYED); delete S.p.goneL; }   // the keys are counted anew: a hand move or removal would land on another key
   (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); if (REFIT.has(k)) refitLift(); sync.forEach(f => f()); rebuild(); };
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
@@ -321,7 +330,7 @@ sync.push(() => {
   thumbNote();
   $('#relock').hidden = !was; $('#relock').textContent = `Back to the ${was}`;
 });
-const thumbNote = () => { $('#thumbNote').hidden = S.p.thumb.length !== 3 || !!S.p.preset || !S.p.thumbs || !!S.last && !S.last.keys.some(k => k.thumb); };
+const thumbNote = () => { $('#thumbNote').hidden = S.p.thumb.length !== 3 || !!S.p.preset || !S.p.thumbs || !!S.last && ![S.last, S.last.left ?? S.last].some(h => h.keys.some(k => k.thumb)); };   // either half's thumbs
 onBuilt.push(thumbNote);
 // a choice among a few: a row of buttons over the select, which stays the truth (hidden in index.html) so every onchange above still runs
 sync.push(...(['#kind', '#shape', '#wired', '#sw', '#screw', '#caseStyle'].map(id => segment($<HTMLSelectElement>(id)))));
@@ -378,21 +387,26 @@ addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey &
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-stl]')) b.onclick = () => {
   if (!S.last) return;
   const which = b.dataset.stl as 'body' | 'bottom' | 'tentBase' | 'stand', left = 'left' in b.dataset, m = (left && S.last.left || S.last)[which];
-  const name = `shellsmith_${which}${whole() || which === 'stand' ? '' : left ? '_left' : '_right'}`, asStep = $<HTMLSelectElement>('#format').value === 'step';
-  if (m) save(asStep ? step(m, left, name) : stl(m, left), `${name}.${asStep ? 'step' : 'stl'}`);
+  const flip = left && which !== 'stand', twoStands = which === 'stand' && !$('#standLeft').hidden;
+  const name = `shellsmith_${which}${whole() || which === 'stand' && !twoStands ? '' : left ? '_left' : '_right'}`, asStep = $<HTMLSelectElement>('#format').value === 'step';
+  if (m) save(asStep ? step(m, flip, name) : stl(m, flip), `${name}.${asStep ? 'step' : 'stl'}`);
 };
 
 // the wiring map: one row and one column wire per key, as a QMK info.json. With a KB2040 placed the pins are filled in; otherwise they are left for you
-$('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, parts.some(q => q.name.includes('KB2040')), whole()), null, 2)).buffer as ArrayBuffer, 'shellsmith_info.json'); };
-$('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys)).buffer as ArrayBuffer, 'shellsmith_transform.dtsi'); };
+$('#wiring').onclick = () => { if (S.last) save(new TextEncoder().encode(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, parts.some(q => q.name.includes('KB2040')), whole(), S.last.left?.keys), null, 2)).buffer as ArrayBuffer, 'shellsmith_info.json'); };
+$('#wiringZmk').onclick = () => { if (S.last) save(new TextEncoder().encode(zmkTransform(S.last.keys, S.last.left?.keys)).buffer as ArrayBuffer, 'shellsmith_transform.dtsi'); };
 // every printed piece of this design, named for the download: both halves' cases and bottoms (the left mirrored), the tenting base and stand
 function pieces(): { name: string; mesh: Mesh; left?: boolean }[] {
   if (!S.last) return [];
-  const L = S.last.left ?? S.last, one = whole();
+  const L = S.last.left ?? S.last, one = whole(), twoStands = !one && !!S.last.stand && !!L.stand && !sameMesh(S.last.stand, L.stand);
   if (S.p.mode === 'box') return [{ name: 'case', mesh: S.last.body }, { name: S.p.lid === 'slide' ? 'lid' : 'bottom', mesh: S.last.bottom }, ...(S.last.caps ? [{ name: 'button_caps', mesh: flat(S.last.caps) }] : [])];
   return [
     ...(one ? [{ name: 'case', mesh: S.last.body }, { name: 'bottom', mesh: S.last.bottom }] : [{ name: 'case_right', mesh: S.last.body }, { name: 'case_left', mesh: L.body, left: true }, { name: 'bottom_right', mesh: S.last.bottom }, { name: 'bottom_left', mesh: L.bottom, left: true }]),
-    ...(S.last.tentBase ? [{ name: one ? 'tent_base' : 'tent_base_right', mesh: S.last.tentBase }, ...(one ? [] : [{ name: 'tent_base_left', mesh: L.tentBase ?? S.last.tentBase, left: true }]), { name: one ? 'stand_and_pins' : 'stand_and_pins_print_two', mesh: S.last.stand! }] : []),
+    ...(S.last.tentBase || !one && L.tentBase ? [
+      ...(S.last.tentBase ? [{ name: one ? 'tent_base' : 'tent_base_right', mesh: S.last.tentBase }] : []),
+      ...(!one && (L.tentBase ?? S.last.tentBase) ? [{ name: 'tent_base_left', mesh: (L.tentBase ?? S.last.tentBase)!, left: true }] : []),
+      ...(twoStands ? [{ name: 'stand_and_pins_right', mesh: S.last.stand! }, { name: 'stand_and_pins_left', mesh: L.stand! }] : [{ name: one ? 'stand_and_pins' : 'stand_and_pins_print_two', mesh: (S.last.stand ?? L.stand)! }]),
+    ] : []),
   ];
 }
 // each piece's STL read back and checked (pack.ts), shown in the export step: only while it is open, a keyboard's case is 50k faces
@@ -450,8 +464,8 @@ async function downloadAll() {
     ...(want('step') ? ps.map(p => ({ name: `step/${p.name}.step`, data: new Uint8Array(step(p.mesh, !!p.left, p.name)) })) : []),
     ...(box && want('glb') ? [{ name: 'assembly.glb', data: new Uint8Array(await assembly()) }] : []),
     ...(rows.length ? [{ name: 'bill_of_materials.csv', data: text(csv(rows)) }] : []),
-    ...(box ? [] : [{ name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, kb, one), null, 2)) },
-      ...(one ? [] : zmkShield(S.last.keys, [lines('#legends'), lines('#legendsLeft')], parts.some(q => q.name.includes('ItsyBitsy')) ? 'itsybitsy' : 'feather').map(f => ({ name: 'zmk/' + f.name, data: text(f.text) })))]),   // ponytail: the ZMK shield is written for two halves; a one-piece one when someone asks
+    ...(box ? [] : [{ name: 'wiring_qmk_info.json', data: text(JSON.stringify(qmkInfo(S.last.keys, S.p.pitch, kb, one, S.last.left?.keys), null, 2)) },
+      ...(one ? [] : zmkShield(S.last.keys, [lines('#legends'), lines('#legendsLeft')], parts.some(q => q.name.includes('ItsyBitsy')) ? 'itsybitsy' : 'feather', S.last.left?.keys).map(f => ({ name: 'zmk/' + f.name, data: text(f.text) })))]),   // ponytail: the ZMK shield is written for two halves; a one-piece one when someone asks
     { name: 'README.md', data: text(readme) }, { name: 'checks.txt', data: text(report + '\n') }, { name: 'hardware.txt', data: text(hardware() + '\n') }, { name: 'design_link.txt', data: text(location.href + '\n') },
   ];
   save(zip(files).buffer as ArrayBuffer, box ? 'enclosure.zip' : 'shellsmith.zip');

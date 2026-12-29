@@ -5,7 +5,7 @@ import { Font } from 'three/addons/loaders/FontLoader.js';
 import { TTFLoader } from 'three/addons/loaders/TTFLoader.js';
 import { SWITCHES, type Key } from './geom';
 import { ask, onPrinted } from './build';
-import { $, S } from './state';
+import { $, S, ownKeys } from './state';
 import { save, stl } from './stl';
 import { caps, draw, inkLeft, inkRight, paint, themed } from './view';
 
@@ -84,7 +84,9 @@ export function dress() {
   $('#capsMissing').hidden = !missing;
   if (missing) on.checked = false;
   const real = on.checked && !!blanks && seat !== undefined, lines = words.map(t => t.value.split('\n')), { cap: tall, keycap: [cw, ch] } = SWITCHES[S.p.sw];
-  (S.last?.keys ?? []).forEach((k, i) => {
+  // a key removed from one half only: each half gets its own caps, tagged with its hand (view.ts shows each in its own pass, press.ts picks it there)
+  const R = S.last?.keys ?? [];
+  for (const [keys, side] of S.last && ownKeys(S.last) ? [[R, false], [S.last.left!.keys, true]] as const : [[R, undefined]] as const) keys.forEach(k => {
     if (k.knob) return;                                                                                // an encoder: its knob is bought, not drawn
     const c = new THREE.Mesh(standIn, ghost);
     if (real) {
@@ -92,7 +94,7 @@ export function dress() {
       Object.assign(c, { geometry: top(w).geo, material: solid });
       if (font) [inkRight, inkLeft].forEach((ink, hand) => { for (const l of legend(lines[hand][k.id] ?? '', w, hand === 1)) { const mark = new THREE.Mesh(l.geo, ink); if (turned(k)) mark.rotation.z = -Math.PI / 2; c.add(mark); } });   // the cap turns, its legend stays upright
     }
-    c.userData.key = k.id;                                                                             // which key (pre-removal index): a click on the model edits or removes it (keyedit.ts)
+    c.userData.key = k.id; c.userData.left = side;                                                     // which key (pre-removal index): a click on the model edits or removes it (keyedit.ts)
     c.matrixAutoUpdate = false;                                                                        // each cap rides its key's own frame, so it follows a bowl
     c.matrix.fromArray(k.m).multiply(new THREE.Matrix4().makeTranslation(0, 0, real ? seat : 3 + tall / 2)).multiply(new THREE.Matrix4().makeRotationZ(real && turned(k) ? Math.PI / 2 : 0))
       .scale(real ? new THREE.Vector3(1, 1, 1) : new THREE.Vector3(cw - 0.5 + ((k.w ?? 1) - 1) * S.p.pitch, ch - 0.5 + ((k.h ?? 1) - 1) * S.p.pitch, tall));   // a stand-in is the key's own size, 0.5 shy of its cap: the switch's 1u cap plus a pitch per extra key width
@@ -189,5 +191,6 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-caps]')) b.o
   if (!on.checked) { on.checked = true; await load(); }
   const left = 'left' in b.dataset, lines = words[+left].value.split('\n');
   wanted = { ink: b.dataset.caps === 'ink', hand: left ? 'left' : 'right' };
-  ask({ blanks: blanks![profile.value], caps: S.last.keys.map(k => { const w = fit(k), polys = font ? legend(lines[k.id] ?? '', w).flatMap(l => l.polys) : []; return { w, polys: turned(k) ? polys.map(ring => ring.map(([x, y]) => [y, -x])) : polys }; }).filter((_, i) => !S.last!.keys[i].knob) });
+  const keys = (left && S.last.left || S.last).keys;                                                  // a key removed from one half only: that hand's own caps
+  ask({ blanks: blanks![profile.value], caps: keys.filter(k => !k.knob).map(k => { const w = fit(k), polys = font ? legend(lines[k.id] ?? '', w).flatMap(l => l.polys) : []; return { w, polys: turned(k) ? polys.map(ring => ring.map(([x, y]) => [y, -x])) : polys }; }) });
 };

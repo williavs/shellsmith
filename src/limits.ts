@@ -5,6 +5,7 @@
 import type { ManifoldToplevel } from 'manifold-3d';
 import { PRESETS } from './boards.ts';
 import { DEFAULTS, HAND, PCB_FIXED, SLIDERS, THUMB_ARC, THUMB_CTRL, broken, canAddThumbs, hasThumbs, layout, nearest, onPcb, settle, tipped, type Key, type Params } from './geom.ts';
+import type { Design } from './state.ts';
 
 /** Sliders and counts the layout check stops: what moves keys against each other, adds keys, or tips a key past upright. */
 export const LIMITED = ['tent', 'tilt', 'cols', 'rows', 'inner', 'thumbs', 'addThumbs', 'thumbRows', 'index', 'middle', 'ring', 'pinky', 'pitch', 'splay', 'bowl', 'dish', 'thumbX', 'thumbY', 'thumbRot', 'thumbFan', 'thumbDrop', 'thumbTilt', 'thumbRoll'] as const;
@@ -17,10 +18,11 @@ const SLIDER_INFO = new Map<string, SliderDef>(SLIDERS.filter((s): s is SliderDe
 /** Will changing `k` unlock a split preset into a fitted layout? */
 export const willUnlock = (p: Params, k: keyof Params) => !!p.preset && !PRESETS[p.preset]?.one && HAND.includes(k) && !(canAddThumbs(p) && THUMB_ARC.includes(k));
 /** The fitted layout a split preset unlocks to when a hand/key control is touched. */
-export function unlocked(p: Params): Params {
+export function unlocked(p: Design): Design {
   const { thumb, thumbX, thumbY, thumbRot } = DEFAULTS;
   const keep = canAddThumbs(p) && p.addThumbs > 0, near = nearest(p);
-  const next: Params = { ...p, ...near, preset: '', from: p.preset, edits: [], gone: [], splay: 0, addThumbs: 0, inner: 0, ...(keep ? {} : { thumb, thumbX, thumbY, thumbRot }) };
+  const next: Design = { ...p, ...near, preset: '', from: p.preset, edits: [], gone: [], splay: 0, addThumbs: 0, inner: 0, ...(keep ? {} : { thumb, thumbX, thumbY, thumbRot }) };
+  delete next.goneL;
   for (const k of Object.keys(near) as (keyof Params)[]) {
     const s = SLIDER_INFO.get(k);
     if (!s) continue;
@@ -31,20 +33,25 @@ export function unlocked(p: Params): Params {
 }
 /** Direct check for any limited control when the background limits worker is not fresh: if the design is not already broken and moving `k`
  *  toward `v` breaks it, stop at the last working step between `given[k]` and `v` with the same reason text. Already broken moves freely. */
-export function stopAt(given: Params, k: keyof Params, v: number): [number, string?] {
+export function stopAt(given: Design, k: keyof Params, v: number): [number, string?] {
   const cur = given[k] as number;
   if (v === cur || given.mode === 'box' || !LIMITED_SET.has(k)) return [v];
   const info = SLIDER_INFO.get(k);
   if (!info) return [v];
   const step = info[4], unlock = willUnlock(given, k), turnOnly = !unlock && (k === 'tent' || k === 'tilt');
-  const baseP = settle(given);
-  let baseKeys: Key[] | undefined;
-  const getBaseKeys = () => (baseKeys ??= layout(undefined, baseP));
-  const curBroken = () => broken(getBaseKeys(), baseP);
-  const nextBase = unlock ? unlocked(given) : COUNTS.has(k) ? { ...given, edits: [], gone: [] } : given;
+  const hasL = !!given.goneL && !PRESETS[given.preset]?.one && !onPcb(given);
+  const baseP = settle(given), basePL = hasL ? settle({ ...given, gone: given.goneL! }) : undefined;
+  let baseKeys: Key[] | undefined, baseKeysL: Key[] | undefined;
+  const getBaseKeys = () => (baseKeys ??= layout(undefined, baseP)), getBaseKeysL = () => (baseKeysL ??= layout(undefined, basePL!));
+  const curBroken = () => broken(getBaseKeys(), baseP) || (basePL ? broken(getBaseKeysL(), basePL) : undefined);
+  const clearKeys = unlock || COUNTS.has(k);
+  const nextBase: Design = unlock ? unlocked(given) : COUNTS.has(k) ? (() => { const q: Design = { ...given, edits: [], gone: [] }; delete q.goneL; return q; })() : given;
   const why = (x: number) => {
     const p = settle({ ...nextBase, [k]: x });
-    return turnOnly ? tipped(getBaseKeys(), p) : broken(layout(undefined, p), p);
+    const wR = turnOnly ? tipped(getBaseKeys(), p) : broken(layout(undefined, p), p);
+    if (wR || clearKeys || !basePL) return wR;
+    const pL = settle({ ...nextBase, gone: given.goneL!, [k]: x });
+    return turnOnly ? tipped(getBaseKeysL(), pL) : broken(layout(undefined, pL), pL);
   };
   const d = v > cur ? 1 : -1;
   const n = Math.max(1, Math.ceil(Math.abs(v - cur) / step - 1e-9));
@@ -72,11 +79,13 @@ export function stopAt(given: Params, k: keyof Params, v: number): [number, stri
 
 /** Each limited slider or count's range from where it is now, a step at a time each way until the keys break, and why it stops. A control already
  *  past breaking is not held: it is free to move back. `newer` says a newer design came in, so stop. */
-export async function limits(m: ManifoldToplevel, given: Params, newer: () => boolean) {
+export async function limits(m: ManifoldToplevel, given: Design, newer: () => boolean) {
   const out: Partial<Record<(typeof LIMITED)[number], Limit>> = {};
   const add = canAddThumbs(given), thumbs = hasThumbs(given), pcb = onPcb(given), hinged = !!given.hinge && !PRESETS[given.preset]?.one;
+  const hasL = !!given.goneL && !PRESETS[given.preset]?.one && !pcb;
   const baseP = settle(given), baseKeys = layout(m, baseP);          // tent and tilt only turn the plate, so they reuse this layout
-  if (broken(baseKeys, baseP)) return out;
+  const basePL = hasL ? settle({ ...given, gone: given.goneL! }) : undefined, baseKeysL = basePL ? layout(m, basePL) : undefined;
+  if (broken(baseKeys, baseP) || basePL && broken(baseKeysL!, basePL)) return out;
   let yielded = performance.now();
   for (const k of LIMITED) {
     if (k === 'addThumbs' && !add) continue;
@@ -89,8 +98,12 @@ export async function limits(m: ManifoldToplevel, given: Params, newer: () => bo
     const max = k === 'inner' ? Math.min(rawMax, given.rows) : rawMax;
     const at = given[k] as number, turnOnly = k === 'tent' || k === 'tilt';
     const why = (v: number) => {
-      const p = settle({ ...given, ...(COUNTS.has(k) && v !== at ? { edits: [], gone: [] } : {}), [k]: v });
-      return turnOnly ? tipped(baseKeys, p) : broken(layout(m, p), p);
+      const clear = COUNTS.has(k) && v !== at;
+      const p = settle({ ...given, ...(clear ? { edits: [], gone: [] } : {}), [k]: v });
+      const wR = turnOnly ? tipped(baseKeys, p) : broken(layout(m, p), p);
+      if (wR || clear || !baseKeysL) return wR;
+      const pL = settle({ ...given, gone: given.goneL!, [k]: v });
+      return turnOnly ? tipped(baseKeysL, pL) : broken(layout(m, pL), pL);
     };
     const lim: Limit = { lo: min, hi: max };
     const walk = (d: number) => { for (let i = 1, v = at + d * step; v >= min - 1e-9 && v <= max + 1e-9; v = +(at + d * ++i * step).toFixed(4)) { const w = why(v); if (w) return [+(v - d * step).toFixed(4), w] as const; } };

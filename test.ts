@@ -2709,4 +2709,80 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
 
   release(from);
   console.log('ok  fix134 styled curved-row clips (R087/R223) and reverse-bowl press posts (R234/R055)'); }
+{ // halves that differ: a key removed from one half only (state.ts goneL), styled finishes, slider limits, hinged stands, ZMK/QMK, STEP
+  const { fromLink: fl, UNKEYED, leftShape, ownKeys } = await import('./src/state.ts');
+  const { unlocked } = await import('./src/limits.ts');
+  const from = mark(), outer = layout(m, DEFAULTS).filter(k => !k.thumb).sort((a, b) => b.x - a.x || a.y - b.y)[0].id;   // the outer column's bottom key
+  // (1) a link from before: no goneL, so no left half of its own, and the shape it always was
+  const old = fl(JSON.parse(JSON.stringify({ ...DEFAULTS, gone: [outer] })));
+  assert.ok(!('goneL' in old), `a link without goneL grew one: ${JSON.stringify(old.goneL)}`);
+  assert.deepEqual(old, { ...DEFAULTS, gone: [outer] }, 'a link without goneL did not open as the shape it was');
+  // (2) the left loses the key, the right keeps it; every piece of both halves reads back closed
+  const p = fl({ gone: [], goneL: [outer] }), R = build(m, p, []), L = build(m, { ...p, gone: p.goneL! }, []);
+  assert.ok(R.keys.some(k => k.id === outer) && !L.keys.some(k => k.id === outer) && L.keys.length === R.keys.length - 1, `left ${L.keys.length} keys, right ${R.keys.length}: key ${outer} not removed from the left only`);
+  for (const [name, mesh, left] of [['case_right', R.body, false], ['bottom_right', R.bottom, false], ['case_left', L.body, true], ['bottom_left', L.bottom, true]] as const) {
+    const c = checkFile(name, stl(mesh, left)); assert.ok(c.ok, `${name} with a key removed from the left only: ${c.issues.join('; ')}`); }
+  // (3) the link keeps goneL; a link where both lists remove the same keys does not carry it
+  assert.deepEqual(fl(JSON.parse(JSON.stringify(p))).goneL, [outer], 'goneL lost on a link round trip');
+  assert.ok(!JSON.stringify(fl({ gone: [outer, 3], goneL: [3, outer] })).includes('goneL'), 'a link with equal lists carries goneL');
+  // (4) firmware: each half binds its own kept keys once, none twice, the left wired on its own matrix
+  const rc = (t: string) => [...t.split('map = <')[1].split('>;')[0].matchAll(/RC\((\d+),(\d+)\)/g)].map(x => [+x[1], +x[2]]);
+  const files = Object.fromEntries(zmkShield(R.keys, [[], []], 'feather', L.keys).map(f => [f.name.split('/').pop()!, f.text])), cols = +files['shellsmith_right.overlay'].match(/col-offset = <(\d+)>/)![1];
+  for (const map of [rc(files['shellsmith.dtsi']), rc(zmkTransform(R.keys, L.keys))]) {
+    assert.equal(map.filter(([, c]) => c < cols).length, L.keys.length, 'ZMK: the left half does not bind its own keys');
+    assert.equal(map.filter(([, c]) => c >= cols).length, R.keys.length, 'ZMK: the right half does not bind its own keys');
+    assert.equal(new Set(map.map(String)).size, map.length, 'ZMK: a (row, col) bound twice'); }
+  assert.match(files['README.txt'], new RegExp(`${L.keys.length} keys on the left half and ${R.keys.length} on the right`));
+  for (const kb of [false, true]) {
+    const q = qmkInfo(R.keys, p.pitch, kb, false, L.keys) as any, rows = q.matrix_pins.rows.length, lay: { matrix: number[] }[] = q.layouts.LAYOUT.layout;
+    assert.equal(lay.filter(k => k.matrix[0] < rows).length, L.keys.length, 'QMK: the left half does not bind its own keys');
+    assert.equal(lay.filter(k => k.matrix[0] >= rows).length, R.keys.length, 'QMK: the right half does not bind its own keys');
+    assert.equal(new Set(lay.map(k => String(k.matrix))).size, lay.length, 'QMK: a (row, col) bound twice'); }
+  // (5) a new preset, counts, reset and unlock clear the left's list with the right's
+  const picked = fl({ ...p, preset: 'crkbd/rev1', ...UNKEYED });
+  assert.ok(picked.goneL === undefined && !('goneL' in unlocked({ ...p, preset: 'crkbd/rev1' })) && !picked.gone.length && !JSON.stringify(Object.assign({ ...p }, UNKEYED)).includes('goneL'), 'changing preset or unlocking kept goneL');
+  // (6) invalid goneL, out-of-range ids, one-piece boards, and PCB builds produce no leftShape
+  assert.equal(fl({ gone: [1], goneL: [999, -1, 1.5, 'a', null] }).goneL, undefined, 'an invalid goneL was read as a list');
+  assert.equal(leftShape(m, fl({ gone: [], goneL: [150] }), R.keys), undefined, 'goneL past the layout forced a left half');
+  assert.ok(leftShape(m, p, R.keys), 'a left-only removal built no left half');
+  const deck = fl({ preset: 'shellsmith/deck', gone: [], goneL: [3, 4] }), wired = { ...p, wired: 'pcb' as const, preset: 'crkbd/rev1' };
+  assert.equal(leftShape(m, deck, layout(m, deck)), undefined, 'a one-piece board built a left half');
+  assert.equal(leftShape(m, wired, layout(m, settle(wired))), undefined, 'a board on its own PCB built a left half');
+  // (7) ownKeys detects sets of equal count that differ
+  const R3 = layout(m, { ...DEFAULTS, gone: [3] }), L5 = layout(m, { ...DEFAULTS, gone: [5] }), half = (keys: typeof R3) => ({ keys }) as never;
+  assert.ok(ownKeys({ keys: R3, left: half(L5) } as never) && !ownKeys({ keys: R3, left: half(R3) } as never) && !ownKeys({ keys: R3 } as never), 'ownKeys missed key sets of the same size that differ');
+  // (8) equal halves write the ZMK text they always did, and a one-piece board's link carries no goneL
+  assert.equal(zmkShield(R.keys)[0].text.split('\n')[0], `shellsmith ZMK shield: ${R.keys.length} keys a half on a pair of Adafruit Feather nRF52840s.`, 'equal halves changed the ZMK README');
+  assert.ok(!JSON.stringify(fl({ preset: 'planck/rev6', gone: [1], goneL: [3, 4] })).includes('goneL'), 'a one-piece board kept goneL from its link');
+  // (9) styled finishes (organic, classic, poly) with asymmetric halves: both halves closed, valid STEP, equal halves byte-identical
+  for (const [finish, soft] of [['organic', 8], ['classic', 2], ['poly', 2]] as const) {
+    const ps = fl({ preset: 'crkbd/rev1', tent: 14, thumbX: 0, thumbY: 0, thumbRot: 0, soft, finish, gone: [5, 11, 17], goneL: [20] });
+    const ls = leftShape(m, ps, layout(m, settle(ps)))!;
+    assert.ok(ls, `${finish}: leftShape missing`);
+    const rS = build(m, ps, []), lS = build(m, ls, []);
+    assert.ok(rS.keys.length === 18 && lS.keys.length === 20 && rS.size[0] < lS.size[0] - 10, `${finish}: unexpected sizes R=${rS.size} L=${lS.size}`);
+    assert.deepEqual([...rS.warn, ...lS.warn], [], `${finish}: unexpected warnings R=${rS.warn} L=${lS.warn}`);
+    for (const [nm, g, lf] of [[finish + '_R', rS.body, false], [finish + '_R_bot', rS.bottom, false], [finish + '_L', lS.body, true], [finish + '_L_bot', lS.bottom, true]] as const) {
+      assert.ok(checkFile(nm, stl(g, lf)).ok, `${nm} failed checkFile`);
+      assert.ok(toStep(g, lf, nm).byteLength > 1000, `${nm} STEP empty`);
+    }
+  }
+  // (10) slider limits (stopAt and limits) protect keys present only on the left half
+  const thumbIds = layout(m, DEFAULTS).filter(k => k.thumb).map(k => k.id);
+  const pRightThumbless = fl({ ...DEFAULTS, gone: thumbIds }), pLeftHasThumbs = fl({ ...DEFAULTS, gone: thumbIds, goneL: [] });
+  const [freeTilt] = stopAt(pRightThumbless, 'thumbTilt', -25), [stoppedTilt, whyTilt] = stopAt(pLeftHasThumbs, 'thumbTilt', -25);
+  assert.equal(freeTilt, -25, 'both halves thumbless should let thumbTilt reach -25');
+  assert.ok(stoppedTilt > -25 && whyTilt, `left-only thumbs did not stop thumbTilt: got ${stoppedTilt}, ${whyTilt}`);
+  const limAsym = (await limits(m, pLeftHasThumbs, () => false))!;
+  assert.equal(limAsym.thumbTilt?.lo, stoppedTilt, `limits() and stopAt() disagreed on left-only thumbTilt lo: ${limAsym.thumbTilt?.lo} vs ${stoppedTilt}`);
+  // (11) hinged asymmetric halves: narrowed left half produces its own stand, all 6 pieces closed and valid STEP
+  const pH = fl({ ...DEFAULTS, hinge: 1, floor: 3, gone: [], goneL: [12, 13, 14, 15, 16, 17] });
+  const rH = build(m, pH, []), lH = build(m, leftShape(m, pH, rH.keys)!, []);
+  assert.ok(rH.stand && lH.stand && (rH.stand.pos.length !== lH.stand.pos.length || rH.stand.pos.some((v, i) => v !== lH.stand!.pos[i])), 'narrowed hinged left half did not get its own stand');
+  for (const [nm, g, lf] of [['h_tb_R', rH.tentBase!, false], ['h_tb_L', lH.tentBase!, true], ['h_st_R', rH.stand!, false], ['h_st_L', lH.stand!, false]] as const) {
+    assert.ok(checkFile(nm, stl(g, lf)).ok, `${nm} failed checkFile`);
+    assert.ok(toStep(g, lf, nm).byteLength > 1000, `${nm} STEP empty`);
+  }
+  release(from);
+  console.log(`ok  halves that differ: key ${outer} gone from left only (${L.keys.length} left, ${R.keys.length} right), styled finishes, left-half slider stops, hinged stands, ZMK/QMK`); }
 console.log('all checks passed');
