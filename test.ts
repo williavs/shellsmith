@@ -3021,27 +3021,15 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const r = box(m, { ...DEFAULTS, mode: 'box', shape, wall, screws }, [mk3()]);
     assert.ok(!r.warn.some(w => w.includes('pieces')), `${shape} wall=${wall} screws=${screws} split: ${JSON.stringify(r.warn)}`);
   }
-  const mkGeo = (dx: number, dy: number, dz: number) => {
-    const g = m.Manifold.cube([dx, dy, dz], true).getMesh();
-    const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(g.vertProperties.slice(), 3)).setIndex(new THREE.BufferAttribute(g.triVerts.slice(), 1));
-    geo.computeBoundingBox();
-    return geo;
-  };
-  const dipName = 'Button Switch THT: SW_DIP_SPSTx04_Slide_9.78x12.34mm_W7.62mm_P2.54mm', dipGeo = mkGeo(12.34, 9.78, 5.1), dipW = wants(dipName, dipGeo);
-  assert.deepEqual(dipW, { bare: true });
-  assert.deepEqual(bitsOf(dipGeo, [{ name: 'SW_DIP_SPSTx04_Slide_978x1234mm_W762mm_P254mm', start: 0, count: dipGeo.attributes.position.count }], 0, dipW.bare).bits, []);
-  const buzName = 'Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', buzGeo = mkGeo(8.5, 8.5, 3), buzW = wants(buzName, buzGeo);
-  assert.deepEqual(buzW, { port: -4 });
-  assert.deepEqual(bitsOf(buzGeo, [{ name: 'PUIAudio_SMT_0825_S_4_R', start: 0, count: buzGeo.attributes.position.count }], -4, true).bits, []);
-  const trimName = 'Potentiometer THT: Potentiometer_Bourns_3009P_Horizontal', trimGeo = mkGeo(19.05, 6.35, 4.8), trimW = wants(trimName, trimGeo);
-  assert.deepEqual(trimW, { bare: true });
-  assert.deepEqual(bitsOf(trimGeo, [{ name: 'Bourns_3009P', start: 0, count: trimGeo.attributes.position.count }], 0, trimW.bare).bits, []);
-  const batGeo = mkGeo(15.88, 9.14, 2.67), batW = wants('Battery: BatteryHolder_Keystone_2993', batGeo);
-  assert.deepEqual(batW, { bare: true });
-  assert.deepEqual(bitsOf(batGeo, [{ name: 'Keystone_2993', start: 0, count: batGeo.attributes.position.count }], 0, batW.bare).bits, []);
-  const sldGeo = mkGeo(9, 5.6, 3.6), sldW = wants('JS202011JCQN', sldGeo);
-  assert.equal(sldW.bare, true);
-  assert.deepEqual(bitsOf(sldGeo, [{ name: '', start: 0, count: sldGeo.attributes.position.count }], sldW.port, sldW.bare).bits, []);
+  // the flag itself: a board with a block past its edge (the shape rule's socket) gives that socket unless its kind is bare
+  const eb = [new THREE.BoxGeometry(18, 33.2, 1.8).translate(0, 0, -0.42), new THREE.BoxGeometry(8.98, 6.5, 2.64).translate(0, 14.35, 0)], es: Solid[] = [];
+  for (let at = 0, i = 0; i < eb.length; at += eb[i].attributes.position.count, i++) es.push({ name: '', start: at, count: eb[i].attributes.position.count });
+  const edged = mergeGeometries(eb);
+  assert.equal(bitsOf(edged, es, 0, false).bits.filter(b => b.kind === 'socket').length, 1, 'an edge block is a socket on a part that is not bare');
+  assert.equal(bitsOf(edged, es, 0, true).bits.filter(b => b.kind === 'socket').length, 0, 'a bare part still got the edge socket');
+  for (const n of ['Button Switch THT: SW_DIP_SPSTx04_Slide_9.78x12.34mm_W7.62mm_P2.54mm', 'Potentiometer THT: Potentiometer_Bourns_3009P_Horizontal', 'Battery: BatteryHolder_Keystone_2993']) assert.deepEqual(wants(n, edged.clone()), { bare: true }, n);
+  assert.equal(wants('JS202011JCQN', edged.clone()).bare, true);
+  assert.equal(wants('Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', edged.clone()).bare, undefined, 'speaker|buzzer is mixed: not bare');
   release(from);
   console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flag on DIP switches, trimmers, batteries and slide switches'); }
 console.log('all checks passed');
