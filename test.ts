@@ -1144,7 +1144,7 @@ assert.equal(new Set([...header(shield['shellsmith_right.overlay']), ...header(s
 const binds = shield['shellsmith.keymap'].split('bindings = <')[1].split('>;')[0].match(/&\w+( [A-Z0-9]+)?/g)!;
 assert.ok(binds.length === 42 && binds.filter(b => b === '&none').length === 36 && shield['shellsmith.keymap'].includes('&kp T ') && shield['README.txt'].includes('NOT COMPILED'), `ZMK keymap: ${binds.length} bindings`);
 { const itsy = Object.fromEntries(zmkShield(layout(m, DEFAULTS), [[], []], 'itsybitsy').map(f => [f.name.split('/').pop()!, f.text])), gp = (s: string) => [...s.matchAll(/&gpio[01] \d+/g)].map(x => x[0]);
-  assert.ok(new Set([...gp(itsy['shellsmith_right.overlay']), ...gp(itsy['shellsmith.dtsi'])]).size === 10 && !/feather/i.test(Object.values(itsy).join('')) && itsy['build.yaml'].includes('adafruit_itsybitsy_nrf52840'), 'ZMK on the ItsyBitsy: pins or board name wrong'); }
+  assert.ok(new Set([...gp(itsy['shellsmith_right.overlay']), ...gp(itsy['shellsmith.dtsi'])]).size === 10 && !/feather/i.test(Object.values(itsy).join('')) && itsy['build.yaml'].includes('board: adafruit_itsybitsy\n'), 'ZMK on the ItsyBitsy: pins or board name wrong'); }
 console.log('ok  wiring: a matrix place for every key, fitted and all presets, both halves');
 const turned = build(m, { ...BOARD, preset: 'crkbd/rev1', thumbX: -4, thumbY: -6, thumbRot: 15 }, []), asBuilt = layout(m, { ...BOARD, preset: 'crkbd/rev1' });
 assert.deepEqual(turned.warn, [], 'Corne with its thumb cluster turned 15');
@@ -3048,7 +3048,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const nnLeft = nn.find(f => f.name.endsWith('shellsmith_left.overlay'))!.text;
   const nnDtsi = nn.find(f => f.name.endsWith('shellsmith.dtsi'))!.text;
   const nnBuild = nn.find(f => f.name === 'build.yaml')!.text;
-  assert.ok(nnBuild.includes('board: nice_nano') && nnBuild.includes('shield: shellsmith_left') && nnBuild.includes('shield: shellsmith_right'));
+  assert.ok(nnBuild.includes('board: nice_nano//zmk\n') && nnBuild.includes('shield: shellsmith_left') && nnBuild.includes('shield: shellsmith_right'));
   for (const p of [21, 20, 19, 18, 15, 14]) assert.ok(nnLeft.includes(`<&pro_micro ${p} GPIO_ACTIVE_HIGH>`), `missing pro_micro ${p}`);
   assert.ok(!nnLeft.includes('&pro_micro 2 ') && !nnDtsi.includes('&pro_micro 2 ') && !nnDtsi.includes('&pro_micro 3 '), 'Corne should leave nice!nano I2C pins 2/3 free');
 
@@ -3056,7 +3056,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const sweep = layout(m, { ...DEFAULTS, preset: 'ferris/sweep', tent: 0, tilt: 0 });
   const xiaoSweep = zmkShield(sweep, [[], []], 'xiao_ble');
   const xsText = xiaoSweep.map(f => f.text).join('\n');
-  assert.ok(xsText.includes('board: xiao_ble') && xsText.includes('<&xiao_d 0 GPIO_ACTIVE_HIGH>') && !xsText.includes('&xiao_d 4 ') && !xsText.includes('&xiao_d 5 '));
+  assert.ok(xsText.includes('board: xiao_ble//zmk\n') && xsText.includes('Pinned for the Seeed XIAO nRF52840 (XIAO BLE) only') && xsText.includes('<&xiao_d 0 GPIO_ACTIVE_HIGH>') && !xsText.includes('&xiao_d 4 ') && !xsText.includes('&xiao_d 5 '));
+  assert.ok(zmkShield(sweep).find(f => f.name === 'build.yaml')!.text.includes('board: adafruit_feather_nrf52840/nrf52840/uf2\n'));   // Zephyr 4.1 ids (zmk.ts)
   const xiaoCorne = zmkShield(crkbd, [[], []], 'xiao_ble');
   assert.ok(xiaoCorne.find(f => f.name.endsWith('shellsmith.dtsi'))!.text.includes('<&xiao_d 4 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>'));
   const glove = layout(m, { ...DEFAULTS, preset: 'zmk/glove80', tent: 0, tilt: 0 });

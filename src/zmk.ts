@@ -12,11 +12,15 @@ const conn = (node: string, labels: string, nums: number[]) => labels.split(' ')
 const gpio = (pins: string) => pins.split(' ').map(p => { const [l, port, n] = p.split(/[:.]/); return [l, `&gpio${port} ${+n}`]; });
 // nice!nano: Zephyr's sparkfun_pro_micro_connector.dtsi (&pro_micro), starting with ZMK Corne's 6 column pins; D2/D3 (I2C) sit last so <=16-wire halves keep OLED I2C free.
 // XIAO BLE: Zephyr's seeed_xiao_connector.dtsi (&xiao_d 0..10); D4/D5 (I2C) sit last so <=9-wire halves keep I2C free while 10-11 wire halves (6x4, 6x5) still fit.
+// Build targets (board ids), read 2026-12-29 on ZMK main 603bc3c and its Zephyr v4.1.0+zmk-fixes: boards in ZMK's own tree take the zmk variant
+// (app/boards/nicekeyboards/nice_nano/nice_nano.zmk.yml id nice_nano//zmk, 2.0.0 by default; app/boards/seeed/xiao_ble/xiao_ble.zmk.yml id xiao_ble//zmk;
+// docs/blog/2025-12-09-zephyr-4-1.md). Feather and ItsyBitsy are Zephyr's own (zephyr boards/adafruit/feather_nrf52840/board.yml: the uf2 variant builds the
+// UF2 for Adafruit's bootloader; boards/adafruit/itsybitsy/board.yml: adafruit_itsybitsy, UF2 by default).
 export const ZMK_BOARDS = {
-  feather: { board: 'adafruit_feather_nrf52840', name: 'Adafruit Feather nRF52840', pins: conn('feather_header', 'A0 A1 A2 A3 A4 A5 D5 D6 D9 D10 D11 D12 D13 SCK MOSI MISO RX TX', [0, 1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19, 20, 6, 7, 8, 9, 10]) },
-  itsybitsy: { board: 'adafruit_itsybitsy_nrf52840', name: 'Adafruit ItsyBitsy nRF52840', pins: gpio('A0:0.04 A1:0.30 A2:0.28 A3:0.31 A4:0.02 A5:0.03 D5:0.27 D7:1.08 D9:0.07 D10:0.05 D11:0.26 D12:0.11 D13:0.12 SCK:0.13 MOSI:0.15 MISO:0.20 RX:0.25 TX:0.24 D2:1.02') },
-  nice_nano: { board: 'nice_nano', name: 'nice!nano v2', pins: conn('pro_micro', 'D21/A3 D20/A2 D19/A1 D18/A0 D15 D14 D16 D10 D9 D8 D7 D6 D5 D4 D0 D1 D2 D3', [21, 20, 19, 18, 15, 14, 16, 10, 9, 8, 7, 6, 5, 4, 0, 1, 2, 3]) },
-  xiao_ble: { board: 'xiao_ble', name: 'Seeed Studio XIAO nRF52840', pins: conn('xiao_d', 'D0 D1 D2 D3 D6 D7 D8 D9 D10 D4 D5', [0, 1, 2, 3, 6, 7, 8, 9, 10, 4, 5]) },
+  feather: { board: 'adafruit_feather_nrf52840/nrf52840/uf2', name: 'Adafruit Feather nRF52840', pins: conn('feather_header', 'A0 A1 A2 A3 A4 A5 D5 D6 D9 D10 D11 D12 D13 SCK MOSI MISO RX TX', [0, 1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19, 20, 6, 7, 8, 9, 10]) },
+  itsybitsy: { board: 'adafruit_itsybitsy', name: 'Adafruit ItsyBitsy nRF52840', pins: gpio('A0:0.04 A1:0.30 A2:0.28 A3:0.31 A4:0.02 A5:0.03 D5:0.27 D7:1.08 D9:0.07 D10:0.05 D11:0.26 D12:0.11 D13:0.12 SCK:0.13 MOSI:0.15 MISO:0.20 RX:0.25 TX:0.24 D2:1.02') },
+  nice_nano: { board: 'nice_nano//zmk', name: 'nice!nano v2', pins: conn('pro_micro', 'D21/A3 D20/A2 D19/A1 D18/A0 D15 D14 D16 D10 D9 D8 D7 D6 D5 D4 D0 D1 D2 D3', [21, 20, 19, 18, 15, 14, 16, 10, 9, 8, 7, 6, 5, 4, 0, 1, 2, 3]) },
+  xiao_ble: { board: 'xiao_ble//zmk', name: 'Seeed Studio XIAO nRF52840', pins: conn('xiao_d', 'D0 D1 D2 D3 D6 D7 D8 D9 D10 D4 D5', [0, 1, 2, 3, 6, 7, 8, 9, 10, 4, 5]) },
 };
 /** Which ZMK controller is placed in the design, defaulting to the Feather nRF52840. */
 export const zmkBoardOf = (names: string[]): keyof typeof ZMK_BOARDS =>
@@ -66,6 +70,7 @@ export function zmkShield(keys: Key[], legends: [string[], string[]] = [[], []],
     return /^[a-z]$/i.test(t) ? `&kp ${t.toUpperCase()}` : /^\d$/.test(t) ? `&kp N${t}` : CODES[t] ? `&kp ${CODES[t]}` : '&none';
   };
   const dir = 'boards/shields/shellsmith/';
+  const only = on === 'xiao_ble' ? '\nPinned for the Seeed XIAO nRF52840 (XIAO BLE) only. The SAMD21, RP2040 and ESP32-C3 / S3 XIAOs share its outline but not its pins or its ZMK board.' : '';
   const keymap = `#include <behaviors.dtsi>
 #include <dt-bindings/zmk/keys.h>
 #include <dt-bindings/zmk/bt.h>
@@ -85,7 +90,7 @@ ${lines.map(l => '                ' + l.map(bind).join(' ')).join('\n')}
   if (one) return [
     { name: 'README.txt', text: `shellsmith ZMK shield: ${keys.length} keys on one ${name}.
 
-NOT COMPILED. These files follow ZMK's own Reviung41 single-piece shield and the pin map of the ${name}, but no build has been run on them.
+NOT COMPILED. These files follow ZMK's own Reviung41 single-piece shield and the pin map of the ${name}, but no build has been run on them.${only}
 Copy the boards folder and build.yaml into your zmk-config repository and let its GitHub build tell you what it thinks.
 
 Wiring, by the labels printed on the board:
@@ -128,7 +133,7 @@ ${lines.map(l => '            ' + l.map(k => `RC(${k.row},${k.col})`).join(' '))
   return [
     { name: 'README.txt', text: `shellsmith ZMK shield: ${count(keys, left)} on a pair of ${name}s.
 
-NOT COMPILED. These files follow ZMK's own Corne shield and the pin map of the ${name}, but no build has been run on them.
+NOT COMPILED. These files follow ZMK's own Corne shield and the pin map of the ${name}, but no build has been run on them.${only}
 Copy the boards folder and build.yaml into your zmk-config repository and let its GitHub build tell you what it thinks.
 
 Wiring, the same on both halves, by the labels printed on the board:

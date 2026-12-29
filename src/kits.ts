@@ -43,7 +43,7 @@ const KB_KITS: Record<string, Kit> = {
   },
   'Wireless, thumb-sized (Seeed XIAO BLE, 500 mAh)': {
     parts: [['Seeed XIAO (SAMD21, RP2040, nRF52840, ESP32-C3 / S3 outline)', -3, 'mcu'], ['1578 500mAh battery', 0], ['805 slide switch', -8]],
-    note: `The XIAO nRF52840 charges its battery over USB-C from the BAT+ / BAT- pads on its back (wire BAT+ through the slide switch). It has 11 pins (D0 to D10), enough for splits up to 11 wires a half (6x4 or 6x5); the zip carries a ZMK shield pinned for xiao_ble. ${SPLIT}`,
+    note: `The XIAO nRF52840 charges its battery over USB-C from the BAT+ / BAT- pads on its back (wire BAT+ through the slide switch). It has 11 pins (D0 to D10), enough for splits up to 11 wires a half (6x4 or 6x5); the zip carries a ZMK shield pinned for the XIAO nRF52840 only (the SAMD21, RP2040 and ESP32 XIAOs share the outline, not the pins). ${SPLIT}`,
   },
   'Wireless, separate charger (ItsyBitsy nRF52840 + USB-C charger, 500 mAh)': {
     parts: [['4481 ItsyBitsy nRF52840', undefined, 'mcu'], ['4410 Micro Lipo USBC'], ['1578 500mAh battery', 0], ['805 slide switch', -8]],
