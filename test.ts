@@ -3134,21 +3134,36 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(wants('JS202011JCQN', edged.clone()).bare, true);
   // split & new bare WANTS entries drop the edge overhang socket while keeping real audio/display/wing/connector boards non-bare
   for (const [n, port] of [
-    ['MLX90614-TemperatureIR', undefined], ['Choc_Stem_Choc_Size_Normal', undefined], ['ESE-24MV1', undefined], ['2831 Photo Transistor Light Sensor', undefined],
+    ['MLX90614-TemperatureIR', undefined], ['Choc_Stem_Choc_Size_Normal', undefined], ['2831 Photo Transistor Light Sensor', undefined],
     ['Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', -4], ['3923 Mini Oval Speaker', -4], ['Display 7Segment: DA04-11CGKWA', -1], ['OLED-128x32', -1],
     ['Relay THT: Relay_DPDT_FRT5', undefined], ['Relay_10.0x6.5mm_SMD', undefined], ['AGQ200', undefined],
     ['Converter DCDC: Converter_DCDC_RECOM_R-78E-0.5_THT', undefined], ['Fuse: Fuseholder_Blade_Mini_Keystone_3568', undefined], ['Fuse_3522-2', undefined],
-    ['NEO-F9P', undefined], ['SW_Wurth_WS-DISV_416131160804', undefined], ['LED_PTH_5mm_Red', undefined], ['ATtiny85', undefined], ['ROB-12100', undefined],
+    ['NEO-F9P', undefined], ['SW_Wurth_WS-DISV_416131160804', undefined], ['DS04-254-2-04BK-SMT', undefined], ['ROT_EC11E', undefined],
+    ['LED_PTH_5mm_Red', undefined], ['ATtiny85', undefined], ['ROB-12100', undefined],
   ] as const) {
     const w = wants(n, edged.clone());
     assert.equal(w.port, port, `${n} port`);
     assert.equal(bitsOf(edged, es, w.port ?? 0, !!w.bare).bits.filter(b => b.kind === 'socket').length, 0, `${n} still got an edge socket`);
     assert.equal(w.bare, true, `${n} must be bare`);
   }
+  // toggle / actuator switches excluded from bare keep their 8c56745 lever-end wall opening
+  const totv = mergeGeometries([
+    new THREE.BoxGeometry(12.7, 9.3, 6.6),
+    new THREE.BoxGeometry(0.8, 6.1, 1.2).translate(-4.7, 7.7, 0),
+    new THREE.BoxGeometry(0.8, 6.1, 1.2).translate(0, 7.7, 0),
+    new THREE.BoxGeometry(0.8, 6.1, 1.2).translate(4.7, 7.7, 0),
+    new THREE.BoxGeometry(6, 19.7, 6).translate(0, -14.5, 0),
+  ]);
+  totv.center().computeBoundingBox();
+  const wTotv = wants('SW_Wurth_WS-TOTV_472123010111', totv.clone());
+  assert.deepEqual(bitsOf(totv, [], wTotv.port ?? 0, !!wTotv.bare).bits.filter(b => b.kind === 'socket').map(b => b.wall), [-3], 'SW_Wurth_WS-TOTV_472123010111 must keep its single lever-end (-3) wall opening');
   for (const [n, port] of [
     ['3346 Adafruit Speaker Bonnet for Pi Rev D', -4], ['3885 STEMMA Speaker rev A', -4], ['Arduino Modulino Buzzer', -4],
     ['3502 Sharp Memory Display Breakout', -1], ['3191 Power Relay FeatherWing', undefined], ['relay board with screw terminals', undefined],
     ['fuse holder with a terminal', undefined], ['Screw_Terminal_3.5mm_2P_Black', undefined],
+    ['SW_Wurth_WS-TOTV_472123010111', undefined], ['SW_Wurth_WS-PBTV_465031172506', undefined], ['SW_Wurth_WS-MITV_463093370402', undefined],
+    ['SW_Wurth_WS-TATV_4301X61307X6', undefined], ['SW_Wurth_WS-TASV_430152130826', undefined], ['ESE-24MV1', undefined],
+    ['SW_XKB_DM1-16UP-1', undefined], ['Tact Switch SMD 6x6x9.5mm', undefined],
     ['HC-SR04', undefined], ['endstop-v1-2-makerbot', undefined],
   ] as const) {
     const w = wants(n, edged.clone());

@@ -27,8 +27,8 @@ const WANTS: [RegExp, Spot][] = [
   [/^converter dcdc:|^cre1s$/i, { bare: true }],                                                                  // bare DC-DC converter bricks
   [/^fuse:|^fuse_\d/i, { bare: true }],                                                                           // bare fuses and fuseholders (KiCad Fuse:, SparkFun Fuse_<dim>)
   [/^(?:lily|neo|nina)-|^sam_ap\d/i, { bare: true }],                                                             // bare u-blox SMD RF / GNSS modules
-  [/^sw_wurth_/i, { bare: true }],                                                                                // bare Würth Elektronik switches
-  [/^ds04-254|^tact[_ -]?sw|^silde_switch_smd$|^sw_(?:06_smd|esp3020|kailh_|mx6c-|push_|skhllc|ssss|xkb_)|^push_smd_|^navigation_smd_|^rot_ec11e$|^ese-24mv1$|^cmi-1275c|^microswitch-|^interuptor conmutador|^endstopsmall$/i, { bare: true }],  // bare tactile, DIP, detector, rotary and micro switches
+  [/^sw_wurth_(?!ws-(?:totv|pb|mitv|sl|tat[uv]|rotu|tasv_430152(?:07|08|09|13)))/i, { bare: true }],              // bare Würth switches whose 8c56745 sockets are body/leads only (actuators on +z or internal DIPs); actuator-opening families stay non-bare
+  [/^ds04-254|^tact switch smd (?:4\.|6x6mm$)|^tact_switch_12mm$|^silde_switch_smd$|^sw_(?:06_smd|kailh_|mx6c-|ssss)|^navigation_smd_|^rot_ec11e$|^cmi-1275c|^microswitch-/i, { bare: true }],  // bare DIP / top-actuated / non-actuator-socket switches; switches whose only actuator opening was a wall socket stay non-bare
   [/^led_pth_|^cbi_led_|^led-5mm$|^rgb-led-5mm$|light_pipe|^t1_34$/i, { bare: true }],                            // bare THT LEDs and light pipes
   [/^(?:atmega328_optiboot|attiny85$|dip-|smdip-|to-220|to-263|mosfet-|q5-dd_)/i, { bare: true }],                // bare ICs, transistors and semiconductor packages
   [/^(?:mlx90614|2831 photo transistor|component_ir$|dht22 \/ am2302|pmw3360$)/i, { bare: true }],               // bare IR, photo, humidity and optical sensors
