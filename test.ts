@@ -3510,4 +3510,38 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(maxBandDeg > 0 && maxBandDeg < 7, `lily58 organic +12 slope band dihedral ${maxBandDeg.toFixed(1)} deg (need < 7 deg)`);
   release(from);
   console.log('ok  organic 1.5 mm local bump grid halves raised-display slope band dihedral without T-junction cracks'); }
+// capRimCuts hulls stay clipped to per-key vertical cap columns so adjacent curved-row keys cannot bridge over a raised OLED roof (oc_41)
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const parts: Part[] = [
+    { id: 1, name: '4600 QT Py', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -9.3, 10.9, -3.15, 3.15), ...cubeP(-4.5, 4.5, -10.9, -9.3, -0.6, 3.15)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 23.86773119705751, 162.50827656159007, -6.55, 1] },
+    { id: 2, name: '931 OLED 128x32 I2C', port: -1, points: new Float32Array(cubeP(-17, 17, -10.3, 10.3, -1.3, 1.3)), glass: new Float32Array([-13, -5, 13, -5, 13, 5, -13, -5, 13, 5, -13, 5]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 66.29925332515975, 158.00827656159007, 9.7, 1] },
+  ];
+  const rayTopZ = (pos: Float32Array, idx: Uint32Array, x: number, y: number) => {
+    let best = -Infinity;
+    for (let t = 0; t < idx.length; t += 3) {
+      const ia = idx[t] * 3, ib = idx[t + 1] * 3, ic = idx[t + 2] * 3;
+      const ax = pos[ia], ay = pos[ia + 1], az = pos[ia + 2], bx = pos[ib], by = pos[ib + 1], bz = pos[ib + 2], cx = pos[ic], cy = pos[ic + 1], cz = pos[ic + 2];
+      if (x < Math.min(ax, bx, cx) - 1e-6 || x > Math.max(ax, bx, cx) + 1e-6 || y < Math.min(ay, by, cy) - 1e-6 || y > Math.max(ay, by, cy) + 1e-6) continue;
+      const d00 = bx - ax, d01 = cx - ax, d10 = by - ay, d11 = cy - ay, det = d00 * d11 - d01 * d10;
+      if (Math.abs(det) < 1e-12) continue;
+      const u = ((x - ax) * d11 - d01 * (y - ay)) / det, v = (d00 * (y - ay) - (x - ax) * d10) / det;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) {
+        const z = az + u * (bz - az) + v * (cz - az), e1z = bz - az, e2z = cz - az;
+        const nx = d10 * e2z - e1z * d11, ny = e1z * d01 - d00 * e2z, nl = Math.hypot(nx, ny, det);
+        if (nl > 1e-12 && det / nl > 0.01 && z > best) best = z;
+      }
+    }
+    return best > -Infinity ? best : null;
+  };
+  const p: Params = { ...DEFAULTS, sw: 'mx', preset: 'ergodox_ez/base', finish: 'organic', soft: 11, tent: 12, bowl: -6, dish: 4, plate: 2.4, wall: 3, floor: 2.4, lip: 2.5, cradle: 0, screws: 0, clips: 0, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const r = build(m, p, parts), roofNeed = Math.max(1.6, Math.min(p.wall, p.plate));
+  const [qx, qy] = [81.5, 151.2];
+  const gm = openings(m, [parts[1]], p).grown[0].transform(r.plate as never).getMesh();
+  const gz = rayTopZ(gm.vertProperties, gm.triVerts, qx, qy);
+  const bz = rayTopZ(r.body.pos, r.body.idx, qx, qy);
+  const skin = bz !== null && gz !== null ? bz - gz : -Infinity;
+  assert.ok(skin >= roofNeed, `ergodox_ez organic oc_41 skin over OLED at (${qx}, ${qy}) is ${skin.toFixed(2)} mm (< roofNeed ${roofNeed} mm)`);
+  release(from);
+  console.log(`ok  capRimCuts clip preserves raised-OLED roof skin on ergodox_ez organic (${skin.toFixed(2)} mm >= ${roofNeed} mm)`); }
 console.log('all checks passed');
