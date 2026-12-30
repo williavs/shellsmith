@@ -1443,17 +1443,17 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
 
   // the key plate stays whole: an opening out of a part's top that would go through the plate under a key or blank tile is not cut, and a part
   // sitting in that plate or in the keycap travel volume above it is said (the strip round the keys that carries the wall is fair game: lights live there)
-  const keyPlate = W(Manifold.union(tiles.map(k => box(k, cap(k), -TOP, 0)))), capBoxes = keys.map(k => box(k, cap(k, 1), 0.01, 40));
+  const keyPlate = W(Manifold.union(tiles.map(k => box(k, cap(k), -TOP, 0))));
   const keyWarned = new Set<Part>(), opening = parts.filter(q => q.port), plateSafe = ports.filter((port, i) => {
     const through = faceUp(opening[i].port) && W(port).intersect(keyPlate).volume() > 0.5;
     if (through) { keyWarned.add(opening[i]); warn.push(`${opening[i].name}: its opening would go through the key plate, so it is not cut. Move it clear of the keys.`); }
     return !through;
   });
-  let capTravel: Manifold | undefined;
+  const capCheck: number[] = [];   // parts with no key warning yet: checked against the keycap travel at the end, so no solid is made before the body's
   parts.forEach((q, i) => {
     if (keyWarned.has(q)) return;
     if (grownW[i].intersect(keyPlate).volume() > 1) warn.push(`${label(q.name)} sits in the key plate: move it clear of the keys.`);
-    else if (grownW[i].intersect(capTravel ??= W(Manifold.union(capBoxes))).volume() > 1) warn.push(`${label(q.name)} sits under the keycaps: move it clear of the keys.`);
+    else capCheck.push(i);
   });
   // soft: clip horizontal port tunnels at first exit from outerW, then smoothly raise topAt over any covered part or port tunnel
   // that would leave < max(1.6, min(wall, TOP)) of deck above it (smooth Gaussian rise, no boxy step)
@@ -2806,11 +2806,11 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const capRimBacks = capRimHits.map(h => Manifold.hull([h, h.translate([0, 0, -TOP - 1.5])]).intersect(softOuterRef!).subtract(W(bodies)));
   const cut = Manifold.union([walls, ...capRimBacks, ...fixings.map(f => f.boss)]).subtract(Manifold.union([
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
-    W(Manifold.union(keys.flatMap((k, ki) => [
+    W(Manifold.union(keys.flatMap(k => [
       box(k, [sw.hole, sw.hole], soft ? -TOP - sw.below : -TOP - 1, 1),
       box(k, soft && p.sw !== 'mx' ? [sw.hole + 1.4, sw.hole + 1.4] : [sw.hole + 2, sw.hole + 2], -TOP - sw.below, -sw.lip),   // the hole, and the pocket under the lip the clips catch
       ...stabs(k).flatMap(x => [stab(k, x, 0, -TOP - 1, 1), stab(k, x, 2, -TOP - sw.below, -sw.lip)]),          // a stabilizer's hole and pocket, the same way
-      capBoxes[ki],                                                                              // nothing stands where the cap travels
+      box(k, cap(k, 1), 0.01, 40),                                                               // nothing stands where the cap travels
     ]))),
     ...capCols.map(c => { const ck = clipKeepFor(c.boundingBox()); return ck.isEmpty() || c.intersect(ck).isEmpty() ? c : c.subtract(ck); }), ...capRimCuts,
     ...cutGrown, ...nutBulkheads.map(nb => nb.cut), ...covers.map(c => c.room), ...(soft ? [...softPorts.map(sp => sp.cut), ...portSillCuts] : plateSafe.map(W)), ...(soft ? softSlots.map(s => s.cut) : noses.map(k => k.plan.extrude(k.top))), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
@@ -3100,6 +3100,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (soft) { const bl = bottom.decompose().sort((a, b) => b.volume() - a.volume()); if (bl.length > 1 && bl.slice(1).every(l => Math.abs(l.volume()) < 1e-2)) bottom = bl[0]; }
   const bb = body.boundingBox();
   // (no simplify() here: on this mesh manifold 3.5.5's simplify moved faces and lost 270 mm3 of a Microdox case)
+  if (capCheck.length) {
+    const capTravel = W(Manifold.union(keys.map(k => box(k, cap(k, 1), 0.01, 40))));
+    for (const i of capCheck) if (grownW[i].intersect(capTravel).volume() > 1) warn.push(`${label(parts[i].name)} sits under the keycaps: move it clear of the keys.`);
+  }
   return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body), bottom: mesh(bottom), plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
     ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
 }
