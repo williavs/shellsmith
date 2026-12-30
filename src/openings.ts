@@ -10,6 +10,10 @@ export type Opening = { part: Part; solid: Manifold; code?: number; bit?: Bit; u
 export const CLEAR = 0.4, BIG = 400, SKIN = 1.2;      // air round a part; a far distance; the wall left between a panel-mount part's shoulder and its nut
 /** Openings over a display: a window; a window with a recess round it for a 1 mm clear pane; a window with a 45 degree bevel (the enclosure dresses the last two). */
 export const WINDOWS = [-1, -9, -10];
+/** Wall-port codes: end A (-2), end B (-3), side A (-7), side B (-8). */
+export const WALL_PORTS = [-2, -3, -7, -8];
+/** For a part that opens through a wall: its bounding box, whether that face is along its own x, and toward + or -. */
+export const facing = (q: Part, code = q.port!) => { const b = q.hull!.boundingBox(); return { b, onX: (code > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), s: code === -2 || code === -7 ? 1 : -1 }; };
 /** Does this opening go out of the part's top face (so a part flipped face down opens through the bottom plate)? A hole, a window, a grill. */
 export const faceUp = (port = 0) => port > 0 || port <= -4 && port >= -6 || WINDOWS.includes(port);
 
@@ -45,9 +49,7 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       for (let i = -Math.ceil((max[0] - min[0]) / 2 / pitch) - 1; i * pitch <= (max[0] - min[0]) / 2; i++) cells.push(cell.translate([mid[0] + (i + (j & 1) / 2) * pitch, mid[1] + j * rise]));
     return CrossSection.union(CrossSection.compose(cells).intersect(win).decompose().filter(c => c.area() > 0.98 * cell.area()));   // whole cells only: no slivers on the outline
   };
-  /** For a part that opens through a wall: is that along its own x, and toward + or -. */
-  const facing = (q: Part, code = q.port!) => { const b = q.hull!.boundingBox(); return { b, onX: (code > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), s: code === -2 || code === -7 ? 1 : -1 }; };
-  const out = (q: Part) => [-2, -3, -7, -8].includes(q.port ?? 0);
+  const out = (q: Part) => WALL_PORTS.includes(q.port ?? 0);
   const wallSides = (q: Part) => [...new Set([...(out(q) ? [q.port!] : []), ...(q.bits ?? []).filter(b => b.on !== false && b.wall).map(b => b.wall!)])];
   /** The part less the last `by` mm of its open end, in the plate's frame, with its clearance: nothing if that is all of it. */
   const back = (q: Part, by: number, code = q.port!) => {

@@ -9,7 +9,7 @@ import { SCREWS, into, screw, screwSpots, spread, throughPcb, within } from './s
 import { rest } from './rest.ts';
 import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
-import { BIG, CLEAR, faceUp, openings, piecesOf } from './openings.ts';
+import { BIG, CLEAR, faceUp, facing, openings, piecesOf, WALL_PORTS } from './openings.ts';
 import { bounds, GAP, PILLAR } from './mount.ts';
 import { kept, mark, release } from './gc.ts';
 
@@ -32,64 +32,6 @@ export const SWITCHES: Record<'low' | 'mx' | 'choc', Switch> = {
 export const PCB = { thick: 1.6, under: 2 };
 // CHOSEN: 10 mm — every table-seated page default is under 8.4 mm except ferris/sweep organic (17.75) and draculad organic (14.88), which are real findings and should warn
 const DEEP = 10;
-const WALL_PORTS = [-2, -3, -7, -8];
-
-/** Exact built bore depth (mm) along ray M + t*U through closed outer solid meshes: same interval rule as step_a.ts, zero extra Manifold booleans. */
-function rayBore(meshes: { vertProperties: Float32Array; triVerts: Uint32Array; numProp: number }[], M: V3, U: V3) {
-  const rx = Math.abs(U[2]) < 0.9 ? 0 : 1, ry = 0, rz = Math.abs(U[2]) < 0.9 ? 1 : 0;
-  let vx = ry * U[2] - rz * U[1], vy = rz * U[0] - rx * U[2], vz = rx * U[1] - ry * U[0];
-  const vl = Math.hypot(vx, vy, vz) || 1;
-  vx /= vl; vy /= vl; vz /= vl;
-  const hx = U[1] * vz - U[2] * vy, hy = U[2] * vx - U[0] * vz, hz = U[0] * vy - U[1] * vx;
-  const baseV = M[0] * vx + M[1] * vy + M[2] * vz, baseH = M[0] * hx + M[1] * hy + M[2] * hz, baseU = M[0] * U[0] + M[1] * U[1] + M[2] * U[2];
-  const jitters: [number, number][] = [[0, 0], [1e-4, 1.3e-4], [-1.7e-4, 1.1e-4], [2.3e-4, -1.9e-4]];
-  const ivs: [number, number][] = [];
-  for (const g of meshes) {
-    const vp = g.vertProperties, tv = g.triVerts, np = g.numProp;
-    for (const [ev, eh] of jitters) {
-      const mV = baseV + ev, mH = baseH + eh, hits: number[] = [];
-      let bad = false;
-      for (let t = 0; t < tv.length; t += 3) {
-        const i0 = tv[t] * np, i1 = tv[t + 1] * np, i2 = tv[t + 2] * np;
-        const a0 = vp[i0] * vx + vp[i0 + 1] * vy + vp[i0 + 2] * vz - mV;
-        const a1 = vp[i1] * vx + vp[i1 + 1] * vy + vp[i1 + 2] * vz - mV;
-        const a2 = vp[i2] * vx + vp[i2 + 1] * vy + vp[i2 + 2] * vz - mV;
-        if (a0 > 0 && a1 > 0 && a2 > 0 || a0 < 0 && a1 < 0 && a2 < 0) continue;
-        const b0 = vp[i0] * hx + vp[i0 + 1] * hy + vp[i0 + 2] * hz - mH;
-        const b1 = vp[i1] * hx + vp[i1 + 1] * hy + vp[i1 + 2] * hz - mH;
-        const b2 = vp[i2] * hx + vp[i2 + 1] * hy + vp[i2 + 2] * hz - mH;
-        if (b0 > 0 && b1 > 0 && b2 > 0 || b0 < 0 && b1 < 0 && b2 < 0) continue;
-        const e0 = a1 * b2 - a2 * b1, e1 = a2 * b0 - a0 * b2, e2 = a0 * b1 - a1 * b0, det = e0 + e1 + e2;
-        if (Math.abs(det) < 1e-12) {
-          if (Math.abs(e0) < 1e-7 && Math.abs(e1) < 1e-7 && Math.abs(e2) < 1e-7) { bad = true; break; }
-          continue;
-        }
-        if (det > 0 ? (e0 < 0 || e1 < 0 || e2 < 0) : (e0 > 0 || e1 > 0 || e2 > 0)) continue;
-        if (e0 === 0 || e1 === 0 || e2 === 0) { bad = true; break; }
-        const u0 = vp[i0] * U[0] + vp[i0 + 1] * U[1] + vp[i0 + 2] * U[2] - baseU;
-        const u1 = vp[i1] * U[0] + vp[i1 + 1] * U[1] + vp[i1 + 2] * U[2] - baseU;
-        const u2 = vp[i2] * U[0] + vp[i2 + 1] * U[1] + vp[i2 + 2] * U[2] - baseU;
-        hits.push((e0 * u0 + e1 * u1 + e2 * u2) / det);
-      }
-      if (!bad && (hits.length & 1) === 0) {
-        hits.sort((a, b) => a - b);
-        for (let k = 0; k < hits.length; k += 2) ivs.push([hits[k], hits[k + 1]]);
-        break;
-      }
-    }
-  }
-  if (!ivs.length) return -99;
-  ivs.sort((a, b) => a[0] - b[0]);
-  const merged: [number, number][] = [[ivs[0][0], ivs[0][1]]];
-  for (let i = 1; i < ivs.length; i++) {
-    const prev = merged[merged.length - 1], cur = ivs[i];
-    if (cur[0] <= prev[1] + 1e-4) { if (cur[1] > prev[1]) prev[1] = cur[1]; }
-    else merged.push([cur[0], cur[1]]);
-  }
-  let chosen = merged.find(iv => iv[0] <= 0.05 && iv[1] >= -0.05);
-  if (!chosen) { const behind = merged.filter(iv => iv[1] <= 0.05); chosen = behind.length ? behind[behind.length - 1] : merged[0]; }
-  return chosen[1];
-}
 
 /** A part's name as people read it: no shop number in front ("5666 Iot Button NeoPixel BFF" is "Iot Button NeoPixel BFF"), a capital first. The name itself stays the key (kits, links, the BOM's product link) */
 export const label = (name: string) => { const s = name.replace(/^\d{3,5}[-\s]+/, ''); return s[0].toUpperCase() + s.slice(1); };
@@ -3283,33 +3225,42 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const capTravel = W(Manifold.union(keys.map(k => box(k, cap(k, 1), 0.01, 40))));
     for (const i of capCheck) if (W(hulls[i]).intersect(capTravel).volume() > 1) warn.push(`${label(parts[i].name)} sits under the keycaps: move it clear of the keys.`);
   }
-  // buried-part warning (keyboards only, wall ports only): built bore through the outer wall > DEEP mm (run after body/bottom are final so no lazy mesh order changes)
+  const bodyMesh = mesh(body), bottomMesh = mesh(bottom);
+  // buried-part warning (keyboards only, wall ports only): built bore through the outer wall > DEEP mm (after body/bottom are meshed so lazy CSG order never shifts)
   const wallCheck = parts.filter(q => WALL_PORTS.includes(q.port ?? 0));
   if (wallCheck.length) {
-    const outerMeshes = (soft ? [nutClip ?? softOuterRef!] : [plainUnder!, underTop, ...covers.map(c => c.shell)]).map(s => s.getMesh());
+    const outer = soft ? [nutClip ?? softOuterRef!] : [plainUnder!, underTop, ...covers.map(c => c.shell)];
     for (const q of wallCheck) {
-      const b = q.hull!.boundingBox(), onX = (q.port! > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), sgn = q.port === -2 || q.port === -7 ? 1 : -1;
-      const a = onX ? 0 : 1, c = 1 - a, end = sgn > 0 ? b.max[a] : b.min[a];
+      const { b, onX, s: sgn } = facing(q), a = onX ? 0 : 1, c = 1 - a, end = sgn > 0 ? b.max[a] : b.min[a];
       let cLo = Infinity, cHi = -Infinity, zLo = Infinity, zHi = -Infinity;
       if (q.port === -2 || q.port === -3) {
-        for (let k = 0; k + 2 < q.points.length; k += 3) {
-          if (Math.abs(q.points[k + a] - end) <= 0.5) {
-            const cv = q.points[k + c], zv = q.points[k + 2];
-            if (cv < cLo) cLo = cv; if (cv > cHi) cHi = cv;
-            if (zv < zLo) zLo = zv; if (zv > zHi) zHi = zv;
-          }
+        for (let k = 0; k + 2 < q.points.length; k += 3) if (Math.abs(q.points[k + a] - end) <= 0.5) {
+          const cv = q.points[k + c], zv = q.points[k + 2];
+          if (cv < cLo) cLo = cv; if (cv > cHi) cHi = cv;
+          if (zv < zLo) zLo = zv; if (zv > zHi) zHi = zv;
         }
       }
-      const mc = Number.isFinite(cLo) ? (cLo + cHi) / 2 : (b.min[c] + b.max[c]) / 2;
-      const mz = Number.isFinite(zLo) ? (zLo + zHi) / 2 : (b.min[2] + b.max[2]) / 2;
-      const T = mul(plate, q.matrix), M = pt(T, onX ? end : mc, onX ? mc : end, mz);
-      const ux = onX ? sgn * T[0] : sgn * T[4], uy = onX ? sgn * T[1] : sgn * T[5], uz = onX ? sgn * T[2] : sgn * T[6];
-      const ul = Math.hypot(ux, uy, uz) || 1;
-      const bore = rayBore(outerMeshes, M, [ux / ul, uy / ul, uz / ul]);
-      if (bore > DEEP) warn.push(`${label(q.name)} sits ${Math.round(bore)} mm inside the case: move it closer to a wall.`);
+      const mc = Number.isFinite(cLo) ? (cLo + cHi) / 2 : (b.min[c] + b.max[c]) / 2, mz = Number.isFinite(zLo) ? (zLo + zHi) / 2 : (b.min[2] + b.max[2]) / 2;
+      const T = mul(plate, q.matrix), M = pt(T, onX ? end : mc, onX ? mc : end, mz), o = onX ? 0 : 4;
+      const ux = sgn * T[o], uy = sgn * T[o + 1], uz = sgn * T[o + 2], ul = Math.hypot(ux, uy, uz) || 1;
+      const U: V3 = [ux / ul, uy / ul, uz / ul], p0: V3 = [M[0] - BIG * U[0], M[1] - BIG * U[1], M[2] - BIG * U[2]], p1: V3 = [M[0] + BIG * U[0], M[1] + BIG * U[1], M[2] + BIG * U[2]];
+      const ivs: [number, number][] = [];
+      for (const s of outer) {
+        const hits = s.rayCast(p0, p1);
+        for (let k = 0; k + 1 < hits.length; k += 2) ivs.push([(hits[k].distance * 2 - 1) * BIG, (hits[k + 1].distance * 2 - 1) * BIG]);
+      }
+      if (!ivs.length) continue;
+      ivs.sort((u, v) => u[0] - v[0]);
+      const merged: [number, number][] = [ivs[0]];
+      for (let i = 1; i < ivs.length; i++) {
+        const prev = merged[merged.length - 1], cur = ivs[i];
+        if (cur[0] <= prev[1] + 1e-4) prev[1] = Math.max(prev[1], cur[1]); else merged.push(cur);
+      }
+      const chosen = merged.find(iv => iv[0] <= 0.05 && iv[1] >= -0.05) ?? merged.filter(iv => iv[1] <= 0.05).at(-1) ?? merged[0];
+      if (chosen[1] > DEEP) warn.push(`${label(q.name)} sits ${Math.round(chosen[1])} mm inside the case: move it closer to a wall.`);
     }
   }
-  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body), bottom: mesh(bottom), plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
+  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: bodyMesh, bottom: bottomMesh, plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
     ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
 }
 

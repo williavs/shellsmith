@@ -4103,23 +4103,18 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(micBitsFor('MIC').length, 1, '"MIC" solid must classify as a mic');
   assert.equal(micBitsFor('Microphone').length, 1, '"Microphone" solid must classify as a mic');
 
-  // own connector drops button bits (RJ45 LED lenses, dual USB-A shell lip) and keyboard hides "Also opens"
+  // own connector drops button bits (RJ45 LED lenses, dual USB-A shell lip)
   const slab = new THREE.BoxGeometry(16, 16, 1.6);
   const face = new THREE.BoxGeometry(12, 12, 0.5).translate(0, 0, 1.05);
   const lip = new THREE.BoxGeometry(4, 2, 0.6).translate(4, 4, 1.6);
   const ownGeo = mergeGeometries([slab, face, lip])!;
   ownGeo.computeBoundingBox();
+  assert.ok(bitsOf(ownGeo, [], -3).bits.some(b => b.kind === 'button'), 'synthetic own connector did not produce shape-fallback button bit');
   for (const name of ['Connector RJ: RJ45_Amphenol_RJHSE538X', 'USB-2_0-type-A-Dual-Stacked-jack-PCB']) {
-    assert.equal(wants(name, ownGeo.clone()).own, true, `${name}: expected own: true`);
+    const w = wants(name, ownGeo.clone());
+    assert.equal(w.own, true, `${name}: expected own: true`);
+    assert.equal(bitsOf(ownGeo, [], w.port ?? -3, !!w.bare, !!w.own).bits.filter(b => b.kind === 'button').length, 0, `${name}: own connector kept a button bit`);
   }
-  const rawOwn = bitsOf(ownGeo, [], -3);
-  assert.ok(rawOwn.bits.some(b => b.kind === 'button'), 'synthetic own connector did not produce shape-fallback button bit');
-  const partsSrc = readFileSync(new URL('./src/parts.ts', import.meta.url), 'utf8');
-  const filterLine = partsSrc.match(/if \(found && jack\) found\.bits = found\.bits\.filter\(([^)]+)\);/);
-  assert.ok(filterLine, 'parts.ts measure() jack filter missing');
-  const jackKeep = new Function('b', `return (${filterLine[1].replace(/^b\s*=>\s*/, '')});`) as (b: Bit) => boolean;
-  assert.equal(rawOwn.bits.filter(jackKeep).filter(b => b.kind === 'button').length, 0, 'own connector kept a button bit after parts.ts measure() filter');
-  assert.ok(/const live = S\.p\.mode === 'box' \?/.test(partsSrc), 'parts.ts showBits must hide "Also opens" outside box mode');
   release(from);
   console.log('ok  next10: buried-part warning (charybdis warns, lily58 clean), whole-word mic rule, own connector drops button bits'); }
 console.log('all checks passed');

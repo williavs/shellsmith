@@ -271,7 +271,7 @@ function hull2D(pts: [number, number][]): number[] {
 }
 /** A part's extra openings beyond its main `port`, and its display glass when one is identified: by solid name first, else by shape
  *  (islands higher than the screen for buttons, overhanging blocks at the four board edges for sockets). Called after wants() has turned `geo`. */
-export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, bare = false): { bits: Bit[]; glass?: Float32Array } {
+export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, bare = false, own = false): { bits: Bit[]; glass?: Float32Array } {
   geo.computeBoundingBox();
   const p = geo.attributes.position as THREE.BufferAttribute, pa = p.array, idx = geo.index, ia = idx?.array, b = geo.boundingBox!;
   const partDx = b.max.x - b.min.x, partDy = b.max.y - b.min.y, longX = partDx > partDy;
@@ -511,7 +511,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     }
   }
 
-  return { bits: bits.filter(bit => !(bit.wall && bit.wall === port)), glass };
+  return { bits: bits.filter(bit => !(bit.wall && bit.wall === port) && !(own && (bit.kind === 'socket' || bit.kind === 'button'))), glass };
 }
 /** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
  *  everything from that end down to there spans (as shares, lower axis first). */
