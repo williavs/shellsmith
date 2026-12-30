@@ -1429,8 +1429,16 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       return ps.length ? [CrossSection.union(ps).offset(3, 'Round', 2, 24).offset(-3, 'Round', 2, 24)] : [];
     });
     const roofIn = roofM.offset(-0.1);
+    const topsIn = facet ? roofIn : (() => {
+      const c = CrossSection.union(tops.map(q => CrossSection.hull([q.map(([x, y]): [number, number] => [x, y])]))).offset(0.05, 'Miter', 10);
+      const keep = (c.toPolygons() as [number, number][][]).filter(r => {
+        const a2 = r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0);
+        return a2 > 0 || -a2 >= 2 * sw.hole * sw.hole;
+      });
+      return new CrossSection(keep, 'Positive').offset(-0.05, 'Miter', 10).offset(-0.1).intersect(roofIn);
+    })();
     const merged = (partsP.length > 1 ? CrossSection.union(partsP).offset(1.2, 'Round', 2, 16).offset(-1.2, 'Round', 2, 16) : partsP[0]).intersect(roofIn);
-    const rawP = merged.offset(-0.8, 'Round', 2, 16).offset(0.8, 'Round', 2, 16).add(CrossSection.union(kPolys).intersect(roofIn)).offset(facet ? 0 : 0.8, 'Round', 2, 16).intersect(roofIn);
+    const rawP = merged.offset(-0.8, 'Round', 2, 16).offset(0.8, 'Round', 2, 16).add(CrossSection.union(kPolys).intersect(roofIn)).offset(facet ? 0 : 0.8, 'Round', 2, 16).intersect(topsIn);
     // never let the pocket opening cut away the roof over a part that rises above the key plate (e.g. a tented negative-bowl controller)
     const highParts = parts.flatMap((q, i) => {
       if (q.stem !== undefined) return [];

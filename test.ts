@@ -25,7 +25,7 @@ import { stl } from './src/stl.ts';
 import { step as toStep } from './src/step.ts';
 import { bom, check as checkFile, csv, flat, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
-import { CLEAR, hullOf, openings } from './src/openings.ts';
+import { CLEAR, SKIN, hullOf, openings } from './src/openings.ts';
 import { CAP_PIN, FLANGE_AIR, RIM, capClear, holders } from './src/mount.ts';
 import { fit } from './src/fit.ts';
 import { clipSpots } from './src/clips.ts';
@@ -3358,4 +3358,30 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// styled pocket stays inside topsIn so it does not cut into the tilted-key overhang fringe and leave a paper-thin wall to the inner hollow
+{ const from = mark(), p = settle({ ...DEFAULTS, finish: 'organic', soft: 8, tent: 14, fit: 0.25 }), sw = SWITCHES[p.sw], r = build(m, p, []);
+  const k12 = r.keys.find(k => k.id === 12);
+  assert.ok(k12, 'fitted default missing key 12');
+  assert.ok(r.keys.every(k => stabsOf(k, p.sw).length === 0), 'fitted default takes no stabilizers');
+  const W = (s: typeof r.solid) => s.transform(r.plate as never);
+  const plugs = W(m.Manifold.union(r.keys.map(k =>
+    m.Manifold.cube([sw.hole + 0.04, sw.hole + 0.04, p.plate + 0.3], true).translate([0, 0, (-p.plate + 0.1) / 2]).transform(k.m as never),
+  )));
+  const polys = (r.solid.project().toPolygons() as [number, number][][]).filter(q => q.reduce((s, a, i) => s + a[0] * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * a[1], 0) > 0);
+  const fl = new m.CrossSection(polys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+  const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+  const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 10, bb.max[1] - bb.min[1] + 10, bb.max[2] - bb.min[2] + 10]).translate([bb.min[0] - 5, bb.min[1] - 5, bb.min[2] - 5]);
+  const air = env.subtract(S), cav = m.Manifold.union(air.decompose().filter(c => c.volume() > 1000 && c.boundingBox().min[0] > bb.min[0] - 4));
+  const outV = air.subtract(cav);
+  const k12At = new THREE.Vector3().applyMatrix4(new THREE.Matrix4().fromArray(k12.m)).applyMatrix4(new THREE.Matrix4().fromArray(r.plate));
+  const crop = m.Manifold.cube([36, 36, 32], true).translate([k12At.x, k12At.y, k12At.z]);
+  const cavK = cav.intersect(crop), outK = outV.intersect(crop), s2 = Math.SQRT1_2;
+  assert.ok(cavK.volume() > 0, 'cropped cavity at k12 must be non-empty');
+  const dirs: [number, number, number][] = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[s2,s2,0],[s2,-s2,0],[-s2,s2,0],[-s2,-s2,0],[s2,0,s2],[s2,0,-s2],[-s2,0,s2],[-s2,0,-s2],[0,s2,s2],[0,s2,-s2],[0,-s2,s2],[0,-s2,-s2]];
+  const hitAt = (d: number) => dirs.some(([dx, dy, dz]) => { const h = cavK.translate([dx * d, dy * d, dz * d]).intersect(outK); return h.volume() > 0.003 && h.decompose().some(c => c.volume() > 0.003 && c.boundingBox().max[2] >= 5); });
+  let wall = SKIN;
+  if (hitAt(SKIN)) { let lo = 0, hi = SKIN; for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; if (hitAt(mid)) hi = mid; else lo = mid; } wall = +hi.toFixed(2); }
+  assert.ok(Number.isFinite(wall) && wall >= SKIN, `fitted default organic soft=8 tent=14 fit=0.25 k12 corner wall ${wall} mm < SKIN (${SKIN} mm)`);
+  release(from);
+  console.log(`ok  styled pocket k12 corner wall >= ${SKIN} mm (${wall} mm)`); }
 console.log('all checks passed');
