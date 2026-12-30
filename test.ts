@@ -3226,6 +3226,45 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(openings(m, [{ id: 1, name: 'T1_34', points: ledGeo.attributes.position.array as Float32Array, port: wLed.port!, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5.0, 1] }], DEFAULTS).ports.length, 1);
   release(from);
   console.log('ok  actuator openings for ROT_EC11*, SW_Wurth_WS-ENTV_* and T1_34'); }
+// lone standalone connectors carry own: true so parts.ts measure() strips false named and shape-fallback socket bits
+{ const from = mark();
+  const body = new THREE.BoxGeometry(14, 9, 5);
+  const mouth = new THREE.BoxGeometry(3, 5, 4).translate(8.5, 0, 0);
+  const lug = new THREE.BoxGeometry(7, 2, 4).translate(0, 5.5, 0);
+  const connGeo = mergeGeometries([body, mouth, lug])!;
+  connGeo.center().computeBoundingBox();
+  const n0 = body.attributes.position.count, n1 = mouth.attributes.position.count, n2 = lug.attributes.position.count;
+  const connSolids: Solid[] = [{ name: 'Body', start: 0, count: n0 }, { name: 'Mouth', start: n0, count: n1 }, { name: 'USB', start: n0 + n1, count: n2 }];
+  for (const name of ['Connector BarrelJack: BarrelJack_Horizontal', '5412 Mag Connector (USB Connector)', '3-5mm-audio-jack']) {
+    const w = wants(name, connGeo.clone());
+    assert.equal(w.own, true, `${name}: expected own: true`);
+    assert.ok([-2, -3, -7, -8].includes(w.port!), `${name}: expected wall port, got ${w.port}`);
+  }
+  for (const name of ['usb-c-breakout', '5302 KB2040']) {
+    assert.equal(wants(name, connGeo.clone()).own, undefined, `${name}: must not get own: true`);
+  }
+  const partsSrc = readFileSync(new URL('./src/parts.ts', import.meta.url), 'utf8');
+  const mCalls = partsSrc.split('\n').filter(l => /\bmeasure\(/.test(l) && !/function measure\(/.test(l));
+  assert.ok(mCalls.length === 2 && mCalls.every(c => /\bown\b/.test(c)), `parts.ts measure() call sites do not wire own into jack: ${JSON.stringify(mCalls)}`);
+  const wOwn = wants('3-5mm-audio-jack', connGeo.clone());
+  const gb = connGeo.boundingBox!, sz = gb.getSize(new THREE.Vector3());
+  const ox = (wOwn.port! > -4) === (sz.x > sz.y), sg = wOwn.port === -2 || wOwn.port === -7 ? 1 : -1;
+  const fa = ox ? sg * Math.PI / 2 : sg > 0 ? 0 : Math.PI;
+  const mh = new THREE.Mesh(connGeo); mh.rotation.order = 'ZYX'; mh.rotation.set(0, 0, fa);
+  mh.position.set(0, -(Math.abs(Math.sin(fa)) > 0.5 ? sz.x : sz.y) / 2, 2 - gb.min.z); mh.updateMatrix();
+  for (const [tag, solids] of [['named-solid', connSolids], ['shape-fallback', []]] as [string, Solid[]][]) {
+    const raw = bitsOf(connGeo, solids, wOwn.port!, !!wOwn.bare);
+    assert.ok(raw.bits.some(b => b.kind === 'socket' && b.wall), `${tag}: synthetic connector did not reproduce extra socket bit`);
+    const kept = wOwn.own ? raw.bits.filter(b => b.kind !== 'socket') : raw.bits;
+    const part: Part = { id: 1, name: '3-5mm-audio-jack', points: connGeo.attributes.position.array as Float32Array, port: wOwn.port!, bits: kept.length ? kept : undefined, matrix: mh.matrix.toArray() };
+    const op = openings(m, [part], { grill: 2, wall: DEFAULTS.wall, soft: 0 });
+    assert.equal(op.opens.filter(o => !o.up).length, 1, `${tag}: expected exactly 1 wall opening, got ${op.opens.filter(o => !o.up).length}`);
+    const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', screws: 0 }, [part]);
+    assert.equal(r.solid.decompose().filter(c => c.volume() > 1e-2).length, 1, `${tag}: body is not 1 piece`);
+    assert.deepEqual(r.warn, [], `${tag}: unexpected warnings ${JSON.stringify(r.warn)}`);
+  }
+  release(from);
+  console.log('ok  lone connectors carry own: true and strip named + shape-fallback false socket bits'); }
 // soft-port hood routes the bottom lip round hoodKeepOut instead of notching it into a flat tab or breaking a closed run
 { const from = mark();
   const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
