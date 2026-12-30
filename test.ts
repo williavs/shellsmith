@@ -3209,6 +3209,14 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(outVol < 0.1, `seam outline clip: crkbd@t0 rim=3 has ${outVol.toFixed(2)} mm³ outside rim=4 plan silhouette`);
   const overBot = r.solid.project().subtract(fill2(r.base.project()).offset(p.fit, 'Round')).area();
   assert.ok(overBot < 0.05, `seam outline clip: crkbd@t0 rim=3 overhangs bottom plate by ${overBot.toFixed(2)} mm²`);
+  // Seam trim: seam must not reach below 1.2 mm under plate top (removing .trimByPlane(..., at - 1.2) adds 741.68 mm³ below z=-1.25 vs rim=4)
+  const belowSeam = r.solid.transform(inv(r.plate) as never).trimByPlane([0, 0, -1], 1.25).subtract(rRef.solid.transform(inv(rRef.plate) as never)).volume();
+  assert.ok(belowSeam < 0.1, `seam trim: crkbd@t0 rim=3 has ${belowSeam.toFixed(2)} mm³ below z=-1.25 vs rim=4`);
+  // Non-thinSeam bounds untouched (volumes recorded from 2eefaa6): rim=4 (level > TOP) moves +366.85 mm³ if thinSeam is forced true;
+  // crkbd@t14 rim=1 no parts (level <= TOP - 1.2) moves +0.215 mm³ if forced true (flat crkbd@t0 rim=1 has seam [-1.2,1] inside deck [-2,1], so forced thinSeam is 0.000 mm³ there)
+  assert.ok(Math.abs(rRef.solid.volume() - 33854.351606) < 1e-3, `rim=4 untouched: crkbd@t0 rim=4 volume ${rRef.solid.volume().toFixed(4)} != 2eefaa6 33854.3516`);
+  const rR1 = build(m, settle({ ...DEFAULTS, preset: 'crkbd/rev1', tent: 14, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 1, wall: 2.4 }), []);
+  assert.ok(Math.abs(rR1.solid.volume() - 47747.661548) < 1e-3, `rim=1 untouched: crkbd@t14 rim=1 volume ${rR1.solid.volume().toFixed(4)} != 2eefaa6 47747.6615`);
   // Join height >= 1.2 mm: flat crkbd@t0 (rim=3, rim=2.5 with KB2040 + TRS) and tented crkbd/rev1@t14 (rim=3, plate=3, wall=2.4, no parts:
   // every key lies in one plane and the notch/ear deck sits at plate top, so thinSeam is true). The sofle@t14 case that stood here before
   // passed with the seam switched off: plate-frame projection smeared its tilted walls over the deck into a 0.036 mm² wall/plate sliver
@@ -3252,8 +3260,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const from = mark();
   const p: Params = { ...DEFAULTS, preset: 'splitkb/kyria/rev3', sw: 'low', screw: 'm2', plate: 2, rim: 2, wall: 2, floor: 2, lip: 2, tent: 20, bowl: -20, screws: 7, insert: 1, clips: 0 };
   const r = build(m, p, []);
-  // Recorded from 2eefaa6: volume 70636.663211 mm3. With the gate taken out it is 70667.759. If a later change means to move a bowled plain board, record the new volume here
-  assert.ok(Math.abs(r.solid.volume() - 70636.663211) < 0.01, `level0 gate: bowled kyria volume ${r.solid.volume().toFixed(3)} != 2eefaa6 70636.663`);
+  // Recorded from 2eefaa6: volume 70636.663211 mm³. Removing the level0 gate moves it to 70667.758983 (+31.096 mm³); tolerance is ~1/10 of that movement (3 mm³)
+  assert.ok(Math.abs(r.solid.volume() - 70636.663211) < 3, `level0 gate: bowled kyria volume ${r.solid.volume().toFixed(3)} != 2eefaa6 70636.663 (±3)`);
   release(from);
   console.log('ok  level0 gate: a bowled board gets no seam (body volume as on 2eefaa6)'); }
 { // ring thinSeam branch: reverting (level > TOP || thinSeam) in ring cuts a 1.38 mm horizontal slit through the step wall on crkbd@t14 rim=3
