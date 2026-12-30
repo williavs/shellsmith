@@ -3226,4 +3226,136 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(openings(m, [{ id: 1, name: 'T1_34', points: ledGeo.attributes.position.array as Float32Array, port: wLed.port!, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5.0, 1] }], DEFAULTS).ports.length, 1);
   release(from);
   console.log('ok  actuator openings for ROT_EC11*, SW_Wurth_WS-ENTV_* and T1_34'); }
+// soft-port hood routes the bottom lip round hoodKeepOut instead of notching it into a flat tab or breaking a closed run
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const parts: Part[] = [
+    { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -0.9275, 73.9497, -6.4, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13.725, 82.1397, -14.4, 1] },
+    { id: 3, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 57.15, 105.2897, 9.1, 1] },
+  ];
+  const baseP: Params = { ...DEFAULTS, preset: 'lily58/rev1', finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const r0 = build(m, { ...baseP, screws: 0, cradle: 0, clips: 0 }, parts);
+  const lip0 = r0.base.trimByPlane([0, 0, 1], 0.1), lip0P = lip0.decompose();
+  assert.equal(lip0P.length, 1, `hood split unbroken organic lip into ${lip0P.length} pieces`);
+  assert.equal(lip0.slice(baseP.lip / 2).toPolygons().length, 2, `hood notched closed organic lip open (${lip0.slice(baseP.lip / 2).toPolygons().length} rings, want 2)`);
+  assert.equal(lip0.intersect(r0.solid).volume(), 0, 'organic lip overlaps body');
+  const r7 = build(m, { ...baseP, screws: 7, cradle: 0, clips: 0 }, parts);
+  const lip7 = r7.base.trimByPlane([0, 0, 1], 0.1), lip7P = lip7.decompose();
+  assert.equal(lip7P.length, 7, `hood notched organic lip into ${lip7P.length} runs (want 7)`);
+  for (const l of lip7P) assert.ok(l.volume() / (1.5 * (baseP.lip - 0.1)) >= 6, `short lip piece under hood: ${(l.volume() / (1.5 * (baseP.lip - 0.1))).toFixed(1)} mm`);
+  assert.equal(lip7.intersect(r7.solid).volume(), 0, 'organic 7-screw lip overlaps body');
+  const rFull = build(m, baseP, parts);
+  assert.deepEqual(rFull.warn, [], `organic raised-display warn: ${rFull.warn}`);
+  assert.equal(rFull.solid.decompose().length, 1, 'organic raised-display body split');
+  assert.equal(rFull.base.decompose().length, 1, 'organic raised-display base split');
+  assert.ok(rFull.base.intersect(rFull.solid).volume() < 1e-3, 'organic raised-display body/base overlap');
+  release(from);
+  console.log('ok  organic soft-port hood routes bottom lip round hoodKeepOut without notching or splitting runs'); }
+// soft outline ring uses 6 mm resampling whenever part bumps exist, eliminating 49-64 deg boundary-chord folds beside raised displays
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const mkParts = (): Part[] => [
+    { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -0.9275, 73.9497, -6.4, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13.725, 82.1397, -14.4, 1] },
+    { id: 3, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 57.15, 105.2897, 9.1, 1] },
+  ];
+  const topCreases = ({ pos: vp, idx: tv }: { pos: Float32Array; idx: Uint32Array }) => {
+    const nt = tv.length / 3, fnx = new Float64Array(nt), fny = new Float64Array(nt), fnz = new Float64Array(nt);
+    const edges = new Map<string, number[]>();
+    for (let t = 0; t < nt; t++) {
+      const ia = tv[3 * t], ib = tv[3 * t + 1], ic = tv[3 * t + 2], a = ia * 3, b = ib * 3, c = ic * 3;
+      const ux = vp[b] - vp[a], uy = vp[b + 1] - vp[a + 1], uz = vp[b + 2] - vp[a + 2];
+      const vx = vp[c] - vp[a], vy = vp[c + 1] - vp[a + 1], vz = vp[c + 2] - vp[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
+      if (l > 0) { fnx[t] = nx / l; fny[t] = ny / l; fnz[t] = nz / l; }
+      for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]]) {
+        const k = u < v ? `${u}_${v}` : `${v}_${u}`;
+        const arr = edges.get(k); if (arr) arr.push(t); else edges.set(k, [t]);
+      }
+    }
+    let c15 = 0, c30 = 0, maxDeg = 0;
+    for (const [k, tris] of edges) {
+      if (tris.length !== 2) continue;
+      const [t1, t2] = tris;
+      if (!(fnz[t1] > 0.3 && fnz[t2] > 0.3)) continue;
+      const [u, v] = k.split('_').map(Number);
+      const mx = (vp[u * 3] + vp[v * 3]) / 2, my = (vp[u * 3 + 1] + vp[v * 3 + 1]) / 2, mz = (vp[u * 3 + 2] + vp[v * 3 + 2]) / 2;
+      if (mz < 15 || my < 93 || (mx > 42 && mx < 73 && my > 91 && my < 120)) continue;
+      const deg = Math.acos(Math.max(-1, Math.min(1, fnx[t1] * fnx[t2] + fny[t1] * fny[t2] + fnz[t1] * fnz[t2]))) * 180 / Math.PI;
+      if (deg > maxDeg) maxDeg = deg;
+      if (deg >= 15) c15++;
+      if (deg >= 30) c30++;
+    }
+    return { c15, c30, maxDeg };
+  };
+  const baseP: Params = { ...DEFAULTS, preset: 'lily58/rev1', finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const cKit = topCreases(build(m, baseP, mkParts()).body);
+  assert.ok(cKit.maxDeg < 30 && cKit.c30 === 0 && cKit.c15 < 20, `lily58 organic +12 kit top-skin crease: max=${cKit.maxDeg.toFixed(1)} deg, >=30:${cKit.c30}, >=15:${cKit.c15}`);
+  const cOled = topCreases(build(m, baseP, [mkParts()[2]]).body);
+  assert.ok(cOled.maxDeg < 20 && cOled.c30 === 0 && cOled.c15 < 5, `lily58 organic +12 OLED top-skin crease: max=${cOled.maxDeg.toFixed(1)} deg, >=30:${cOled.c30}, >=15:${cOled.c15}`);
+  release(from);
+  console.log('ok  organic part-bump outline resampling eliminates boundary-chord creases beside raised display'); }
+// soft flare wall uses one span (FLARE_N) per column eased to z=0.02 at foot, eliminating 63 deg vertical thumb-corner folds
+{ const from = mark();
+  const outsideFoot = (polys: [number, number][][], x: number, y: number) => {
+    let c = 0;
+    for (const poly of polys) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c++;
+    }
+    return c % 2 === 0;
+  };
+  const flareMaxDeg = (r: ReturnType<typeof build>) => {
+    const footOut = r.base.project().offset(0.05).toPolygons() as [number, number][][];
+    const { pos: vp, idx: tv } = r.body, nt = tv.length / 3;
+    const fnx = new Float64Array(nt), fny = new Float64Array(nt), fnz = new Float64Array(nt), onFlare = new Uint8Array(nt);
+    const edges = new Map<string, number[]>();
+    for (let t = 0; t < nt; t++) {
+      const ia = tv[3 * t], ib = tv[3 * t + 1], ic = tv[3 * t + 2], a = ia * 3, b = ib * 3, c = ic * 3;
+      const ux = vp[b] - vp[a], uy = vp[b + 1] - vp[a + 1], uz = vp[b + 2] - vp[a + 2];
+      const vx = vp[c] - vp[a], vy = vp[c + 1] - vp[a + 1], vz = vp[c + 2] - vp[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
+      if (l > 0) { fnx[t] = nx / l; fny[t] = ny / l; fnz[t] = nz / l; }
+      const cx = (vp[a] + vp[b] + vp[c]) / 3, cy = (vp[a + 1] + vp[b + 1] + vp[c + 1]) / 3, cz = (vp[a + 2] + vp[b + 2] + vp[c + 2]) / 3;
+      if (cz > 0.05 && fnz[t] < -0.01 && fnz[t] > -0.99 && outsideFoot(footOut, cx, cy)) onFlare[t] = 1;
+      for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]]) {
+        const k = u < v ? `${u}_${v}` : `${v}_${u}`;
+        const arr = edges.get(k); if (arr) arr.push(t); else edges.set(k, [t]);
+      }
+    }
+    let maxDeg = 0;
+    for (const tris of edges.values()) {
+      if (tris.length !== 2 || !onFlare[tris[0]] || !onFlare[tris[1]]) continue;
+      const [t1, t2] = tris;
+      const deg = Math.acos(Math.max(-1, Math.min(1, fnx[t1] * fnx[t2] + fny[t1] * fny[t2] + fnz[t1] * fnz[t2]))) * 180 / Math.PI;
+      if (deg > maxDeg) maxDeg = deg;
+    }
+    return maxDeg;
+  };
+  for (const preset of ['crkbd/rev1', 'lily58/rev1', 'sofle/rev1']) {
+    const deg = flareMaxDeg(build(m, { ...DEFAULTS, preset, finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 }, []));
+    assert.ok(deg < 42, `${preset} organic flare-wall max dihedral ${deg.toFixed(1)} deg >= 42 deg`);
+  }
+  const rPoly = build(m, { ...DEFAULTS, preset: 'crkbd/rev1', finish: 'poly', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 }, []);
+  const botPolys = rPoly.base.project().toPolygons() as [number, number][][];
+  let polyOverhang = 0;
+  for (const poly of rPoly.solid.slice(0.5).toPolygons() as [number, number][][]) {
+    let area = 0; for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; area += a[0] * b[1] - b[0] * a[1]; }
+    if (area <= 0) continue;
+    for (const [px, py] of poly) if (outsideFoot(botPolys, px, py)) {
+      let d = Infinity;
+      for (const bp of botPolys) for (let i = 0; i < bp.length; i++) {
+        const a = bp[i], b = bp[(i + 1) % bp.length], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2)) : 0;
+        d = Math.min(d, Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy)));
+      }
+      if (d > polyOverhang) polyOverhang = d;
+    }
+  }
+  assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
+  release(from);
+  console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
 console.log('all checks passed');
