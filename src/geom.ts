@@ -135,7 +135,7 @@ export const HAND: string[] = ['index', 'middle', 'ring', 'pinky', 'cols', 'rows
  *  plan: its outline seen from above (x, y pairs, part frame). lo / hi: its z range (part frame). wall: opens through that wall (same codes as port; omitted = straight out the top). */
 /** kind 'button' is for something a finger presses: on a part with pieces, a deep one gets a printed cap and a guide tube. A display or a lens is 'window', a pot or encoder stem is 'shaft'; calling those 'button' puts a tube in their opening. */
 export type Bit = { kind: 'button' | 'socket' | 'switch' | 'light' | 'mic' | 'sensor' | 'sound' | 'card' | 'window' | 'shaft'; plan: number[]; lo: number; hi: number; wall?: -2 | -3 | -7 | -8; past?: number; down?: true; what?: string; on: boolean };   // what: a socket's type when its STEP name says (USB-C, microSD ...). past: how far a wall bit stands past its board's edge. down: on the board's back, it opens through the floor
-export type Part = { id: number; name: string; points: Float32Array; pieces?: Float32Array[]; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; matrix: number[]; port?: number; loose?: boolean; side?: number; mount?: number[]; stem?: number; under?: number; low?: Float32Array; hull?: Manifold };
+export type Part = { id: number; name: string; points: Float32Array; pieces?: Float32Array[]; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; matrix: number[]; port?: number; loose?: boolean; side?: number; mount?: number[]; stem?: number; under?: number; low?: Float32Array; snug?: boolean; hull?: Manifold };
 export type Mesh = { pos: Float32Array; idx: Uint32Array };
 
 /** Which finger works each column of the fitted layout, inner column first. */
