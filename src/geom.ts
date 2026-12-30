@@ -1699,14 +1699,12 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         }
         pos.push(bx, by, zBand);
         if (tuck > 0) {
-          const hFoot = topAt(foot[i][0], foot[i][1]), zEnd = Math.min(Math.max(0.02, zBand - 0.1), Math.max(0.02, hFoot - h));
-          const span = facet ? 2 : zEnd > 0.05 ? FLARE_N - 1 : FLARE_N;
-          const run = hFoot - rLoc - band - zEnd;
+          const hFoot = topAt(foot[i][0], foot[i][1]), run = hFoot - rLoc - band - 0.02;
           let prevZ = zBand;
           for (let s = 1; s <= FLARE_N; s++) {
             if (s === FLARE_N) { pos.push(foot[i][0], foot[i][1], 0.02); continue; }
             // poly: the crease wanders in and out, so the wall is triangles
-            const f = s / span, d = facet ? tuck * swing[i] : tuck * Math.sin(f * Math.PI / 2);
+            const f = s / FLARE_N, d = facet ? tuck * swing[i] : tuck * Math.sin(f * Math.PI / 2);
             const x = bx + ux * d, y = by + uy * d;
             const zRaw = Math.max(0.02 + 0.05 * (FLARE_N - s), topAt(x, y) - rLoc - band - run * f);
             const z = Math.max(0.02 + 0.02 * (FLARE_N - s), Math.min(prevZ - 0.01, zRaw));

@@ -3207,4 +3207,47 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(cOled.maxDeg < 20 && cOled.c30 === 0 && cOled.c15 < 5, `lily58 organic +12 OLED top-skin crease: max=${cOled.maxDeg.toFixed(1)} deg, >=30:${cOled.c30}, >=15:${cOled.c15}`);
   release(from);
   console.log('ok  organic part-bump outline resampling eliminates boundary-chord creases beside raised display'); }
+// soft flare wall uses one span (FLARE_N) per column eased to z=0.02 at foot, eliminating 63 deg vertical thumb-corner folds
+{ const from = mark();
+  const outsideFoot = (polys: [number, number][][], x: number, y: number) => {
+    let c = 0;
+    for (const poly of polys) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c++;
+    }
+    return c % 2 === 0;
+  };
+  const flareMaxDeg = (r: ReturnType<typeof build>) => {
+    const footOut = r.base.project().offset(0.05).toPolygons() as [number, number][][];
+    const { pos: vp, idx: tv } = r.body, nt = tv.length / 3;
+    const fnx = new Float64Array(nt), fny = new Float64Array(nt), fnz = new Float64Array(nt), onFlare = new Uint8Array(nt);
+    const edges = new Map<string, number[]>();
+    for (let t = 0; t < nt; t++) {
+      const ia = tv[3 * t], ib = tv[3 * t + 1], ic = tv[3 * t + 2], a = ia * 3, b = ib * 3, c = ic * 3;
+      const ux = vp[b] - vp[a], uy = vp[b + 1] - vp[a + 1], uz = vp[b + 2] - vp[a + 2];
+      const vx = vp[c] - vp[a], vy = vp[c + 1] - vp[a + 1], vz = vp[c + 2] - vp[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
+      if (l > 0) { fnx[t] = nx / l; fny[t] = ny / l; fnz[t] = nz / l; }
+      const cx = (vp[a] + vp[b] + vp[c]) / 3, cy = (vp[a + 1] + vp[b + 1] + vp[c + 1]) / 3, cz = (vp[a + 2] + vp[b + 2] + vp[c + 2]) / 3;
+      if (cz > 0.05 && fnz[t] < -0.01 && fnz[t] > -0.99 && outsideFoot(footOut, cx, cy)) onFlare[t] = 1;
+      for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]]) {
+        const k = u < v ? `${u}_${v}` : `${v}_${u}`;
+        const arr = edges.get(k); if (arr) arr.push(t); else edges.set(k, [t]);
+      }
+    }
+    let maxDeg = 0;
+    for (const tris of edges.values()) {
+      if (tris.length !== 2 || !onFlare[tris[0]] || !onFlare[tris[1]]) continue;
+      const [t1, t2] = tris;
+      const deg = Math.acos(Math.max(-1, Math.min(1, fnx[t1] * fnx[t2] + fny[t1] * fny[t2] + fnz[t1] * fnz[t2]))) * 180 / Math.PI;
+      if (deg > maxDeg) maxDeg = deg;
+    }
+    return maxDeg;
+  };
+  for (const preset of ['crkbd/rev1', 'lily58/rev1', 'sofle/rev1']) {
+    const deg = flareMaxDeg(build(m, { ...DEFAULTS, preset, finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 }, []));
+    assert.ok(deg < 42, `${preset} organic flare-wall max dihedral ${deg.toFixed(1)} deg >= 42 deg`);
+  }
+  release(from);
+  console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
 console.log('all checks passed');
