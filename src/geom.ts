@@ -1484,13 +1484,44 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const rollMidP = outerW.offset(-roll * 0.5, 'Round', 2, 16).toPolygons() as [number, number][][];
     const pocketP = pocket!.offset(-0.2, 'Round', 2, 16).toPolygons() as [number, number][][];
     const BUMP_CELL = 2; // halves the 4 mm cell so max-of-Gaussians bumps stay smooth along edges and flat tops
-    const cellNeed = new Map<string, [number, number, number]>();
+    const fastWithin = (rings: [number, number][][]) => {
+      let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+      for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+        const x = ring[i][0], y = ring[i][1];
+        if (x < xMin) xMin = x; if (x > xMax) xMax = x;
+        if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+      }
+      if (!Number.isFinite(xMin)) return (_x: number, _y: number) => false;
+      const BIN = 4, nBins = Math.floor((yMax - yMin) / BIN) + 1;
+      const rawBins: number[][] = Array.from({ length: nBins }, () => []);
+      for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const ax = ring[i][0], ay = ring[i][1], bx = ring[j][0], by = ring[j][1];
+        if (ay === by) continue;
+        const b0 = Math.max(0, Math.floor((Math.min(ay, by) - yMin) / BIN));
+        const b1 = Math.min(nBins - 1, Math.floor((Math.max(ay, by) - yMin) / BIN));
+        for (let b = b0; b <= b1; b++) rawBins[b].push(ax, ay, bx, by);
+      }
+      const bins = rawBins.map(a => new Float64Array(a));
+      return (x: number, y: number) => {
+        if (x < xMin || x > xMax || y < yMin || y > yMax) return false;
+        const arr = bins[Math.floor((y - yMin) / BIN)];
+        let odd = false;
+        for (let i = 0; i < arr.length; i += 4) {
+          const ax = arr[i], ay = arr[i + 1], bx = arr[i + 2], by = arr[i + 3];
+          if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;
+        }
+        return odd;
+      };
+    };
+    const inOuter = fastWithin(outerP), inPocket = fastWithin(pocketP), inRollIn = fastWithin(rollInP), inRollMid = fastWithin(rollMidP);
+    const cellNeed = new Map<number, [number, number, number]>();
     const addSample = (x: number, y: number, zTop: number) => {
-      if (!within(outerP, x, y) || within(pocketP, x, y)) return;
-      const rollPad = within(rollInP, x, y) ? 0 : (within(rollMidP, x, y) ? roll * 0.45 : roll);
-      const needZ = zTop + roofNeed + rollPad;
-      const k = `${Math.round(x / BUMP_CELL)},${Math.round(y / BUMP_CELL)}`;
+      const k = (Math.round(x / BUMP_CELL) + 32768) * 65536 + (Math.round(y / BUMP_CELL) + 32768);
       const prev = cellNeed.get(k);
+      if (prev && zTop + roofNeed + roll <= prev[2]) return;
+      if (!inOuter(x, y) || inPocket(x, y)) return;
+      const rollPad = inRollIn(x, y) ? 0 : (inRollMid(x, y) ? roll * 0.45 : roll);
+      const needZ = zTop + roofNeed + rollPad;
       if (!prev || needZ > prev[2]) cellNeed.set(k, [x, y, needZ]);
     };
     const sampleSolid = (s: Manifold) => {
