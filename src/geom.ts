@@ -1433,8 +1433,16 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       return ps.length ? [CrossSection.union(ps).offset(3, 'Round', 2, 24).offset(-3, 'Round', 2, 24)] : [];
     });
     const roofIn = roofM.offset(-0.1);
+    const topsIn = facet ? roofIn : (() => {
+      const c = CrossSection.union(tops.map(q => CrossSection.hull([q.map(([x, y]): [number, number] => [x, y])]))).offset(0.05, 'Miter', 10);
+      const keep = (c.toPolygons() as [number, number][][]).filter(r => {
+        const a2 = r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0);
+        return a2 > 0 || -a2 >= 2 * sw.hole * sw.hole;
+      });
+      return new CrossSection(keep, 'Positive').offset(-0.05, 'Miter', 10).offset(-0.1).intersect(roofIn);
+    })();
     const merged = (partsP.length > 1 ? CrossSection.union(partsP).offset(1.2, 'Round', 2, 16).offset(-1.2, 'Round', 2, 16) : partsP[0]).intersect(roofIn);
-    const rawP = merged.offset(-0.8, 'Round', 2, 16).offset(0.8, 'Round', 2, 16).add(CrossSection.union(kPolys).intersect(roofIn)).offset(facet ? 0 : 0.8, 'Round', 2, 16).intersect(roofIn);
+    const rawP = merged.offset(-0.8, 'Round', 2, 16).offset(0.8, 'Round', 2, 16).add(CrossSection.union(kPolys).intersect(roofIn)).offset(facet ? 0 : 0.8, 'Round', 2, 16).intersect(topsIn);
     // never let the pocket opening cut away the roof over a part that rises above the key plate (e.g. a tented negative-bowl controller)
     const highParts = parts.flatMap((q, i) => {
       if (q.stem !== undefined) return [];
@@ -1975,6 +1983,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       cleanPolys = thinPocket(true);
       cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
     }
+    const reflexCaps: CrossSection[] = [];
     const wedge = cleanPolys.flatMap(pts => {
       const M = pts.length;
       const eNorm = (i: number): [number, number] => {
@@ -2033,6 +2042,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         for (let i = 0; i < M; i++) addEdge(nodes, i, miters[i], miters[(i + 1) % M], false);
         return [sweep(nodes, true)];
       }
+      if (!facet) for (const s of concIdx) {
+        const [n1x, n1y] = eNorm((s + M - 1) % M), [n2x, n2y] = eNorm(s);
+        if (n1x * n2y - n1y * n2x < -1e-4) reflexCaps.push(CrossSection.circle(0.25, 12).translate(pts[s]));
+      }
       const chains: Manifold[] = [];
       for (let ci = 0; ci < concIdx.length; ci++) {
         const s = concIdx[ci], e = concIdx[(ci + 1) % concIdx.length];
@@ -2056,7 +2069,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       }
       return chains;
     });
-    const pocketCore = cleanPocket.offset(-0.2, 'Round', 2, 16);
+    const pocketCoreBase = cleanPocket.offset(-0.2, 'Round', 2, 16);
+    const pocketCore = reflexCaps.length ? pocketCoreBase.add(CrossSection.union(reflexCaps).intersect(cleanPocket.offset(-0.01))) : pocketCoreBase;
     const pocketCut = Manifold.union([...(pocketCore.isEmpty() ? [] : [tall(pocketCore)]), ...wedge]).subtract(underTop);
     const baseSolid = softOuter.subtract(Manifold.union([hollow, pocketCut]));
     return mends.length ? baseSolid.add(Manifold.union(mends).intersect(tall(pocket!))) : baseSolid;

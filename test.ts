@@ -3869,4 +3869,67 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  Würth WS-ROTU 4284 flips dial-up into -1 window and 4294 opens side B (-8)'); }
+// styled pocket stays inside topsIn so it does not cut into the tilted-key overhang fringe and leave a paper-thin wall to the inner hollow
+{ const from = mark(), p = settle({ ...DEFAULTS, finish: 'organic', soft: 8, tent: 14, fit: 0.25 }), sw = SWITCHES[p.sw], r = build(m, p, []);
+  const k12 = r.keys.find(k => k.id === 12);
+  assert.ok(k12, 'fitted default missing key 12');
+  assert.ok(r.keys.every(k => stabsOf(k, p.sw).length === 0), 'fitted default takes no stabilizers');
+  const W = (s: typeof r.solid) => s.transform(r.plate as never);
+  const plugs = W(m.Manifold.union(r.keys.map(k =>
+    m.Manifold.cube([sw.hole + 0.04, sw.hole + 0.04, p.plate + 0.3], true).translate([0, 0, (-p.plate + 0.1) / 2]).transform(k.m as never),
+  )));
+  const polys = (r.solid.project().toPolygons() as [number, number][][]).filter(q => q.reduce((s, a, i) => s + a[0] * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * a[1], 0) > 0);
+  const fl = new m.CrossSection(polys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+  const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+  const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 10, bb.max[1] - bb.min[1] + 10, bb.max[2] - bb.min[2] + 10]).translate([bb.min[0] - 5, bb.min[1] - 5, bb.min[2] - 5]);
+  const air = env.subtract(S), cav = m.Manifold.union(air.decompose().filter(c => c.volume() > 1000 && c.boundingBox().min[0] > bb.min[0] - 4));
+  const outV = air.subtract(cav);
+  const k12At = new THREE.Vector3().applyMatrix4(new THREE.Matrix4().fromArray(k12.m)).applyMatrix4(new THREE.Matrix4().fromArray(r.plate));
+  const crop = m.Manifold.cube([36, 36, 32], true).translate([k12At.x, k12At.y, k12At.z]);
+  const cavK = cav.intersect(crop), outK = outV.intersect(crop), s2 = Math.SQRT1_2;
+  assert.ok(cavK.volume() > 0, 'cropped cavity at k12 must be non-empty');
+  const dirs: [number, number, number][] = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[s2,s2,0],[s2,-s2,0],[-s2,s2,0],[-s2,-s2,0],[s2,0,s2],[s2,0,-s2],[-s2,0,s2],[-s2,0,-s2],[0,s2,s2],[0,s2,-s2],[0,-s2,s2],[0,-s2,-s2]];
+  const hitAt = (d: number) => dirs.some(([dx, dy, dz]) => { const h = cavK.translate([dx * d, dy * d, dz * d]).intersect(outK); return h.volume() > 0.003 && h.decompose().some(c => c.volume() > 0.003 && c.boundingBox().max[2] >= 5); });
+  let wall = SKIN;
+  if (hitAt(SKIN)) { let lo = 0, hi = SKIN; for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; if (hitAt(mid)) hi = mid; else lo = mid; } wall = +hi.toFixed(2); }
+  assert.ok(Number.isFinite(wall) && wall >= SKIN, `fitted default organic soft=8 tent=14 fit=0.25 k12 corner wall ${wall} mm < SKIN (${SKIN} mm)`);
+  release(from);
+  console.log(`ok  styled pocket k12 corner wall >= ${SKIN} mm (${wall} mm)`); }
+// styled pocket reflex split corners leave zero standing corner fins above the keyplate inside the pocket plan
+{ const from = mark(), p = settle({ ...DEFAULTS, ...presetBase('lily58/rev1'), preset: 'lily58/rev1', finish: 'organic', soft: 8, tent: 14, bowl: 0, dish: 0 });
+  const sw = SWITCHES[p.sw], r = build(m, p, []), pl = r.plate;
+  const ptW = (M: number[], x: number, y: number, z: number): [number, number, number] => [M[0]*x+M[4]*y+M[8]*z+M[12], M[1]*x+M[5]*y+M[9]*z+M[13], M[2]*x+M[6]*y+M[10]*z+M[14]];
+  const mul4 = (a: number[], b: number[]) => Array.from({ length: 16 }, (_, k) => { const c = (k >> 2) * 4, rw = k & 3; return a[rw]*b[c]+a[rw+4]*b[c+1]+a[rw+8]*b[c+2]+a[rw+12]*b[c+3]; });
+  const ks = r.keys, frames = ks.map(k => mul4(pl, k.m));
+  const free = ks.map((_, i) => [!ks.some(q => q.side === i), ks[i].side === undefined, !ks.some(q => q.up === i), ks[i].up === undefined]);
+  const margin = (i: number) => { const up = frames[i][10]; return p.gap + 0.6 + Math.min(15, (p.plate + sw.below) * Math.sqrt(1 - up * up) / up); };
+  const corner = (i: number, sx: number, sy: number): [number, number, number] => {
+    const k = ks[i], out = (s: number) => free[i][s] ? margin(i) + p.wall : 0.02;
+    return [i, sx * ((k.w ?? 1) * p.pitch / 2 + out(sx < 0 ? 0 : 1)), sy * ((k.h ?? 1) * p.pitch / 2 + out(sy < 0 ? 2 : 3))];
+  };
+  const pcs = ks.map((_, i) => [corner(i,-1,-1), corner(i,1,-1), corner(i,1,1), corner(i,-1,1)]);
+  ks.forEach((k, i) => {
+    const { up, side } = k, far = side === undefined ? undefined : ks[side].up;
+    if (up !== undefined) pcs.push([corner(i,-1,1), corner(i,1,1), corner(up,1,-1), corner(up,-1,-1)]);
+    if (side !== undefined) pcs.push([corner(i,1,-1), corner(i,1,1), corner(side,-1,1), corner(side,-1,-1)]);
+    if (up !== undefined && side !== undefined && far !== undefined && ks[up].side === far) pcs.push([corner(i,1,1), corner(up,1,-1), corner(far,-1,-1), corner(side,-1,1)]);
+  });
+  const tops = pcs.map(q => q.map(([i, x, y]) => ptW(frames[i], x, y, 0))), bots = pcs.map(q => q.map(([i, x, y]) => ptW(frames[i], x, y, -p.plate)));
+  const roofW = m.Manifold.union(pcs.map((_, i) => m.Manifold.hull([...tops[i], ...bots[i]]))).project(), roofIn = roofW.offset(-0.1);
+  const cTop = m.CrossSection.union(tops.map(q => m.CrossSection.hull([q.map(([x, y]): [number, number] => [x, y])]))).offset(0.05, 'Miter', 10);
+  const keep = (cTop.toPolygons() as [number, number][][]).filter(rg => { const a2 = rg.reduce((s, a, i) => s + a[0]*rg[(i+1)%rg.length][1] - rg[(i+1)%rg.length][0]*a[1], 0); return a2 > 0 || -a2 >= 2 * sw.hole * sw.hole; });
+  const topsIn = new m.CrossSection(keep, 'Positive').offset(-0.05, 'Miter', 10).offset(-0.1).intersect(roofIn);
+  const kPolys = ks.map((k, i) => {
+    const w = ((k.w ?? 1) - 1) * p.pitch + sw.keycap[0] + 1.6, h = ((k.h ?? 1) - 1) * p.pitch + sw.keycap[1] + 1.6;
+    return m.CrossSection.hull([[[-1,-1],[1,-1],[1,1],[-1,1]].flatMap(([a,b]) => [0,1].map((z): [number, number] => { const v = ptW(frames[i], a*w/2, b*h/2, z); return [v[0], v[1]]; }))]);
+  });
+  const partsP = [false, true].flatMap(t => { const ps = kPolys.filter((_, i) => !!ks[i].thumb === t); return ps.length ? [m.CrossSection.union(ps).offset(3, 'Round', 2, 24).offset(-3, 'Round', 2, 24)] : []; });
+  const merged = m.CrossSection.union(partsP).offset(1.2, 'Round', 2, 16).offset(-1.2, 'Round', 2, 16).intersect(roofIn);
+  const pkt = merged.offset(-0.8, 'Round', 2, 16).offset(0.8, 'Round', 2, 16).add(m.CrossSection.union(kPolys).intersect(roofIn)).offset(0.8, 'Round', 2, 16).intersect(topsIn).simplify(0.05);
+  const n = [pl[8], pl[9], pl[10]], at = n[0]*pl[12] + n[1]*pl[13] + n[2]*pl[14];
+  const standing = r.solid.trimByPlane(n as [number, number, number], at + 0.05).intersect(pkt.offset(-0.05).extrude(200).translate([0, 0, -50]));
+  const area = standing.isEmpty() ? 0 : standing.project().area();
+  assert.ok(area < 1e-4, `lily58/rev1 organic soft=8 tent=14 standing pocket-corner fins ${area.toFixed(4)} mm2 (${standing.volume().toFixed(4)} mm3) != 0`);
+  release(from);
+  console.log(`ok  styled pocket reflex corners leave 0 standing area (${area.toFixed(4)} mm2)`); }
 console.log('all checks passed');
