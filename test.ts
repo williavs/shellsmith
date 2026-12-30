@@ -3358,4 +3358,19 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// plain cases mend every through-plate pinhole in holesW (including sub-0.02 mm² pinholes like redox/rev1/base) so the cavity seals
+{ const from = mark(), p = settle({ ...DEFAULTS, ...presetBase('redox/rev1/base'), preset: 'redox/rev1/base', soft: 0 }), sw = SWITCHES[p.sw], r = build(m, p, []);
+  const W = (s: typeof r.solid) => s.transform(r.plate as never);
+  const plugs = W(m.Manifold.union(r.keys.map(k =>
+    m.Manifold.cube([sw.hole + 0.06, sw.hole + 0.06, p.plate + 0.35], true).translate([0, 0, (-p.plate + 0.05) / 2]).transform(k.m as never),
+  )));
+  const polys = (r.solid.project().toPolygons() as [number, number][][]).filter(q => q.reduce((s, a, i) => s + a[0] * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * a[1], 0) > 0);
+  const fl = new m.CrossSection(polys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+  const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+  const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 12, bb.max[1] - bb.min[1] + 12, bb.max[2] - bb.min[2] + 12]).translate([bb.min[0] - 6, bb.min[1] - 6, bb.min[2] - 6]);
+  const cavs = env.subtract(S).decompose().filter(c => c.volume() > 50 && c.boundingBox().min[0] > bb.min[0] - 4);
+  assert.ok(cavs.length >= 1 && cavs[0].volume() > 1000, `redox/rev1/base plain default cavity must be sealed (got ${cavs.length} cavity pieces)`);
+  const cavVol = cavs[0].volume();
+  release(from);
+  console.log(`ok  plain through-plate pinholes mended: redox/rev1/base sealed (${cavVol.toFixed(0)} mm3 cavity)`); }
 console.log('all checks passed');

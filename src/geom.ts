@@ -1333,10 +1333,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const gapsW = innerW.offset(p.wall, 'Round').subtract(roofW), deckW = CrossSection.union([...gapsW.decompose().filter(c => c.area() > 1e-3).map(c => c.offset(-0.8).offset(0.8)), gapsW.intersect(ears)]);
     // a slit or pinhole THROUGH the plate (between tiles that stop just short of each other) is an interior hole of roof + deck, never
     // a bay on the perimeter. Filling holes closes every pinhole (including zero-width slits) in outerW so outerW.offset(-p.wall) cannot
-    // grow a pillar in the cavity; holes over 0.02 mm² are bridged with skin, and roofM excludes them from deck and ring's wall collar
+    // grow a pillar in the cavity; every non-empty interior hole is bridged with skin (no area cutoff), and roofM excludes it from deck's top cut
     const baseW = roofW.add(deckW.offset(0.02));
     outerW = filled(baseW); footW = outerW; holesW = outerW.subtract(baseW);   // 0.02 over the roof: a deck that only touches it can come out as its own island
-    mends = holesW.decompose().filter(c => c.area() > 0.02).map(mendHole);
+    mends = holesW.isEmpty() ? [] : holesW.decompose().map(mendHole);
     roofM = holesW.isEmpty() ? roofW : roofW.add(holesW.offset(0.05));
     innerW = innerW.intersect(outerW.offset(-p.wall, 'Round'));
     if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
@@ -1358,7 +1358,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     // so moving inward along that segment by any d in [0, tuck] (or roll) is guaranteed simple (non-crossing) and at least `wall` outside innerW.
     const roofFilled = filled(roofW);
     holesW = roofFilled.subtract(roofW);
-    mends = holesW.decompose().filter(c => c.area() > 0.02).map(mendHole);
+    mends = holesW.isEmpty() ? [] : holesW.decompose().map(mendHole);
     roofM = holesW.isEmpty() ? roofW : roofW.add(holesW.offset(0.05));
     outerW = facet ? filled(innerW.offset(softReach, 'Miter', 2)).simplify(0.3) : filled(innerW.offset(innerReach, 'Round', 2, 32)).simplify(0.04);
     // poly with parts: keep straight sides >= 8.5 mm by merging short miter-clip/part-made edges into sharp corners (never shrinks into innerW)
