@@ -3138,7 +3138,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     ['Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', -4], ['3923 Mini Oval Speaker', -4], ['Display 7Segment: DA04-11CGKWA', -1], ['OLED-128x32', -1],
     ['Relay THT: Relay_DPDT_FRT5', undefined], ['Relay_10.0x6.5mm_SMD', undefined], ['AGQ200', undefined],
     ['Converter DCDC: Converter_DCDC_RECOM_R-78E-0.5_THT', undefined], ['Fuse: Fuseholder_Blade_Mini_Keystone_3568', undefined], ['Fuse_3522-2', undefined],
-    ['NEO-F9P', undefined], ['SW_Wurth_WS-DISV_416131160804', undefined], ['DS04-254-2-04BK-SMT', undefined], ['ROT_EC11E', undefined],
+    ['NEO-F9P', undefined], ['SW_Wurth_WS-DISV_416131160804', undefined], ['DS04-254-2-04BK-SMT', undefined], ['CMI-1275C-050', undefined],
     ['LED_PTH_5mm_Red', undefined], ['ATtiny85', undefined], ['ROB-12100', undefined],
   ] as const) {
     const w = wants(n, edged.clone());
@@ -3199,4 +3199,30 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  bare preset link matches presetBase and builds warn-free'); }
+// actuator openings for encoders (ROT_EC11*, SW_Wurth_WS-ENTV_*), microswitch-ESS05-EGE lever (-8), and T1_34 LED lens (-2)
+{ const from = mark();
+  const encGeo = () => {
+    const g = mergeGeometries([new THREE.BoxGeometry(12, 12, 6), new THREE.CylinderGeometry(3, 3, 18, 24).rotateX(Math.PI / 2).translate(0, 0, 12)]);
+    g.rotateY(Math.PI / 2).center().computeBoundingBox();
+    return g;
+  };
+  for (const name of ['ROT_EC11E', 'ROT_EC11N', 'ROT_EC11', 'ROT_EC11_SMD', 'SW_Wurth_WS-ENTV_482012714003', 'SW_Wurth_WS-ENTV_482016564002', 'SW_Wurth_WS-ENTV_482024764004', 'SW_Wurth_WS-ENTV_4820XX514001']) {
+    const g = encGeo(), w = wants(name, g);
+    assert.ok(w.stem !== undefined && Number.isFinite(w.stem), `${name} must get a stem opening, got ${JSON.stringify(w)}`);
+    const bb = g.boundingBox!;
+    const r = box(m, { ...DEFAULTS, mode: 'box', screws: 4 }, [{ id: 1, name, points: g.attributes.position.array as Float32Array, port: 0, stem: w.stem, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -bb.min.z + 2, 1] }]);
+    assert.deepEqual(r.warn, [], `${name} box warned`);
+    assert.equal(r.solid.slice(r.solid.boundingBox().max[2] - 0.5).toPolygons().length, 2, `${name} shaft did not open the enclosure roof`);
+  }
+  const swGeo = new THREE.BoxGeometry(19.8, 16.6, 6.4); swGeo.computeBoundingBox();
+  const wSw = wants('microswitch-ESS05-EGE', swGeo);
+  assert.deepEqual(wSw, { port: -8, bare: true }, 'microswitch-ESS05-EGE must open side B (-8) for its lever');
+  assert.equal(openings(m, [{ id: 1, name: 'microswitch-ESS05-EGE', points: swGeo.attributes.position.array as Float32Array, port: wSw.port!, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5.2, 1] }], DEFAULTS).ports.length, 1);
+  const ledGeo = mergeGeometries([new THREE.BoxGeometry(25, 1.5, 0.8).translate(-12.5, 0, 0), new THREE.BoxGeometry(1, 5.9, 5.9).translate(0.5, 0, 0), new THREE.CylinderGeometry(2.5, 2.5, 7.6, 24).rotateZ(Math.PI / 2).translate(4.8, 0, 0)]);
+  ledGeo.center().computeBoundingBox();
+  const wLed = wants('T1_34', ledGeo);
+  assert.deepEqual(wLed, { port: -2, bare: true }, 'T1_34 must open end A (-2) for its 5 mm lens');
+  assert.equal(openings(m, [{ id: 1, name: 'T1_34', points: ledGeo.attributes.position.array as Float32Array, port: wLed.port!, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5.0, 1] }], DEFAULTS).ports.length, 1);
+  release(from);
+  console.log('ok  actuator openings for ROT_EC11*, SW_Wurth_WS-ENTV_*, microswitch-ESS05-EGE and T1_34'); }
 console.log('all checks passed');
