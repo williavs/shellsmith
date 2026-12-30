@@ -9,7 +9,7 @@ import { SCREWS, into, screw, screwSpots, spread, throughPcb, within } from './s
 import { rest } from './rest.ts';
 import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
-import { BIG, CLEAR, faceUp, openings, piecesOf } from './openings.ts';
+import { BIG, CLEAR, SKIN, faceUp, openings, piecesOf } from './openings.ts';
 import { bounds, GAP, PILLAR } from './mount.ts';
 import { kept, mark, release } from './gc.ts';
 
@@ -304,6 +304,7 @@ function boxesOf(keys: Key[], p: Params) {
     caps: keys.map(k => capOf(k, p)),
     room: keys.map(k => boxIn(k.m, ...cap(k, 1) as [number, number], 0.01, 40)),
     ring: keys.map(k => boxIn(k.m, ...size(k, sw.hole + 2) as [number, number], -p.plate, 0)),
+    recess: keys.map(k => boxIn(k.m, sw.hole + 2, sw.hole + 2, -p.plate - sw.below, -sw.lip)),
     bodies: p.bowl < -0.5 || p.dish < -0.5 ? keys.map(k => bodyOf(k, p)) : undefined,
   };
 }
@@ -311,6 +312,7 @@ function pairHit(a: ReturnType<typeof boxesOf>, b: ReturnType<typeof boxesOf>): 
   for (let i = 0; i < a.caps.length; i++) for (let j = 0; j < b.caps.length; j++) {
     if (overlap(a.caps[i], b.caps[j])) return true;
     if (overlap(a.room[i], b.ring[j]) || overlap(b.room[j], a.ring[i])) return true;
+    if (overlap(a.room[i], b.recess[j], -SKIN) || overlap(b.room[j], a.recess[i], -SKIN)) return true;
     if (a.bodies && b.bodies && overlap(a.bodies[i], b.bodies[j])) return true;
   }
   return false;

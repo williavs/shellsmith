@@ -25,7 +25,7 @@ import { stl } from './src/stl.ts';
 import { step as toStep } from './src/step.ts';
 import { bom, check as checkFile, csv, flat, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
-import { CLEAR, hullOf, openings } from './src/openings.ts';
+import { CLEAR, SKIN, hullOf, openings } from './src/openings.ts';
 import { CAP_PIN, FLANGE_AIR, RIM, capClear, holders } from './src/mount.ts';
 import { fit } from './src/fit.ts';
 import { clipSpots } from './src/clips.ts';
@@ -3199,4 +3199,36 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  bare preset link matches presetBase and builds warn-free'); }
+// bowled thumb push-down leaves >= SKIN between thumb cap columns and finger switch recesses, independent of finish
+{ const from = mark();
+  const base = { ...DEFAULTS, ...presetBase('kinesis/kint41'), preset: 'kinesis/kint41', fit: 0.25 } as Params;
+  const plain = settle({ ...base, soft: 0 }), org = settle({ ...base, finish: 'organic', soft: 8 });
+  const kPlain = layout(m, plain), kOrg = layout(m, org);
+  const tPlain = kPlain.filter(k => k.thumb), tOrg = kOrg.filter(k => k.thumb);
+  assert.equal(tPlain.length, tOrg.length, 'kint41 thumb count differed between plain and organic');
+  for (let i = 0; i < tPlain.length; i++) assert.deepEqual(tPlain[i].m, tOrg[i].m, `kint41 thumb key ${tPlain[i].id} moved between plain and organic`);
+  const s2 = Math.SQRT1_2, dirs: [number, number, number][] = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[s2,s2,0],[s2,-s2,0],[-s2,s2,0],[-s2,-s2,0],[s2,0,s2],[s2,0,-s2],[-s2,0,s2],[-s2,0,-s2],[0,s2,s2],[0,s2,-s2],[0,-s2,s2],[0,-s2,-s2]];
+  const checkFinish = (tag: string, p: Params, keys: typeof kPlain) => {
+    const sw = SWITCHES[p.sw], recW = sw.hole + 2, recLo = -p.plate - sw.below, recHi = -sw.lip;
+    const thumbs = keys.filter(k => k.thumb), fingers = keys.filter(k => !k.thumb);
+    for (const t of thumbs) {
+      const cw = ((t.w ?? 1) - 1) * p.pitch + sw.keycap[0] + 1, ch = ((t.h ?? 1) - 1) * p.pitch + sw.keycap[1] + 1;
+      const roomB = boxIn(t.m, cw, ch, 0.01, 40);
+      const roomM = m.Manifold.cube([cw, ch, 40 - 0.01], true).translate([0, 0, (40 + 0.01) / 2]).transform(t.m as never);
+      for (const f of fingers) {
+        const recB = boxIn(f.m, recW, recW, recLo, recHi);
+        assert.ok(!overlap(roomB, recB, -SKIN), `kint41 ${tag}: thumb k${t.id} cap column within SKIN (${SKIN} mm) of finger k${f.id} recess`);
+        const recM = m.Manifold.cube([recW, recW, recHi - recLo], true).translate([0, 0, (recLo + recHi) / 2]).transform(f.m as never);
+        assert.ok(recM.intersect(roomM).isEmpty(), `kint41 ${tag}: thumb k${t.id} cap column intersects finger k${f.id} recess`);
+        for (const [dx, dy, dz] of dirs) {
+          assert.ok(recM.translate([dx * (SKIN - 1e-3), dy * (SKIN - 1e-3), dz * (SKIN - 1e-3)]).intersect(roomM).isEmpty(),
+            `kint41 ${tag}: thumb k${t.id} cap column < SKIN (${SKIN} mm) from finger k${f.id} recess along (${dx.toFixed(2)},${dy.toFixed(2)},${dz.toFixed(2)})`);
+        }
+      }
+    }
+  };
+  checkFinish('plain', plain, kPlain);
+  checkFinish('organic', org, kOrg);
+  release(from);
+  console.log(`ok  kint41 thumb push-down keeps >= ${SKIN} mm cap-to-recess wall, identical in plain and organic`); }
 console.log('all checks passed');
