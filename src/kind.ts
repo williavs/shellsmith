@@ -15,7 +15,7 @@ const WANTS: [RegExp, Spot][] = [
   [/\bmic\b|microphone|sensor audio/i, { port: 2 }],
   [/wroom|wrover|esp-12|^rf module|sipeed|coral/i, { bare: true }],                                              // a bare radio / compute module: no socket of its own
   [/sw_dip|potentiometer.*horizontal/i, { bare: true }],                                                         // a DIP switch's levers and a side-adjust trimmer's screw are no knob or wall slide to stand out (KiCad names slide DIPs 'SW_DIP_*_Slide')
-  [/^(?:button switch tht: )?(?:sw_ck_js202011cqn_dpdt_straight|sw_slide_spdt_angled_ck_os102011ma1q|slide_sp3t_smd_9\.7x2\.6mm|slide_spst_smd_6\.7x2\.6mm|slide-sw-spdt(?:-right-angle)?)$/i, { port: -8, bare: true }],   // slide switches whose knob sits on side B (-y long side)
+  [/^button switch tht: (?:sw_ck_js202011cqn_dpdt_straight|sw_slide_spdt_angled_ck_os102011ma1q)$|^(?:slide_sp3t_smd_9\.7x2\.6mm|slide_spst_smd_6\.7x2\.6mm|slide-sw-spdt(?:-right-angle)?)$/i, { port: -8, bare: true }],   // slide switches whose knob sits on side B (-y long side)
   [/^(?:slide_dpdt_smd_9\.0x3\.6mm|js202011jcqn)$/i, { port: -7, bare: true }],                                  // slide switches whose knob sits on side A (+y long side)
   [/slide|js20\d/i, { port: -3, bare: true }],                                                                   // a slide switch's lever comes out through a wall (before 'switch' makes it a knob)
   [/encoder|rotary|joystick|thumbstick|gamepad|potentiometer|neopot|neoslider|button|pb86|trellis|toggle|tactile|trackball|^rot_ec11|^sw_wurth_ws-entv_/i, { stem: 0 }],             // stands up through the top
@@ -40,7 +40,7 @@ const WANTS: [RegExp, Spot][] = [
 // bare connectors, whose solder lugs and pins fool the shape test: the end looked at in the file (also pins -3 for switches whose knob sits on end B, since wants() re-picks w.port === -3 via nose())
 const ENDS: Record<string, number> = {
   '3692 TRS Jack': -2, '805 slide switch': -8,
-  'Button Switch THT: SW_Slide_SPDT_Straight_CK_OS102011MS2Q': -3, 'SW_Slide_SPDT_Straight_CK_OS102011MS2Q': -3,   // knob on end B (-y, pins make y longest)
+  'Button Switch THT: SW_Slide_SPDT_Straight_CK_OS102011MS2Q': -3,                                                 // knob on end B (-y, pins make y longest)
   'Slide_SPDT_PTH_11.6x4.0mm': -3,                                                                                 // knob on end B (-y, pins make y longest)
 };
 // whose shape test reads them upside down, looked at: the PyGamer's back carries more flat area than its screen; the PyBadge, CLUE, MagTag and
