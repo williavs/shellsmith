@@ -11,7 +11,7 @@ import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
 import { bom, check, csv, flat, mirror, threeMf, type Check } from './pack';
-import { $, S, UNKEYED, fromLink, parts, saved, waiting, whole } from './state';
+import { $, BODY, S, UNKEYED, fromLink, linkHasStyle, parts, presetBase, saved, waiting, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
 import { draw, showBuilt, themed } from './view';
@@ -94,7 +94,7 @@ const hardware = () => [plate(), ...boards()].filter(Boolean).join('\n') || 'No 
 onBuilt.push(() => { $('#screwNote').textContent = hardware(); });                         // what the build found room for
 
 // case style: Plain (soft = 0) or Classic / Organic / Poly (soft = 2..12). Each style keeps its own Flow: Organic starts at 8 (a full lip and wide swept sides), Classic and Poly at 2 (the least plastic). A new keyboard starts Organic when tented or bowled; an open design keeps its style
-let styleLocked = location.hash.length >= 2, flows: Record<Params['finish'], number> = { organic: 8, classic: 2, poly: 2 };
+let styleLocked = linkHasStyle, flows: Record<Params['finish'], number> = { organic: 8, classic: 2, poly: 2 };
 if (S.p.soft > 0) flows[S.p.finish] = S.p.soft;
 const caseStyle = $<HTMLSelectElement>('#caseStyle'), flowRow = $('#flowRow'), flowNum = $<HTMLInputElement>('#flowNum'), flowRange = $<HTMLInputElement>('#flowRange');
 const wantsSoft = (p: Params) => p.mode !== 'box' && (p.tent !== 0 || p.bowl !== 0 || p.dish !== 0);
@@ -137,9 +137,6 @@ const SHAPES: Record<string, Partial<Params>> = {
   'Shallow bowl, splayed': { cols: 6, rows: 3, thumbs: 3, bowl: 9, dish: 3, splay: 4, tent: 14, tilt: 0, thumbDrop: 3, thumbTilt: 5, thumbRoll: 8 },
 };
 for (const k of Object.keys(SHAPES)) preset.add(new Option(k, 'shape:' + k), 1);
-// what the real board's body does that its flat key map does not say: the sculpted ones get their wells back. ponytail: eyeballed from the Dactyl numbers, not measured off the boards
-const WELL = { bowl: 15, dish: 5 };
-const BODY: Record<string, Partial<Params>> = { 'bastardkb/charybdis/3x5/elitec': { ...WELL, tent: 15 }, 'kinesis/kint41': WELL, 'zmk/glove80': WELL, 'willyv3/typedeck': { rest: 60, hinge: 1, floor: 3 }, dz60: { sw: 'mx' }, 'shellsmith/deck': { sw: 'mx' } };   // typedeck as printed: a wrist rest, tented on its hinge
 function choose(v: string, seat = true) {
   const shape = SHAPES[v.slice(6)];
   // a board comes up as built: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. A shape keeps a fitted layout's measured thumb (with its nudge zeroed); leaving a board gets the default thumb placing back
@@ -148,7 +145,7 @@ function choose(v: string, seat = true) {
     : (({ tent, tilt, thumbX, thumbY, thumbRot, thumb }) => ({ tent, tilt, thumbX, thumbY, thumbRot, thumb }))(DEFAULTS);
   // what the last board's body set (the typedeck's wrist rest, hinge and floor) goes back to the default first: it was that board's, not yours
   Object.assign(S.p, Object.fromEntries(Object.keys(BODY[S.p.preset] ?? {}).map(k => [k, DEFAULTS[k as keyof Params]])));
-  Object.assign(S.p, v && !shape ? { bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0, thumbFan: DEFAULTS.thumbFan, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0, thumbRows: DEFAULTS.thumbRows, addThumbs: 0, inner: 0, ...BODY[v] } : mine, shape, { preset: shape ? '' : v, from: '', ...UNKEYED, ...(shape ? { addThumbs: 0, thumbRows: DEFAULTS.thumbRows, inner: 0 } : {}) });   // keys moved or removed by hand belong to the old keys
+  Object.assign(S.p, v && !shape ? presetBase(v) : mine, shape, { preset: shape ? '' : v, from: '', ...UNKEYED, ...(shape ? { addThumbs: 0, thumbRows: DEFAULTS.thumbRows, inner: 0 } : {}) });   // keys moved or removed by hand belong to the old keys
   delete S.p.goneL;
   applyStyleDefault();
   clearHand();
@@ -364,6 +361,7 @@ for (const b of rail) b.onclick = () => go(b.dataset.go!);
 const walk = (d: number) => { const on = shown(), i = on.findIndex(b => b.dataset.go === document.body.dataset.step); if (on[i + d]) go(on[i + d].dataset.go!); };
 $('#prev').onclick = () => walk(-1); $('#next').onclick = () => walk(1);
 sync.push(() => { const b = rail.find(b => b.dataset.go === document.body.dataset.step); go(b && getComputedStyle(b).display !== 'none' ? b.dataset.go! : 'make'); });
+if (location.hash.length >= 2 && !saved.length) applyStyleDefault();
 sync.forEach(f => f());
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
