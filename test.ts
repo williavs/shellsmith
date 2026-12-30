@@ -3358,4 +3358,50 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// soft-case given seat blocked by another part slides along the same wall instead of falling to the grid (lily58/rev1 classic s2 default kit)
+{ const from = mark();
+  const { registerHooks } = await import('node:module');
+  const { existsSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  registerHooks({ resolve(spec, ctx, next) { try { return next(spec, ctx); } catch (e) { if (ctx.parentURL && spec.startsWith('.')) { const u = new URL(spec + '.ts', ctx.parentURL); if (existsSync(fileURLToPath(u))) return { url: u.href, shortCircuit: true }; } throw e; } } });
+  const { spot } = await import('./src/spot.ts');
+  const { S, parts: placedParts } = await import('./src/state.ts');
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const kbPts = new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]);
+  const trsPts = new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]);
+  const p: Params = { ...DEFAULTS, ...presetBase('lily58/rev1'), preset: 'lily58/rev1', finish: 'classic', soft: 2 };
+  const bare = build(m, p, []);
+  S.p = { ...S.p, ...p }; S.last = { keys: bare.keys, all: bare.all, plate: bare.plate } as typeof S.last; placedParts.length = 0;
+  const placeKit = (id: number, name: string, pts: Float32Array, port: number, role: 'mcu' | 'jack', mount?: [number, number]) => {
+    const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    geo.computeBoundingBox();
+    const msh = new THREE.Mesh(geo); msh.rotation.order = 'ZYX';
+    const to = seat(p.preset, PRESETS[p.preset].keys, bare.all ?? bare.keys, p.pitch, role);
+    spot(msh, { port, mount, to });
+    msh.updateMatrix();
+    const q: Part = { id, name, points: pts, port, mount, matrix: Array.from(msh.matrix.elements) };
+    placedParts.push({ ...q, mesh: msh } as never);
+    return { q, msh, to: to! };
+  };
+  const kb = placeKit(1, '5302 KB2040', kbPts, -3, 'mcu');
+  const trs = placeKit(2, '3692 TRS Jack', trsPts, -2, 'jack', [6.3, 4]);
+  assert.ok(Math.abs(kb.msh.position.x - kb.to[0]) < 1e-6 && Math.abs(kb.msh.position.y - (kb.to[1] + p.soft)) < 1e-6 && Math.abs(kb.msh.position.z - (-p.plate - 1 - 2.4)) < 1e-6, `KB2040 seat changed: ${kb.msh.position.toArray()}`);
+  const r = build(m, p, [kb.q, trs.q]);
+  assert.deepEqual(r.warn, [], `lily58 classic s2 default kit warned: ${r.warn.join('; ')}`);
+  assert.equal(r.solid.decompose().length, 1, 'lily58 classic s2 body split');
+  const T = new THREE.Matrix4().fromArray(r.plate).multiply(trs.msh.matrix).elements;
+  const mouth: [number, number, number] = [T[4] * 13.85 + T[12], T[5] * 13.85 + T[13], T[6] * 13.85 + T[14]];
+  const U = [T[4], T[5], T[6]], ul = Math.hypot(...U), V = [-T[0], -T[1], -T[2]], vl = Math.hypot(...V), H = [T[8], T[9], T[10]], hl = Math.hypot(...H);
+  const u = U.map(c => c / ul), v = V.map(c => c / vl), h = H.map(c => c / hl);
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const w2p = [v[0], h[0], u[0], 0, v[1], h[1], u[1], 0, v[2], h[2], u[2], 0, -dot(v, mouth), -dot(h, mouth), -dot(u, mouth), 1];
+  const outer = new m.CrossSection((r.solid.project().toPolygons() as [number, number][][]).filter(pg => pg.reduce((a, q, i) => a + q[0] * pg[(i + 1) % pg.length][1] - pg[(i + 1) % pg.length][0] * q[1], 0) > 0), 'Positive').extrude(200).translate([0, 0, -100]);
+  const hit = outer.transform(w2p as never).intersect(m.Manifold.cube([0.04, 0.04, 160], true).translate([0, 0, 40]));
+  assert.ok(!hit.isEmpty(), 'TRS jack outer wall missing');
+  const bore = hit.boundingBox().max[2];
+  assert.ok(bore < 5, `lily58 classic s2 TRS jack bore ${bore.toFixed(2)} mm >= 5 mm`);
+  placedParts.length = 0; S.last = undefined;
+  release(from);
+  console.log('ok  soft-case blocked seat slides along wall (lily58/rev1 classic s2 TRS bore < 5 mm)'); }
 console.log('all checks passed');

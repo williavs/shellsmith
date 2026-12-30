@@ -192,21 +192,32 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, side, 
     const [rawX, rawY, turn] = to;
     const w = turn ? long : wide, h = turn ? wide : long, ends = (x: number, y: number) => [...corners(x, y, w, h), [x, y] as P];
     const othersTo = S.p.soft > 0 ? parts.filter(q => q.mesh !== mesh).map(q => boxOf(q.mesh)) : [];
-    const hitOther = (x: number, y: number) => othersTo.some(o => o.min.x < x + w / 2 + 1 && o.max.x > x - w / 2 - 1 && o.min.y < y + h / 2 + 1 && o.max.y > y - h / 2 - 1);
+    const hitOther = (x: number, y: number) => othersTo.find(o => o.min.x < x + w / 2 + 1 && o.max.x > x - w / 2 - 1 && o.min.y < y + h / 2 + 1 && o.max.y > y - h / 2 - 1);
     const push = wall && to[3] === undefined ? softOut : 0;
-    const px = rawX - Math.round(Math.sin(turn * Math.PI / 2)) * push, py = rawY + Math.round(Math.cos(turn * Math.PI / 2)) * push;
+    const sx = Math.round(Math.cos(turn * Math.PI / 2)), sy = Math.round(Math.sin(turn * Math.PI / 2));
+    const px = rawX - sy * push, py = rawY + sx * push;
     const usePush = push > 0 && !hitOther(px, py);
-    const x0 = usePush ? px : rawX, y = usePush ? py : rawY;
+    let x0 = usePush ? px : rawX, y = usePush ? py : rawY;
+    const lean = S.p.soft > 0 ? deepOf() : 0;
+    const fouls = (at: P[], x?: number, y2?: number) => S.p.soft > 0 && x !== undefined
+      ? tiles.some(k => {
+          const hx = body + ((k.w ?? 1) - 1) * pitch / 2, hy = body + ((k.h ?? 1) - 1) * pitch / 2;
+          if (k.m[10] > 0.999) return over(k, x, y2!, w, h, hx, hy);
+          const d = 2 * Math.sqrt(Math.max(0, 1 - k.m[10] * k.m[10]));
+          return over(k, x, y2!, w, h, hx + d, hy + d) || over({ ...k, x: k.x - lean * k.m[8], y: k.y - lean * k.m[9] }, x, y2!, w, h, hx + d, hy + d);
+        })
+      : at.some(([a, b]) => keys.some(k => Math.abs(k.x - a) < body && Math.abs(k.y - b) < body));
+    // when another part blocks a soft case's given seat, slide along the same wall away from it before falling to the grid
+    const blocker = S.p.soft > 0 && to[3] === undefined ? hitOther(x0, y) : undefined;
+    if (blocker) {
+      const cs = keys.map(k => sx ? k.x : k.y), span = sx ? w : h, lo = Math.min(...cs) - pitch - span, hi = Math.max(...cs) + pitch + span;
+      const v0 = sx ? x0 : y, dir = v0 < (sx ? blocker.min.x + blocker.max.x : blocker.min.y + blocker.max.y) / 2 ? -1 : 1;
+      for (let d = 1; v0 - d >= lo || v0 + d <= hi; d++) {
+        const s = [dir, -dir].find(s => { const v = v0 + s * d, cx = sx ? v : x0, cy = sx ? y : v; return v >= lo && v <= hi && !hitOther(cx, cy) && !fouls(ends(cx, cy), cx, cy); });
+        if (s) { if (sx) x0 += s * d; else y += s * d; break; }
+      }
+    }
     if (!(S.p.soft > 0 && to[3] === undefined && hitOther(x0, y))) {
-      const lean = S.p.soft > 0 ? deepOf() : 0;
-      const fouls = (at: P[], x?: number, y2?: number) => S.p.soft > 0 && x !== undefined
-        ? tiles.some(k => {
-            const hx = body + ((k.w ?? 1) - 1) * pitch / 2, hy = body + ((k.h ?? 1) - 1) * pitch / 2;
-            if (k.m[10] > 0.999) return over(k, x, y2!, w, h, hx, hy);
-            const d = 2 * Math.sqrt(Math.max(0, 1 - k.m[10] * k.m[10]));
-            return over(k, x, y2!, w, h, hx + d, hy + d) || over({ ...k, x: k.x - lean * k.m[8], y: k.y - lean * k.m[9] }, x, y2!, w, h, hx + d, hy + d);
-          })
-        : at.some(([a, b]) => keys.some(k => Math.abs(k.x - a) < body && Math.abs(k.y - b) < body));
       // on its own PCB (a 4th number: how high over the board) it is soldered where the footprint is and does not shift: on the board beside
       // the keys; under them it hangs below the switches' pins like any part there
       let x = x0;
