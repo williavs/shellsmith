@@ -2274,19 +2274,24 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     assert.ok(r.solid.intersect(r.base).volume() < 0.1, 'case/bottom overlap after floor tab');
     release(f); }
 
-  // 7. Tail build time <= 2.75x plain on ergodox_ez classic s8 tent:38 bowl:-14 (2.5x until the key seats under curved rows were kept: that plastic costs about 8 % here)
+  // 7. Tail build time <= 3.15x plain on ergodox_ez classic s8 tent:38 bowl:-14
+  //    live 2eefaa6: 2.52-2.81x over 20 fresh-process runs (load 5.5-25.5), 2.96x worst seen inside the full suite.
+  //    regression this was written for (81f5376, before 14ed8ce): 3.47-4.05x over 5 runs.
+  //    Caveat: this is a ratio, so plain alone getting more than ~11% faster trips it; re-measure both and reset the bound from the numbers, do not just raise it.
   { const f = mark();
     const pS = settle({ ...DEFAULTS, preset: 'ergodox_ez/base', finish: 'classic', soft: 8, tent: 38, bowl: -14, dish: -3, rim: 5, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const pP = { ...pS, soft: 0 };
     const ps: Part[] = [
       { id: 1, name: '5302 KB2040', port: -3, points: mcuPts, matrix: atM(-10, 125, -5, Math.PI) },
       { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atM(-25, 130, -5) },
     ];
-    build(m, pS, ps); // warm shell cache fairly
-    // best of three each, taken in turn, in process CPU ms so another job on a shared machine cannot stretch the longer run
-    const time = (q: Params) => { const u = process.cpuUsage(); build(m, q, ps); const d = process.cpuUsage(u); return (d.user + d.system) / 1000; };
+    build(m, pS, ps); build(m, pP, ps); // warm both paths (shell cache, part hulls, JIT)
+    // best of five each, taken in turn, in process CPU ms so shared-machine load scales both together; free solids after each timed build
+    const time = (q: Params) => { const t = mark(), u = process.cpuUsage(); build(m, q, ps); const d = process.cpuUsage(u); release(t); return (d.user + d.system) / 1000; };
     let msS = Infinity, msP = Infinity;
-    for (let i = 0; i < 3; i++) { msS = Math.min(msS, time(pS)); msP = Math.min(msP, Math.max(1, time({ ...pS, soft: 0 }))); }
-    assert.ok(msS <= Math.max(2.75 * msP, msP + 700), `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} ms (${(msS / msP).toFixed(2)}x)`);
+    for (let i = 0; i < 5; i++) { msS = Math.min(msS, time(pS)); msP = Math.min(msP, Math.max(1, time(pP))); }
+    assert.ok(msS <= 3.15 * msP, `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} CPU ms (${(msS / msP).toFixed(2)}x)`);
+    console.log(`    styled ${msS.toFixed(0)} vs plain ${msP.toFixed(0)} CPU ms (${(msS / msP).toFixed(2)}x, limit 3.15x)`);
     release(f); }
 
   // 8. Zero-area face eliminated in concave pocket bevel notch (fitted 6x4 inner:2 org s6 tent:30 bowl:-14)
