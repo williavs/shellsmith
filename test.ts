@@ -3377,4 +3377,30 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(trsBulkVol > 6000, `TRS Jack nut bulkhead crippled by shifted spIdx (vol=${trsBulkVol.toFixed(1)} mm3)`);
   release(from);
   console.log('ok  dropped key-plate port preserves plateSafe/part pairing for later softPorts and nutBulkheads'); }
+// part sitting in the keycap travel volume above the plate warns once (oc_41); default crkbd/rev1 kit gets none of the three key warnings
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const oc41Parts: Part[] = [
+    { id: 1, name: '4600 QT Py', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -9.3, 10.9, -3.15, 3.15), ...cubeP(-4.5, 4.5, -10.9, -9.3, -0.6, 3.15)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 23.86773119705751, 162.50827656159007, -6.55, 1] },
+    { id: 2, name: '931 OLED 128x32 I2C', port: -1, points: new Float32Array(cubeP(-17, 17, -10.3, 10.3, -1.3, 1.3)), glass: new Float32Array([-13, -5, 13, -5, 13, 5, -13, -5, 13, 5, -13, 5]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 66.29925332515975, 158.00827656159007, 9.7, 1] },
+  ];
+  const oc41P: Params = { ...DEFAULTS, sw: 'mx', preset: 'ergodox_ez/base', finish: 'organic', soft: 11, tent: 12, bowl: -6, dish: 4, plate: 2.4, wall: 3, floor: 2.4, lip: 2.5, cradle: 0, screws: 0, clips: 0, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const rOc = build(m, oc41P, oc41Parts);
+  const capWarn = rOc.warn.filter(w => w.includes('sits under the keycaps'));
+  assert.deepEqual(capWarn, ['OLED 128x32 I2C sits under the keycaps: move it clear of the keys.'], `oc_41 cap-travel warning: ${JSON.stringify(rOc.warn)}`);
+  const isKeyWarn = (w: string) => w.includes('key plate') || w.includes('sits under the keycaps');
+  assert.equal(rOc.warn.filter(isKeyWarn).length, 1, `oc_41 expected exactly 1 key warning, got: ${JSON.stringify(rOc.warn)}`);
+  const kitP: Params = { ...DEFAULTS, preset: 'crkbd/rev1', thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const ks = layout(m, kitP), mcuAt = seat('crkbd/rev1', PRESETS['crkbd/rev1'].keys, ks, kitP.pitch, 'mcu')!, jackAt = seat('crkbd/rev1', PRESETS['crkbd/rev1'].keys, ks, kitP.pitch, 'jack')!;
+  const xs = ks.map(k => k.x), ys = ks.map(k => k.y), oledX = (Math.min(...xs) + Math.max(...xs)) / 2, oledY = Math.max(...ys) + kitP.pitch / 2 + 2 + 13.5;
+  const kitParts: Part[] = [
+    { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, mcuAt[0], mcuAt[1], -kitP.plate - 1 - 2.4, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, jackAt[0] - 1, jackAt[1], -kitP.plate - 1 - 4.6, 1] },
+    { id: 3, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, oledX, oledY, -1 - 1.9, 1] },
+  ];
+  const rKit = build(m, kitP, kitParts);
+  assert.deepEqual(rKit.warn.filter(isKeyWarn), [], `crkbd/rev1 default kit got key warnings: ${JSON.stringify(rKit.warn)}`);
+  release(from);
+  console.log('ok  part in keycap travel volume warns once (oc_41) and default crkbd/rev1 kit gets no key warnings'); }
 console.log('all checks passed');
