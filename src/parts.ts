@@ -156,7 +156,8 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   const extra = Object.assign(document.createElement('div'), { className: 'bits', onclick: (e: Event) => e.stopPropagation() });
   Object.assign(extra.style, { gridColumn: '1 / 4', display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: '0.85em' });
   const showBits = () => {
-    const live = (q.bits ?? []).filter(b => !(b.wall && b.wall === q.port));
+    // a keyboard is cut for a part's own opening only, so the others are offered in an enclosure alone (the mode changes only with no part in, main.ts)
+    const live = S.p.mode === 'box' ? (q.bits ?? []).filter(b => !(b.wall && b.wall === q.port)) : [];
     extra.replaceChildren();
     extra.hidden = !live.length;
     if (!live.length) return;
