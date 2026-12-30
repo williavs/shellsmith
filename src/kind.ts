@@ -16,7 +16,7 @@ const WANTS: [RegExp, Spot][] = [
   [/wroom|wrover|esp-12|^rf module|sipeed|coral/i, { bare: true }],                                              // a bare radio / compute module: no socket of its own
   [/sw_dip|potentiometer.*horizontal/i, { bare: true }],                                                         // a DIP switch's levers and a side-adjust trimmer's screw are no knob or wall slide to stand out (KiCad names slide DIPs 'SW_DIP_*_Slide')
   [/slide|js20\d/i, { port: -3, bare: true }],                                                                   // a slide switch's lever comes out through a wall (before 'switch' makes it a knob)
-  [/encoder|rotary|joystick|thumbstick|gamepad|potentiometer|neopot|neoslider|button|pb86|trellis|toggle|tactile|trackball/i, { stem: 0 }],             // stands up through the top
+  [/encoder|rotary|joystick|thumbstick|gamepad|potentiometer|neopot|neoslider|button|pb86|trellis|toggle|tactile|trackball|^rot_ec11|^sw_wurth_ws-entv_/i, { stem: 0 }],             // stands up through the top
   [/(tft|oled|e-?ink|display|segment|alphanum|lcd|8x8.*matrix).*(wing|bonnet|backpack)|whisplay|cheap yellow|pyportal|pybadge|pygamer|edgebadge|magtag|funhouse|hallowing|clue\b/i, { port: -1 }],                           // a display on a wing is still a display
   [/wing|bff|cowbell|bonnet|backpack/i, {}],                                                                     // rides on another board: no socket of its own
   [/slide switch|jack|usb|charger|micro ?sd|hdmi|mag connector|kb2040|pico|teensy|trinke|qt ?py|itsybitsy|feather|huzzah|metro|gemma|playground|grand central|matrix portal|esp32|rp2040|rp2350|nrf52|powerboost|pisugar|rj45|rj11|dvi|barrel/i, { port: -3 }],   // plugs in through a wall
@@ -28,8 +28,9 @@ const WANTS: [RegExp, Spot][] = [
   [/^fuse:|^fuse_\d/i, { bare: true }],                                                                           // bare fuses and fuseholders (KiCad Fuse:, SparkFun Fuse_<dim>)
   [/^(?:lily|neo|nina)-|^sam_ap\d/i, { bare: true }],                                                             // bare u-blox SMD RF / GNSS modules
   [/^sw_wurth_(?!ws-(?:totv|pb|mitv|sl|tat[uv]|rotu|tasv_430152(?:07|08|09|13)))/i, { bare: true }],              // bare Würth switches whose 8c56745 sockets are body/leads only (actuators on +z or internal DIPs); actuator-opening families stay non-bare
-  [/^ds04-254|^tact switch smd (?:4\.|6x6mm$)|^tact_switch_12mm$|^silde_switch_smd$|^sw_(?:06_smd|kailh_|mx6c-|ssss)|^navigation_smd_|^rot_ec11e$|^cmi-1275c|^microswitch-/i, { bare: true }],  // bare DIP / top-actuated / non-actuator-socket switches; switches whose only actuator opening was a wall socket stay non-bare
-  [/^led_pth_|^cbi_led_|^led-5mm$|^rgb-led-5mm$|light_pipe|^t1_34$/i, { bare: true }],                            // bare THT LEDs and light pipes
+  [/^ds04-254|^tact switch smd (?:4\.|6x6mm$)|^tact_switch_12mm$|^silde_switch_smd$|^sw_(?:06_smd|kailh_|mx6c-|ssss)|^navigation_smd_|^cmi-1275c|^microswitch-/i, { bare: true }],  // bare DIP / top-actuated / non-actuator-socket switches; switches whose only actuator opening was a wall socket stay non-bare
+  [/^t1_34$/i, { port: -2, bare: true }],                                                                         // 5 mm THT LED (FreeCAD T1_34): spherical lens sits on end A (+x)
+  [/^led_pth_|^cbi_led_|^led-5mm$|^rgb-led-5mm$|light_pipe/i, { bare: true }],                                    // bare THT LEDs and light pipes
   [/^(?:atmega328_optiboot|attiny85$|dip-|smdip-|to-220|to-263|mosfet-|q5-dd_)/i, { bare: true }],                // bare ICs, transistors and semiconductor packages
   [/^(?:mlx90614|2831 photo transistor|component_ir$|dht22 \/ am2302|pmw3360$)/i, { bare: true }],               // bare IR, photo, humidity and optical sensors
   [/^rob-\d+|^screw_(?:4-40|m3)$|^heat-sink-|^mounting_sinhoo_/i, { bare: true }],                                // bare mechanical hardware (Actobotics brackets, screws, heatsinks, solder standoffs)
