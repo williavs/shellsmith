@@ -3209,26 +3209,45 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(outVol < 0.1, `seam outline clip: crkbd@t0 rim=3 has ${outVol.toFixed(2)} mm³ outside rim=4 plan silhouette`);
   const overBot = r.solid.project().subtract(fill2(r.base.project()).offset(p.fit, 'Round')).area();
   assert.ok(overBot < 0.05, `seam outline clip: crkbd@t0 rim=3 overhangs bottom plate by ${overBot.toFixed(2)} mm²`);
-  // Join height >= 1.2 mm for rim=3 and rim=2.5
-  for (const rim of [3, 2.5]) {
-    const f = mark(), pp = settle({ ...p, rim }), r0 = build(m, pp, []), rr = build(m, pp, crkbdPs()), o = openings(m, crkbdPs(), pp);
-    const cP = rr.solid.transform(inv(rr.plate) as never), c0P = r0.solid.transform(inv(r0.plate) as never);
-    const roofP = c0P.project(), outerP = cP.project(), deckP = outerP.subtract(roofP);
-    const excl = m.CrossSection.union([...o.grown.map(g => g.project()), ...o.ports.map(g => g.project())]).offset(0.5, 'Round');
-    const strip = deckP.intersect(roofP.offset(0.7, 'Round')).subtract(roofP.offset(0.3, 'Round')).intersect(outerP.offset(-pp.wall - 0.3, 'Round')).subtract(excl);
-    let minH = Infinity;
+  // Join height >= 1.2 mm: flat crkbd@t0 (rim=3, rim=2.5 with KB2040 + TRS) and tented crkbd/rev1@t14 (rim=3, plate=3, wall=2.4, no parts:
+  // every key lies in one plane and the notch/ear deck sits at plate top, so thinSeam is true). The sofle@t14 case that stood here before
+  // passed with the seam switched off: plate-frame projection smeared its tilted walls over the deck into a 0.036 mm² wall/plate sliver
+  // reading 2.08 mm, and its two parts occluded the whole deck-to-roof strip. Here deck and roof come from the built solid itself (plate
+  // frame sheared along world Z so vertical walls align, sliced above the plate and below the seam), so no-part boards are measurable too.
+  const mul4 = (A: number[], B: number[]) => Array.from({ length: 16 }, (_, k) => {
+    const r = k & 3, c = k >> 2;
+    return A[r] * B[c * 4] + A[r + 4] * B[c * 4 + 1] + A[r + 8] * B[c * 4 + 2] + A[r + 12] * B[c * 4 + 3];
+  });
+  const counts: number[] = [];
+  for (const [tag, pp, mk] of [
+    ['crkbd@t0 rim=3', settle({ ...p, rim: 3 }), crkbdPs],
+    ['crkbd@t0 rim=2.5', settle({ ...p, rim: 2.5 }), crkbdPs],
+    ['crkbd@t14 rim=3', settle({ ...DEFAULTS, preset: 'crkbd/rev1', tent: 14, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 3, wall: 2.4 }), () => []],
+  ] as [string, Params, () => Part[]][]) {
+    const f = mark(), rr = build(m, pp, mk()), o = openings(m, mk(), pp);
+    const M = rr.plate, T = mul4([1, 0, 0, 0, 0, 1, 0, 0, -M[2] / M[10], -M[6] / M[10], 1, 0, 0, 0, 0, 1], inv(M));
+    const cS = rr.solid.transform(T as never);
+    const sHi = cS.slice(Math.max(0.15, Math.min(0.3, (pp.plate - 1.2) * 0.5))), sLo = cS.slice(-(pp.plate + 1.2) / 2);
+    const inner = fill2(cS.project()).offset(-pp.wall - 0.3, 'Round');
+    const deck = sHi.subtract(sLo).intersect(inner);
+    const roof = m.CrossSection.union(sLo.intersect(inner).decompose().filter(c => c.area() > 50));
+    const excl = m.CrossSection.union([...o.grown.map(g => g.transform(M as never).transform(T as never).project()), ...o.ports.map(g => g.transform(M as never).transform(T as never).project())]).offset(0.5, 'Round');
+    const strip = deck.intersect(roof.offset(0.7, 'Round')).subtract(roof.offset(0.3, 'Round')).subtract(excl);
+    let minH = Infinity, seen = 0;
     for (const poly of strip.toPolygons() as [number, number][][]) for (let i = 0; i < poly.length; i += Math.max(1, Math.floor(poly.length / 16))) {
-      const hD = cP.intersect(m.Manifold.cube([0.08, 0.08, 30], true).translate([poly[i][0], poly[i][1], 0]));
+      const hD = cS.intersect(m.Manifold.cube([0.08, 0.08, 30], true).translate([poly[i][0], poly[i][1], 0]));
       if (hD.isEmpty() || hD.volume() < 1e-4) continue;
       const inPl = hD.trimByPlane([0, 0, -1], 0).trimByPlane([0, 0, 1], -pp.plate).volume() / (0.08 * 0.08);
-      if (inPl < minH) minH = inPl;
+      if (inPl < minH) minH = inPl; seen++;
     }
-    assert.ok(minH >= 1.19, `crkbd@t0 rim=${rim} join height ${minH.toFixed(3)} < 1.2`);
-    assert.ok(checkFile(`kh_${rim}`, stl(rr.body, false)).ok, `crkbd@t0 rim=${rim} failed check()`);
+    assert.ok(seen > 0, `${tag}: no point along the seam to measure`);
+    assert.ok(minH >= 1.19, `${tag} join height ${minH.toFixed(3)} < 1.2`);
+    assert.ok(checkFile(`kh_${tag.replace(/[^a-z0-9]/g, '_')}`, stl(rr.body, false)).ok, `${tag} failed check()`);
+    counts.push(seen);
     release(f);
   }
   release(from);
-  console.log('ok  seam outline clip: crkbd@t0 rim=3 stays inside rim=4 silhouette, zero bottom overhang, join >= 1.2 mm'); }
+  console.log(`ok  seam outline clip: crkbd@t0 rim=3 stays inside rim=4 silhouette, zero bottom overhang; join >= 1.2 mm flat and tented (crkbd@t14) on ${counts.join('/')} points`); }
 { // level0 gate: a bowled board that would take the seam (splitkb/kyria/rev3 bowl=-20) keeps the body volume it has on 2eefaa6
   const from = mark();
   const p: Params = { ...DEFAULTS, preset: 'splitkb/kyria/rev3', sw: 'low', screw: 'm2', plate: 2, rim: 2, wall: 2, floor: 2, lip: 2, tent: 20, bowl: -20, screws: 7, insert: 1, clips: 0 };
