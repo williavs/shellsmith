@@ -779,11 +779,37 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     assert.ok(xor < 1, `seat z=0 base merged-read XOR ${xor.toFixed(2)} mm³`);
     release(from);
   }
-  { // u20 req B: when mesh()'s volume guard trips, fall back silently to re-read + simplify (counted in meshGuardTrips, no user warning, no STEP throw, passes check())
+  { // u20 req B: seed1919#155 and seed1919#140 had level === TOP coplanar seams that tripped the guard; with the seam join fix they build clean (check ok, toStep ok, seed1919#155 join >= 1.2 mm)
+    const invP = (M: number[]) => [M[0], M[4], M[8], 0, M[1], M[5], M[9], 0, M[2], M[6], M[10], 0, -(M[0] * M[12] + M[1] * M[13] + M[2] * M[14]), -(M[4] * M[12] + M[5] * M[13] + M[6] * M[14]), -(M[8] * M[12] + M[9] * M[13] + M[10] * M[14]), 1];
+    const fill2 = (cs: ReturnType<typeof m.CrossSection.square>) => new m.CrossSection((cs.toPolygons() as [number, number][][]).filter(pg => pg.reduce((s, a, i) => s + a[0] * pg[(i + 1) % pg.length][1] - pg[(i + 1) % pg.length][0] * a[1], 0) > 0), 'Positive');
+    for (const [name, p, checkJoin] of [
+      ['seed1919#155', { ...DEFAULTS, sw: 'choc', preset: 'zmk/glove80', tent: 7, tilt: -10, plate: 2, rim: 2, wall: 2, lip: 6, screws: 8 }, true],
+      ['seed1919#140', { ...DEFAULTS, preset: 'ergodox_ez/base', tent: 7, plate: 6, rim: 6, wall: 4, floor: 4, lip: 0, screws: 4, hinge: 1 }, false],
+    ] as [string, Params, boolean][]) {
+      const from = mark();
+      const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
+      assert.ok(chk.ok, `${name}: body failed check: ${chk.issues.join('; ')}`);
+      assert.ok(!r.warn.some(w => w.includes('sliver')), `${name}: must not warn user, got: ${r.warn.join('; ')}`);
+      toStep(r.body, false, name);
+      if (checkJoin) {
+        const cP = r.solid.transform(invP(r.plate) as never), inner = fill2(cP.slice(1.5)).offset(-p.wall - 0.5, 'Round');
+        const deck = cP.slice(1.5).intersect(inner), roof = fill2(cP.slice(-1.5).intersect(inner)).subtract(deck);
+        const strip = deck.intersect(roof.offset(0.7, 'Round')).subtract(roof.offset(0.3, 'Round'));
+        let minH = Infinity, n = 0;
+        for (const poly of strip.toPolygons() as [number, number][][]) for (let i = 0; i < poly.length; i += Math.max(1, Math.floor(poly.length / 12))) {
+          const hD = cP.intersect(m.Manifold.cube([0.08, 0.08, 40], true).translate([poly[i][0], poly[i][1], 0]));
+          if (hD.isEmpty() || hD.volume() < 1e-4) continue;
+          const inPl = hD.trimByPlane([0, 0, -1], 0).trimByPlane([0, 0, 1], -p.plate).volume() / (0.08 * 0.08);
+          if (inPl < minH) minH = inPl; n++;
+        }
+        assert.ok(n > 0 && minH >= 1.19, `${name}: expected join >= 1.2 mm, got minH=${minH.toFixed(3)} (n=${n})`);
+      }
+      release(from);
+    }
+    // u20 req B (guard coverage): when mesh()'s volume guard trips, fall back silently to re-read + simplify (counted in meshGuardTrips, no user warning, no STEP throw, passes check())
     for (const [name, p] of [
-      ['seed1919#155', { ...DEFAULTS, sw: 'choc', preset: 'zmk/glove80', tent: 7, tilt: -10, plate: 2, rim: 2, wall: 2, lip: 6, screws: 8 }],
-      ['seed1919#140', { ...DEFAULTS, preset: 'ergodox_ez/base', tent: 7, plate: 6, rim: 6, wall: 4, floor: 4, lip: 0, screws: 4, hinge: 1 }],
-    ] as [string, Params][]) {
+      ['r110#50157', { ...DEFAULTS, sw: 'choc', screw: 'm2', preset: 'lets_split/rev2', tent: 21, tilt: 8, bowl: 0, dish: 2, plate: 2.9, rim: 0, wall: 2.17, floor: 2.4, lip: 4.59, fit: 0.05, screws: 1, clips: 1 }],
+          ] as [string, Params][]) {
       const from = mark(), trips0 = meshGuardTrips;
       const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
       assert.ok(chk.ok, `${name}: body failed check: ${chk.issues.join('; ')}`);
@@ -3135,4 +3161,56 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(wants('Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', edged.clone()).bare, undefined, 'speaker|buzzer is mixed: not bare');
   release(from);
   console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flag on DIP switches, trimmers, batteries and slide switches'); }
+{ // keyhole seam join: tie deck to key plate by >= 1.2 mm when TOP - 1.2 < level <= TOP; level <= TOP - 1.2 and level > TOP unchanged
+  const from = mark();
+  const inv = (M: number[]) => [M[0], M[4], M[8], 0, M[1], M[5], M[9], 0, M[2], M[6], M[10], 0, -(M[0] * M[12] + M[1] * M[13] + M[2] * M[14]), -(M[4] * M[12] + M[5] * M[13] + M[6] * M[14]), -(M[8] * M[12] + M[9] * M[13] + M[10] * M[14]), 1];
+  const ring = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const kbP = new Float32Array(cube(-17.09, 17.09, -8.89, 8.89, -2.38, 2.38));
+  const trsP = new Float32Array([...cube(-4, 4, -13.8, 9.8, -4, 4), ...ring(3.15, 9.8), ...ring(3.15, 13.8)]);
+  const wired = (km: number[], tm: number[]): Part[] => [
+    { id: 1, name: '5302 KB2040', port: -3, points: kbP, matrix: km },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsP, matrix: tm },
+  ];
+  const minJoinHeight = (p: Params, ps: Part[]) => {
+    const r0 = build(m, p, []), r = build(m, p, ps), o = openings(m, ps, p);
+    const cP = r.solid.transform(inv(r.plate) as never), c0P = r0.solid.transform(inv(r0.plate) as never);
+    const roofP = c0P.project(), outerP = cP.project(), deckP = outerP.subtract(roofP);
+    const excl = m.CrossSection.union([...o.grown.map(g => g.project()), ...o.ports.map(g => g.project())]).offset(0.5, 'Round');
+    const strip = deckP.intersect(roofP.offset(0.7, 'Round')).subtract(roofP.offset(0.3, 'Round')).intersect(outerP.offset(-p.wall - 0.3, 'Round')).subtract(excl);
+    let minH = Infinity;
+    for (const poly of strip.toPolygons() as [number, number][][]) {
+      for (let i = 0; i < poly.length; i += Math.max(1, Math.floor(poly.length / 16))) {
+        const [x, y] = poly[i], pr = m.Manifold.cube([0.08, 0.08, 30], true).translate([x, y, 0]), hD = cP.intersect(pr);
+        if (hD.isEmpty() || hD.volume() < 1e-4) continue;
+        const inPl = hD.trimByPlane([0, 0, -1], 0).trimByPlane([0, 0, 1], -p.plate).volume() / (0.08 * 0.08);
+        if (inPl < minH) minH = inPl;
+      }
+    }
+    return { minH, r };
+  };
+  const crkbdPs = () => wired([0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -5.6769, 46.53915, -6.38, 1], [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -9.3439, 17.96415, -8, 1]);
+  // 1. level == TOP (rim=3, plate=3) and level == TOP - 0.5 (rim=2.5, plate=3): join height >= 1.2 mm (live is 0.0 and 0.5)
+  for (const rim of [3, 2.5]) {
+    const f = mark(), p = settle({ ...BOARD, preset: 'crkbd/rev1', tent: 0, tilt: 0, bowl: 0, dish: 0, plate: 3, rim });
+    const { minH, r } = minJoinHeight(p, crkbdPs());
+    assert.ok(minH >= 1.19, `crkbd@t0 rim=${rim} join height ${minH.toFixed(3)} < 1.2`);
+    assert.ok(checkFile(`kh_${rim}`, stl(r.body, false)).ok, `crkbd@t0 rim=${rim} failed check()`);
+    release(f);
+  }
+  // 2. sofle/rev1@t14 rim=3 (level == TOP, tented): join height >= 1.2 mm
+  { const f = mark(), p = settle({ ...BOARD, preset: 'sofle/rev1', tent: 14, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 3 });
+    const ps = wired([0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -0.9275, 70.749695, -6.38, 1], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -14.453, 80.655695, -8, 1]);
+    const { minH, r } = minJoinHeight(p, ps);
+    assert.ok(minH >= 1.19, `sofle@t14 rim=3 join height ${minH.toFixed(3)} < 1.2`);
+    assert.ok(checkFile('kh_sofle', stl(r.body, false)).ok, 'sofle@t14 rim=3 failed check()');
+    release(f); }
+  // 3. rim=1 (level <= TOP - 1.2) and rim=4 (level > TOP) stay untouched (join >= 2.0 at rim=1; clean check() at rim=4)
+  { const f = mark(), p1 = settle({ ...BOARD, preset: 'crkbd/rev1', tent: 0, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 1 });
+    const { minH } = minJoinHeight(p1, crkbdPs());
+    assert.ok(Math.abs(minH - 2.0) < 0.02, `crkbd@t0 rim=1 join height ${minH.toFixed(3)} != 2.0`);
+    const p4 = settle({ ...BOARD, preset: 'crkbd/rev1', tent: 0, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 4 }), r4 = build(m, p4, crkbdPs());
+    assert.ok(checkFile('kh_r4', stl(r4.body, false)).ok, 'crkbd@t0 rim=4 failed check()');
+    release(f); }
+  release(from);
+  console.log('ok  keyhole seam join >= 1.2 mm for TOP-1.2 < level <= TOP, rim=1 and level > TOP untouched'); }
 console.log('all checks passed');

@@ -1348,11 +1348,15 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     // the wall under the skin's edge. Its top FOLLOWS THE SKIN; it only rises to the deck beside a deck, or to the rim when one is asked for
     const beside = deckW.offset(p.wall + 0.2, 'Round');
     const crown = Manifold.union([underTop, under(beside, level), ...(p.rim > 0 ? [under(outerW, p.rim)] : [])]);
+    // Tie deck to key plate by >= 1.2 mm when TOP - 1.2 < level <= TOP (a thinner seam splits along layer lines).
+    const thinSeam = level > TOP - 1.2 && level <= TOP && !deckW.isEmpty();
+    const seamClear = thinSeam && hulls.length ? Manifold.union(hulls.map(h => { const hw = W(h); return Manifold.hull([hw, hw.project().extrude(1e-3)]); })) : none;
+    const seam = thinSeam ? under(deckW.offset(0.4, 'Round').intersect(roofW.offset(p.wall + 0.4, 'Round')), level).subtract(under(innerW, -1.2)).subtract(seamClear) : none;
     const ring = tall(roofW.subtract(roofM.offset(-p.wall, 'Round'))).intersect(crown)
-      .subtract(level > TOP && !deckW.isEmpty()
-        ? underSkin.intersect(tall(innerW.subtract(beside))).add(under(innerW.intersect(beside), level - TOP).subtract(overBot))
-        : underSkin.intersect(tall(innerW)).subtract(tall(beside).subtract(under(beside, level - TOP))).add(under(innerW, level - TOP).subtract(underTop)));   // hollow under the skin inside the outline; when level > TOP beside a deck, overBot keeps the step wall above the skin's underside
-    plainParts = [deck, skin, ring, ...mends];
+      .subtract((level > TOP || thinSeam) && !deckW.isEmpty()
+        ? underSkin.intersect(tall(innerW.subtract(beside))).add(under(innerW.intersect(beside), level - TOP).subtract(thinSeam ? overBot.subtract(seamClear) : overBot))
+        : underSkin.intersect(tall(innerW)).subtract(tall(beside).subtract(under(beside, level - TOP))).add(under(innerW, level - TOP).subtract(underTop)));   // hollow under the skin inside the outline; when level > TOP - 1.2 beside a deck, overBot keeps the step wall above the skin's underside
+    plainParts = [deck, skin, ring, ...(thinSeam ? [seam] : []), ...mends];
   } else {
     // soft outline: outerW is innerW dilated by softReach. Every point on outerW has a unique shortest segment to ∂innerW,
     // so moving inward along that segment by any d in [0, tuck] (or roll) is guaranteed simple (non-crossing) and at least `wall` outside innerW.
