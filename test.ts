@@ -25,7 +25,7 @@ import { stl } from './src/stl.ts';
 import { step as toStep } from './src/step.ts';
 import { bom, check as checkFile, csv, flat, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
-import { CLEAR, hullOf, openings } from './src/openings.ts';
+import { CLEAR, SKIN, hullOf, openings } from './src/openings.ts';
 import { CAP_PIN, FLANGE_AIR, RIM, capClear, holders } from './src/mount.ts';
 import { fit } from './src/fit.ts';
 import { clipSpots } from './src/clips.ts';
@@ -3204,6 +3204,41 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  bare preset link matches presetBase and builds warn-free'); }
+// capRimCuts stays inside per-key vertical cap columns so merged thumb lumps do not thin a neighbouring finger's recess wall
+{ const from = mark();
+  // thumbY -3.5 puts the k26/k27 rim lump where the bowled push leaves it, without thumb-wall
+  const p = settle({ ...DEFAULTS, ...presetBase('lily58/rev1'), preset: 'lily58/rev1', bowl: 15, thumbY: -3.5, finish: 'organic', soft: 8, fit: 0.25 } as Params);
+  const r = build(m, p, []), sw = SWITCHES[p.sw], W = (s: any) => s.transform(r.plate as never);
+  assert.deepEqual(r.warn, [], 'lily58 b15 organic warned');
+  const k19 = r.keys[19], k26 = r.keys[26];
+  const lb = (k: typeof k19, w: number, h: number, x: number, y: number, lo: number, hi: number) =>
+    m.Manifold.cube([w, h, hi - lo], true).translate([x, y, (lo + hi) / 2]).transform(k.m as never);
+  const plugs = W(m.Manifold.union(r.keys.map(k => lb(k, sw.hole + 0.04, sw.hole + 0.04, 0, 0, -p.plate - 0.1, 0.2))));
+  const projPolys = (r.solid.project().toPolygons() as [number, number][][]).filter(ring => ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0) > 0);
+  const fl = new m.CrossSection(projPolys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+  const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+  const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 10, bb.max[1] - bb.min[1] + 10, bb.max[2] - bb.min[2] + 10]).translate([bb.min[0] - 5, bb.min[1] - 5, bb.min[2] - 5]);
+  const air = env.subtract(S), inner = air.decompose().filter(c => c.volume() > 1000 && c.boundingBox().min[0] > bb.min[0] - 4);
+  assert.ok(inner.length > 0, 'lily58 b15 organic cavity not sealed');
+  const cav = m.Manifold.union(inner), outV = air.subtract(cav);
+  const P = new THREE.Matrix4().fromArray(r.plate);
+  const p19 = new THREE.Vector3(0, -sw.hole / 2, -p.plate - sw.below / 2).applyMatrix4(new THREE.Matrix4().fromArray(k19.m)).applyMatrix4(P);
+  const p26 = new THREE.Vector3(0, (sw.keycap[1] + 1) / 2, 0).applyMatrix4(new THREE.Matrix4().fromArray(k26.m)).applyMatrix4(P);
+  const mid = p19.clone().add(p26).multiplyScalar(0.5);
+  const crop = m.Manifold.cube([16, 16, 16], true).translate([mid.x, mid.y, mid.z]);
+  const cavC = cav.intersect(crop), outC = outV.intersect(crop), bodyC = r.solid.intersect(crop);
+  assert.ok(Number.isFinite(bodyC.volume()) && bodyC.volume() > 10 && cavC.volume() > 10 && outC.volume() > 10, 'lily58 k19/k26 crop empty');
+  const s2 = Math.SQRT1_2, dirs = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[s2,s2,0],[s2,-s2,0],[-s2,s2,0],[-s2,-s2,0],[s2,0,s2],[s2,0,-s2],[-s2,0,s2],[-s2,0,-s2],[0,s2,s2],[0,s2,-s2],[0,-s2,s2],[0,-s2,-s2]];
+  const flTop = p.floor + p.lip + 0.3;
+  const thinAt = (d: number) => dirs.some(([dx, dy, dz]) => {
+    const h = cavC.translate([dx * d, dy * d, dz * d]).intersect(outC);
+    return !h.isEmpty() && h.volume() > 0.003 && h.decompose().some(c => c.volume() > 0.003 && c.boundingBox().max[2] >= flTop + 0.15);
+  });
+  let wall = SKIN;
+  if (thinAt(SKIN)) { let lo = 0, hi = SKIN; for (let it = 0; it < 7; it++) { const d = (lo + hi) / 2; if (thinAt(d)) hi = d; else lo = d; } wall = hi; }
+  assert.ok(Number.isFinite(wall) && wall >= SKIN, `lily58 b15 organic k19/k26 wall ${wall.toFixed(2)} mm < SKIN (${SKIN} mm)`);
+  release(from);
+  console.log(`ok  lily58 b15 organic k19/k26 rim-cut wall >= ${SKIN} mm (${wall.toFixed(2)} mm)`); }
 // actuator openings for encoders (ROT_EC11*, SW_Wurth_WS-ENTV_*) and T1_34 LED lens (-2)
 { const from = mark();
   const encGeo = () => {
@@ -3358,4 +3393,155 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// soft pBumps use 2 mm cells and sample triangle interiors, eliminating flat-top display rim cusps, roof sag and slope ripple
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const parts: Part[] = [
+    { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -0.9275, 73.9497, -6.4, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13.725, 82.1397, -14.4, 1] },
+    { id: 3, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 57.15, 105.2897, 9.1, 1] },
+  ];
+  const rayTopZ = (pos: Float32Array, idx: Uint32Array, x: number, y: number) => {
+    let best = -Infinity;
+    for (let t = 0; t < idx.length; t += 3) {
+      const ia = idx[t] * 3, ib = idx[t + 1] * 3, ic = idx[t + 2] * 3;
+      const ax = pos[ia], ay = pos[ia + 1], az = pos[ia + 2], bx = pos[ib], by = pos[ib + 1], bz = pos[ib + 2], cx = pos[ic], cy = pos[ic + 1], cz = pos[ic + 2];
+      if (x < Math.min(ax, bx, cx) - 1e-6 || x > Math.max(ax, bx, cx) + 1e-6 || y < Math.min(ay, by, cy) - 1e-6 || y > Math.max(ay, by, cy) + 1e-6) continue;
+      const d00 = bx - ax, d01 = cx - ax, d10 = by - ay, d11 = cy - ay, det = d00 * d11 - d01 * d10;
+      if (Math.abs(det) < 1e-12) continue;
+      const u = ((x - ax) * d11 - d01 * (y - ay)) / det, v = (d00 * (y - ay) - (x - ax) * d10) / det;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) {
+        const z = az + u * (bz - az) + v * (cz - az), e1z = bz - az, e2z = cz - az;
+        const nx = d10 * e2z - e1z * d11, ny = e1z * d01 - d00 * e2z, nl = Math.hypot(nx, ny, det);
+        if (nl > 1e-12 && det / nl > 0.3 && z > best) best = z;
+      }
+    }
+    return best > -Infinity ? best : null;
+  };
+  const p: Params = { ...DEFAULTS, preset: 'lily58/rev1', finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const r = build(m, p, parts), roofNeed = Math.max(1.6, Math.min(p.wall, p.plate));
+  const oledW = hullOf(m, parts[2]).transform(parts[2].matrix as never).transform(r.plate as never);
+  const obb = oledW.boundingBox(), om = oledW.getMesh();
+  let minClr = Infinity, maxClr = -Infinity;
+  for (let x = obb.min[0] + 0.5; x <= obb.max[0] - 0.5; x += 1) for (let y = obb.min[1] + 0.5; y <= obb.max[1] - 0.5; y += 1) {
+    const oz = rayTopZ(om.vertProperties, om.triVerts, x, y);
+    if (oz === null) continue;
+    const bz = rayTopZ(r.body.pos, r.body.idx, x, y);
+    if (bz === null || bz <= oz) continue;
+    const c = bz - oz;
+    if (c < minClr) minClr = c;
+    if (c > maxClr) maxClr = c;
+  }
+  const slopeYs: number[] = [];
+  for (let y = obb.min[1] + 4; y <= obb.max[1] - 4; y += 0.5) { const z = rayTopZ(r.body.pos, r.body.idx, obb.max[0] + 9, y); if (z !== null) slopeYs.push(z); }
+  const peaks: number[] = [], troughs: number[] = [];
+  for (let i = 1; i < slopeYs.length - 1; i++) {
+    if (slopeYs[i] > slopeYs[i - 1] && slopeYs[i] >= slopeYs[i + 1]) peaks.push(slopeYs[i]);
+    if (slopeYs[i] < slopeYs[i - 1] && slopeYs[i] <= slopeYs[i + 1]) troughs.push(slopeYs[i]);
+  }
+  const ripple = peaks.length && troughs.length ? Math.max(...peaks) - Math.min(...troughs) : 0;
+  const { pos: vp, idx: tv } = r.body, nt = tv.length / 3, fnx = new Float64Array(nt), fny = new Float64Array(nt), fnz = new Float64Array(nt);
+  const edges = new Map<string, number[]>();
+  for (let t = 0; t < nt; t++) {
+    const ia = tv[3 * t], ib = tv[3 * t + 1], ic = tv[3 * t + 2], a = ia * 3, b = ib * 3, c = ic * 3;
+    const ux = vp[b] - vp[a], uy = vp[b + 1] - vp[a + 1], uz = vp[b + 2] - vp[a + 2], vx = vp[c] - vp[a], vy = vp[c + 1] - vp[a + 1], vz = vp[c + 2] - vp[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
+    if (l > 0) { fnx[t] = nx / l; fny[t] = ny / l; fnz[t] = nz / l; }
+    for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]]) { const k = u < v ? `${u}_${v}` : `${v}_${u}`, arr = edges.get(k); if (arr) arr.push(t); else edges.set(k, [t]); }
+  }
+  let maxRimDih = 0;
+  for (const [k, ts] of edges) {
+    if (ts.length !== 2) continue;
+    const [t1, t2] = ts;
+    if (!(fnz[t1] > 0.5 && fnz[t2] > 0.5)) continue;
+    const [u, v] = k.split('_').map(Number), mx = (vp[u * 3] + vp[v * 3]) / 2, my = (vp[u * 3 + 1] + vp[v * 3 + 1]) / 2, mz = (vp[u * 3 + 2] + vp[v * 3 + 2]) / 2;
+    if (mx < obb.min[0] - 2 || mx > obb.max[0] + 2 || my < obb.min[1] + 2 || my > obb.max[1] - 2 || mz < obb.min[2] + 2) continue;
+    const deg = Math.acos(Math.max(-1, Math.min(1, fnx[t1] * fnx[t2] + fny[t1] * fny[t2] + fnz[t1] * fnz[t2]))) * 180 / Math.PI;
+    if (deg > maxRimDih) maxRimDih = deg;
+  }
+  const dip = maxClr - minClr;
+  assert.ok(minClr >= roofNeed && dip < 0.25 && maxRimDih < 15 && ripple < 0.03,
+    `lily58 organic +12 display rim cusp/ripple: minClr=${minClr.toFixed(2)} (need>=${roofNeed}), dip=${dip.toFixed(2)} mm (<0.25), rimDih=${maxRimDih.toFixed(1)} deg (<15), ripple=${ripple.toFixed(3)} mm (<0.03)`);
+  release(from);
+  console.log('ok  organic 2 mm pBumps + interior triangle sampling eliminate raised-display rim cusp, roof sag and slope ripple'); }
+// soft top grid refines to 1.5 mm (G/2) under part bumps while keeping 3 mm elsewhere, halving slope strip band dihedral without cracks
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const parts: Part[] = [
+    { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -0.9275, 73.9497, -6.4, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13.725, 82.1397, -14.4, 1] },
+    { id: 3, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 57.15, 105.2897, 9.1, 1] },
+  ];
+  const p: Params = { ...DEFAULTS, preset: 'lily58/rev1', finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const r = build(m, p, parts);
+  assert.equal(String(r.solid.status()), 'NoError', `lily58 organic +12 solid status: ${r.solid.status()}`);
+  assert.equal(r.solid.decompose().length, 1, `lily58 organic +12 lump count: ${r.solid.decompose().length}`);
+  const obb = hullOf(m, parts[2]).transform(parts[2].matrix as never).transform(r.plate as never).boundingBox();
+  const yMid = (obb.min[1] + obb.max[1]) / 2, { pos, idx } = r.body;
+  const hitNormal = (x: number, y: number): [number, number, number] | null => {
+    let bestZ = -Infinity, bn: [number, number, number] | null = null;
+    for (let t = 0; t < idx.length; t += 3) {
+      const ia = idx[t] * 3, ib = idx[t + 1] * 3, ic = idx[t + 2] * 3;
+      const ax = pos[ia], ay = pos[ia + 1], az = pos[ia + 2], bx = pos[ib], by = pos[ib + 1], bz = pos[ib + 2], cx = pos[ic], cy = pos[ic + 1], cz = pos[ic + 2];
+      if (x < Math.min(ax, bx, cx) - 1e-6 || x > Math.max(ax, bx, cx) + 1e-6 || y < Math.min(ay, by, cy) - 1e-6 || y > Math.max(ay, by, cy) + 1e-6) continue;
+      const d00 = bx - ax, d01 = cx - ax, d10 = by - ay, d11 = cy - ay, det = d00 * d11 - d01 * d10;
+      if (Math.abs(det) < 1e-12) continue;
+      const u = ((x - ax) * d11 - d01 * (y - ay)) / det, v = (d00 * (y - ay) - (x - ax) * d10) / det;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) {
+        const z = az + u * (bz - az) + v * (cz - az), e1z = bz - az, e2z = cz - az;
+        const nx = d10 * e2z - e1z * d11, ny = e1z * d01 - d00 * e2z, nl = Math.hypot(nx, ny, det);
+        if (nl > 1e-12 && det / nl > 0.5 && z > bestZ) { bestZ = z; bn = [nx / nl, ny / nl, det / nl]; }
+      }
+    }
+    return bn;
+  };
+  let maxBandDeg = 0, prevN: [number, number, number] | null = null;
+  for (let x = obb.max[0] + 2; x <= obb.max[0] + 28; x += 0.1) {
+    const n = hitNormal(x, yMid);
+    if (!n) { prevN = null; continue; }
+    if (prevN) {
+      const deg = Math.acos(Math.max(-1, Math.min(1, prevN[0] * n[0] + prevN[1] * n[1] + prevN[2] * n[2]))) * 180 / Math.PI;
+      if (deg > maxBandDeg) maxBandDeg = deg;
+    }
+    prevN = n;
+  }
+  assert.ok(maxBandDeg > 0 && maxBandDeg < 7, `lily58 organic +12 slope band dihedral ${maxBandDeg.toFixed(1)} deg (need < 7 deg)`);
+  release(from);
+  console.log('ok  organic 1.5 mm local bump grid halves raised-display slope band dihedral without T-junction cracks'); }
+// capRimCuts hulls stay clipped to per-key vertical cap columns so adjacent curved-row keys cannot bridge over a raised OLED roof (oc_41)
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const parts: Part[] = [
+    { id: 1, name: '4600 QT Py', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -9.3, 10.9, -3.15, 3.15), ...cubeP(-4.5, 4.5, -10.9, -9.3, -0.6, 3.15)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 23.86773119705751, 162.50827656159007, -6.55, 1] },
+    { id: 2, name: '931 OLED 128x32 I2C', port: -1, points: new Float32Array(cubeP(-17, 17, -10.3, 10.3, -1.3, 1.3)), glass: new Float32Array([-13, -5, 13, -5, 13, 5, -13, -5, 13, 5, -13, 5]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 66.29925332515975, 158.00827656159007, 9.7, 1] },
+  ];
+  const rayTopZ = (pos: Float32Array, idx: Uint32Array, x: number, y: number) => {
+    let best = -Infinity;
+    for (let t = 0; t < idx.length; t += 3) {
+      const ia = idx[t] * 3, ib = idx[t + 1] * 3, ic = idx[t + 2] * 3;
+      const ax = pos[ia], ay = pos[ia + 1], az = pos[ia + 2], bx = pos[ib], by = pos[ib + 1], bz = pos[ib + 2], cx = pos[ic], cy = pos[ic + 1], cz = pos[ic + 2];
+      if (x < Math.min(ax, bx, cx) - 1e-6 || x > Math.max(ax, bx, cx) + 1e-6 || y < Math.min(ay, by, cy) - 1e-6 || y > Math.max(ay, by, cy) + 1e-6) continue;
+      const d00 = bx - ax, d01 = cx - ax, d10 = by - ay, d11 = cy - ay, det = d00 * d11 - d01 * d10;
+      if (Math.abs(det) < 1e-12) continue;
+      const u = ((x - ax) * d11 - d01 * (y - ay)) / det, v = (d00 * (y - ay) - (x - ax) * d10) / det;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) {
+        const z = az + u * (bz - az) + v * (cz - az), e1z = bz - az, e2z = cz - az;
+        const nx = d10 * e2z - e1z * d11, ny = e1z * d01 - d00 * e2z, nl = Math.hypot(nx, ny, det);
+        if (nl > 1e-12 && det / nl > 0.01 && z > best) best = z;
+      }
+    }
+    return best > -Infinity ? best : null;
+  };
+  const p: Params = { ...DEFAULTS, sw: 'mx', preset: 'ergodox_ez/base', finish: 'organic', soft: 11, tent: 12, bowl: -6, dish: 4, plate: 2.4, wall: 3, floor: 2.4, lip: 2.5, cradle: 0, screws: 0, clips: 0, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const r = build(m, p, parts), roofNeed = Math.max(1.6, Math.min(p.wall, p.plate));
+  const [qx, qy] = [81.5, 151.2];
+  const gm = openings(m, [parts[1]], p).grown[0].transform(r.plate as never).getMesh();
+  const gz = rayTopZ(gm.vertProperties, gm.triVerts, qx, qy);
+  const bz = rayTopZ(r.body.pos, r.body.idx, qx, qy);
+  const skin = bz !== null && gz !== null ? bz - gz : -Infinity;
+  assert.ok(skin >= roofNeed, `ergodox_ez organic oc_41 skin over OLED at (${qx}, ${qy}) is ${skin.toFixed(2)} mm (< roofNeed ${roofNeed} mm)`);
+  release(from);
+  console.log(`ok  capRimCuts clip preserves raised-OLED roof skin on ergodox_ez organic (${skin.toFixed(2)} mm >= ${roofNeed} mm)`); }
 console.log('all checks passed');

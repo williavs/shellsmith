@@ -1477,19 +1477,53 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     return { pW, hProj, ux, uy, uFace };
   }) : [];
   let hasPartBumps = false;
+  const BUMP_MIN = 0.05;
+  let bumpAt = (_x: number, _y: number) => 0;
   if (soft && parts.length) {
     const roofNeed = Math.max(1.6, Math.min(p.wall, TOP));
     const outerP = outerW.toPolygons() as [number, number][][];
     const rollInP = outerW.offset(-roll, 'Round', 2, 16).toPolygons() as [number, number][][];
     const rollMidP = outerW.offset(-roll * 0.5, 'Round', 2, 16).toPolygons() as [number, number][][];
     const pocketP = pocket!.offset(-0.2, 'Round', 2, 16).toPolygons() as [number, number][][];
-    const cellNeed = new Map<string, [number, number, number]>();
+    const BUMP_CELL = facet ? 4 : 2; // halves the 4 mm cell on smooth skins so max-of-Gaussians bumps stay smooth along edges and flat tops
+    const fastWithin = (rings: [number, number][][]) => {
+      let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+      for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+        const x = ring[i][0], y = ring[i][1];
+        if (x < xMin) xMin = x; if (x > xMax) xMax = x;
+        if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+      }
+      if (!Number.isFinite(xMin)) return (_x: number, _y: number) => false;
+      const BIN = 4, nBins = Math.floor((yMax - yMin) / BIN) + 1;
+      const rawBins: number[][] = Array.from({ length: nBins }, () => []);
+      for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const ax = ring[i][0], ay = ring[i][1], bx = ring[j][0], by = ring[j][1];
+        if (ay === by) continue;
+        const b0 = Math.max(0, Math.floor((Math.min(ay, by) - yMin) / BIN));
+        const b1 = Math.min(nBins - 1, Math.floor((Math.max(ay, by) - yMin) / BIN));
+        for (let b = b0; b <= b1; b++) rawBins[b].push(ax, ay, bx, by);
+      }
+      const bins = rawBins.map(a => new Float64Array(a));
+      return (x: number, y: number) => {
+        if (x < xMin || x > xMax || y < yMin || y > yMax) return false;
+        const arr = bins[Math.floor((y - yMin) / BIN)];
+        let odd = false;
+        for (let i = 0; i < arr.length; i += 4) {
+          const ax = arr[i], ay = arr[i + 1], bx = arr[i + 2], by = arr[i + 3];
+          if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;
+        }
+        return odd;
+      };
+    };
+    const inOuter = fastWithin(outerP), inPocket = fastWithin(pocketP), inRollIn = fastWithin(rollInP), inRollMid = fastWithin(rollMidP);
+    const cellNeed = new Map<number, [number, number, number]>();
     const addSample = (x: number, y: number, zTop: number) => {
-      if (!within(outerP, x, y) || within(pocketP, x, y)) return;
-      const rollPad = within(rollInP, x, y) ? 0 : (within(rollMidP, x, y) ? roll * 0.45 : roll);
-      const needZ = zTop + roofNeed + rollPad;
-      const k = `${Math.round(x / 4)},${Math.round(y / 4)}`;
+      const k = (Math.round(x / BUMP_CELL) + 32768) * 65536 + (Math.round(y / BUMP_CELL) + 32768);
       const prev = cellNeed.get(k);
+      if (prev && zTop + roofNeed + roll <= prev[2]) return;
+      if (!inOuter(x, y) || inPocket(x, y)) return;
+      const rollPad = inRollIn(x, y) ? 0 : (inRollMid(x, y) ? roll * 0.45 : roll);
+      const needZ = zTop + roofNeed + rollPad;
       if (!prev || needZ > prev[2]) cellNeed.set(k, [x, y, needZ]);
     };
     const sampleSolid = (s: Manifold) => {
@@ -1498,22 +1532,32 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       if (bb.max[2] + roofNeed + roll + 0.5 < minT) return;
       const sm = s.getMesh(), vp = sm.vertProperties, np = sm.numProp;
       for (let i = 0; i < vp.length; i += np) addSample(vp[i], vp[i + 1], vp[i + 2]);
-      // also sample face centers for long port tunnels whose vertices are only at ends
+      // also sample across large triangles (flat tops and long port tunnels whose vertices sit only at corners/ends)
       const tv = sm.triVerts;
       for (let t = 0; t < tv.length; t += 3) {
         const a = tv[t] * np, b = tv[t + 1] * np, c = tv[t + 2] * np;
         const ax = vp[a], ay = vp[a + 1], az = vp[a + 2], bx = vp[b], by = vp[b + 1], bz = vp[b + 2], cx = vp[c], cy = vp[c + 1], cz = vp[c + 2];
         const l = Math.max(Math.hypot(bx - ax, by - ay), Math.hypot(cx - bx, cy - by), Math.hypot(ax - cx, ay - cy));
-        if (l > 6) {
-          const steps = Math.min(12, Math.ceil(l / 4));
-          for (let k = 1; k < steps; k++) {
-            const f = k / steps;
-            addSample(ax + (bx - ax) * f, ay + (by - ay) * f, az + (bz - az) * f);
-            addSample(bx + (cx - bx) * f, by + (cy - by) * f, bz + (cz - bz) * f);
-            addSample(cx + (ax - cx) * f, cy + (ay - cy) * f, cz + (az - cz) * f);
+        if (facet) {
+          if (l > 6) {
+            const steps = Math.min(12, Math.ceil(l / 4));
+            for (let k = 1; k < steps; k++) {
+              const f = k / steps;
+              addSample(ax + (bx - ax) * f, ay + (by - ay) * f, az + (bz - az) * f);
+              addSample(bx + (cx - bx) * f, by + (cy - by) * f, bz + (cz - bz) * f);
+              addSample(cx + (ax - cx) * f, cy + (ay - cy) * f, cz + (az - cz) * f);
+            }
           }
+          addSample((ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3);
+        } else if (l > BUMP_CELL * 2) {
+          const steps = Math.min(24, Math.ceil(l / BUMP_CELL));
+          for (let ku = 0; ku <= steps; ku++) for (let kv = 0; ku + kv <= steps; kv++) {
+            const u = ku / steps, v = kv / steps, w = 1 - u - v;
+            addSample(ax * w + bx * u + cx * v, ay * w + by * u + cy * v, az * w + bz * u + cz * v);
+          }
+        } else {
+          addSample((ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3);
         }
-        addSample((ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3);
       }
     };
     for (let i = 0; i < parts.length; i++) {
@@ -1538,18 +1582,19 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const pBumps: [number, number, number][] = [];
     for (const [x, y, needZ] of cellNeed.values()) {
       const def = needZ - baseSmoothTop(x, y);
-      if (def > 0.05) pBumps.push([x, y, def]);
+      if (def > BUMP_MIN) pBumps.push([x, y, def]);
     }
     if (pBumps.length) {
       hasPartBumps = true;
-      smoothTop = (x: number, y: number) => {
-        let z = baseSmoothTop(x, y), add = 0;
+      bumpAt = (x: number, y: number) => {
+        let add = 0;
         for (let i = 0; i < pBumps.length; i++) {
           const dx = x - pBumps[i][0], dy = y - pBumps[i][1], d2 = dx * dx + dy * dy;
           if (d2 < 3600) { const v = pBumps[i][2] * Math.exp(-d2 / 360); if (v > add) add = v; }
         }
-        return z + add;
+        return add;
       };
+      smoothTop = (x: number, y: number) => baseSmoothTop(x, y) + bumpAt(x, y);
       gridZ.clear();
       liftPolyKeys();
       if (facet) {
@@ -1759,14 +1804,55 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         };
         const edgeSet = new Set<string>(), edgeList: [number, number][] = [];
         const addE = (u: number, v: number) => { const k = `${u},${v}`; edgeSet.add(k); edgeList.push([u, v]); };
+        const SUB = hasPartBumps && !facet ? 2 : 1; // G / 2 = 1.5 mm where part bumps lift the skin, G = 3 mm elsewhere
+        const ref = SUB > 1 ? new Uint8Array((nx - 1) * (ny - 1)) : undefined;
+        if (ref) {
+          const ptB = new Uint8Array(nx * ny);
+          for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (ptIn[j * nx + i] && bumpAt(x0 + i * G, y0 + j * G) > BUMP_MIN) ptB[j * nx + i] = 1;
+          for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+            const ci = j * (nx - 1) + i;
+            if (sq[ci] && (ptB[j * nx + i] || ptB[j * nx + i + 1] || ptB[(j + 1) * nx + i] || ptB[(j + 1) * nx + i + 1])) ref[ci] = 1;
+          }
+        }
+        const snx = (nx - 1) * SUB + 1;
+        const sId = SUB > 1 ? new Int32Array(snx * ((ny - 1) * SUB + 1)).fill(-1) : undefined;
+        const getS = (si: number, sj: number) => {
+          if (si % SUB === 0 && sj % SUB === 0) return getG(si / SUB, sj / SUB);
+          const k = sj * snx + si;
+          if (sId![k] < 0) { const x = x0 + si * G / SUB, y = y0 + sj * G / SUB; sId![k] = pos.length / 3; pos.push(x, y, topAt(x, y)); }
+          return sId![k];
+        };
         for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
-          if (!sq[j * (nx - 1) + i]) continue;
-          const v00 = getG(i, j), v10 = getG(i + 1, j), v11 = getG(i + 1, j + 1), v01 = getG(i, j + 1);
-          tri.push(v00, v10, v11, v00, v11, v01);
+          const ci = j * (nx - 1) + i;
+          if (!sq[ci]) continue;
           addE(j * nx + i, j * nx + i + 1);
           addE(j * nx + i + 1, (j + 1) * nx + i + 1);
           addE((j + 1) * nx + i + 1, (j + 1) * nx + i);
           addE((j + 1) * nx + i, j * nx + i);
+          const r0 = ref ? ref[ci] : 0;
+          const sBot = ref ? (j > 0 && sq[(j - 1) * (nx - 1) + i] && (r0 || ref[(j - 1) * (nx - 1) + i])) : 0;
+          const sRgt = ref ? (i + 1 < nx - 1 && sq[j * (nx - 1) + i + 1] && (r0 || ref[j * (nx - 1) + i + 1])) : 0;
+          const sTop = ref ? (j + 1 < ny - 1 && sq[(j + 1) * (nx - 1) + i] && (r0 || ref[(j + 1) * (nx - 1) + i])) : 0;
+          const sLft = ref ? (i > 0 && sq[j * (nx - 1) + i - 1] && (r0 || ref[j * (nx - 1) + i - 1])) : 0;
+          if (!r0 && !sBot && !sRgt && !sTop && !sLft) {
+            const v00 = getG(i, j), v10 = getG(i + 1, j), v11 = getG(i + 1, j + 1), v01 = getG(i, j + 1);
+            tri.push(v00, v10, v11, v00, v11, v01);
+          } else if (r0 && sBot && sRgt && sTop && sLft) {
+            for (let dj = 0; dj < SUB; dj++) for (let di = 0; di < SUB; di++) {
+              const a = getS(i * SUB + di, j * SUB + dj), b = getS(i * SUB + di + 1, j * SUB + dj);
+              const c = getS(i * SUB + di + 1, j * SUB + dj + 1), d = getS(i * SUB + di, j * SUB + dj + 1);
+              tri.push(a, b, c, a, c, d);
+            }
+          } else {
+            // transition or rim-adjacent cell: fan from cell centre to the split/coarse perimeter so no T-junction forms
+            const rv: number[] = [];
+            if (sBot) { for (let k = 0; k < SUB; k++) rv.push(getS(i * SUB + k, j * SUB)); } else rv.push(getG(i, j));
+            if (sRgt) { for (let k = 0; k < SUB; k++) rv.push(getS((i + 1) * SUB, j * SUB + k)); } else rv.push(getG(i + 1, j));
+            if (sTop) { for (let k = 0; k < SUB; k++) rv.push(getS((i + 1) * SUB - k, (j + 1) * SUB)); } else rv.push(getG(i + 1, j + 1));
+            if (sLft) { for (let k = 0; k < SUB; k++) rv.push(getS(i * SUB, (j + 1) * SUB - k)); } else rv.push(getG(i, j + 1));
+            const vc = getS(i * SUB + 1, j * SUB + 1);
+            for (let k = 0; k < rv.length; k++) tri.push(vc, rv[k], rv[(k + 1) % rv.length]);
+          }
         }
         const nextMap = new Map<number, number>();
         for (const [u, v] of edgeList) if (!edgeSet.has(`${v},${u}`)) nextMap.set(v, u);
@@ -2774,10 +2860,13 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const hits = capAll.intersect(softBody!);
     if (hits.isEmpty()) return { capRimHits: [] as Manifold[], capRimCuts: [] as Manifold[] };
     // split a lump per key (and protect clipKeep) when its vertical hull eats a switch-clip seat (e.g. curved-row convex hull)
+    const capClip = Manifold.union(edgeCaps.map(e => { const s = e.solid ??= W(e.box); return Manifold.hull([s, s.translate([0, 0, 25])]); }));
     const out: Manifold[] = [], cuts: Manifold[] = [], clipCuts: Manifold[] = [];
     for (const h of hits.decompose()) {
       if (h.volume() <= 0.01) continue;
-      const hu = Manifold.hull([h, h.translate([0, 0, 25])]);
+      const hu0 = Manifold.hull([h, h.translate([0, 0, 25])]);
+      const hu = hu0.subtract(capClip).volume() <= 1e-3 ? hu0 : hu0.intersect(capClip);
+      if (hu.isEmpty()) continue;
       const ck = clipKeepFor(hu.boundingBox());
       if (ck.isEmpty() || hu.intersect(ck).isEmpty()) { out.push(h); cuts.push(hu); continue; }
       out.push(h);
