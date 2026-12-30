@@ -1413,49 +1413,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       if (candOut.decompose().length === 1 && minIn.subtract(candOut).area() < 0.5) outerW = candOut;
     }
     if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
-    const inPolys = innerW.toPolygons() as [number, number][][];
-    const inSegs: [number, number, number, number][] = [];
-    for (const poly of inPolys) for (let i = 0; i < poly.length; i++) {
-      const a = poly[i], b = poly[(i + 1) % poly.length];
-      inSegs.push([a[0], a[1], b[0] - a[0], b[1] - a[1]]);
-    }
-    const closestDir = (px: number, py: number): [number, number] => {
-      let bestD2 = Infinity, qx = px, qy = py;
-      for (let i = 0; i < inSegs.length; i++) {
-        const [ax, ay, dx, dy] = inSegs[i], l2 = dx * dx + dy * dy;
-        let t = l2 > 1e-12 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
-        if (t < 0) t = 0; else if (t > 1) t = 1;
-        const cx = ax + t * dx, cy = ay + t * dy, d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
-        if (d2 < bestD2) { bestD2 = d2; qx = cx; qy = cy; }
-      }
-      const d = Math.sqrt(bestD2) || 1;
-      return [(qx - px) / d, (qy - py) / d];
-    };
-    softRings = (outerW.toPolygons() as [number, number][][]).map(poly => {
-      // resample long runs at <= 3 mm so curved top and flare stay smooth, and drop tiny < 0.12 mm edges
-      const clean: [number, number][] = [];
-      for (let i = 0; i < poly.length; i++) {
-        const a = poly[i];
-        if (!clean.length || Math.hypot(a[0] - clean[clean.length - 1][0], a[1] - clean[clean.length - 1][1]) >= 0.12) clean.push(a);
-      }
-      if (clean.length > 2 && Math.hypot(clean[0][0] - clean[clean.length - 1][0], clean[0][1] - clean[clean.length - 1][1]) < 0.12) clean.pop();
-      const stepL = facet ? 30 : (p.bowl === 0 && p.dish === 0 ? 24 : 6);
-      const ring: [number, number][] = [];
-      for (let i = 0; i < clean.length; i++) {
-        const a = clean[i], b = clean[(i + 1) % clean.length], k = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / stepL));
-        for (let j = 0; j < k; j++) ring.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]);
-      }
-      const N = ring.length, dir = ring.map(([x, y], i): [number, number] => {
-        if (!facet) return closestDir(x, y);
-        const a = ring[(i + N - 1) % N], b = ring[(i + 1) % N], lu = Math.hypot(x - a[0], y - a[1]), lv = Math.hypot(b[0] - x, b[1] - y);     // the corner's own miter, so a flat stays flat all the way down
-        const mx = -(y - a[1]) / lu - (b[1] - y) / lv, my = (x - a[0]) / lu + (b[0] - x) / lv, k = 2 / Math.max(0.6, mx * mx + my * my);
-        return [mx * k, my * k];
-      });
-      const foot: [number, number][] = tuck > 0 ? ring.map(([x, y], i) => [x + tuck * dir[i][0], y + tuck * dir[i][1]]) : ring;
-      return { ring, dir, foot };
-    });
-    footW = new CrossSection(softRings.map(s => s.foot), 'Positive');
-    innerW = footW.offset(tuck > 0 ? -(p.wall + (facet ? 0.15 * tuck : 0)) : -innerReach, 'Round', 2, 32).simplify(0.03);
+    footW = outerW;
   }
 
   // soft pocket: close finger and thumb clusters separately so deep bowls (Glove80) do not grow a stray slot between them,
@@ -1606,6 +1564,51 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         }
       }
     }
+  }
+  if (soft) {
+    const inPolys = innerW.toPolygons() as [number, number][][];
+    const inSegs: [number, number, number, number][] = [];
+    for (const poly of inPolys) for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      inSegs.push([a[0], a[1], b[0] - a[0], b[1] - a[1]]);
+    }
+    const closestDir = (px: number, py: number): [number, number] => {
+      let bestD2 = Infinity, qx = px, qy = py;
+      for (let i = 0; i < inSegs.length; i++) {
+        const [ax, ay, dx, dy] = inSegs[i], l2 = dx * dx + dy * dy;
+        let t = l2 > 1e-12 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+        if (t < 0) t = 0; else if (t > 1) t = 1;
+        const cx = ax + t * dx, cy = ay + t * dy, d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+        if (d2 < bestD2) { bestD2 = d2; qx = cx; qy = cy; }
+      }
+      const d = Math.sqrt(bestD2) || 1;
+      return [(qx - px) / d, (qy - py) / d];
+    };
+    softRings = (outerW.toPolygons() as [number, number][][]).map(poly => {
+      // resample long runs at <= 6 mm when curved (bowl, dish, or part bump) so top and flare stay smooth, and drop tiny < 0.12 mm edges
+      const clean: [number, number][] = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        if (!clean.length || Math.hypot(a[0] - clean[clean.length - 1][0], a[1] - clean[clean.length - 1][1]) >= 0.12) clean.push(a);
+      }
+      if (clean.length > 2 && Math.hypot(clean[0][0] - clean[clean.length - 1][0], clean[0][1] - clean[clean.length - 1][1]) < 0.12) clean.pop();
+      const stepL = facet ? 30 : (p.bowl === 0 && p.dish === 0 && !hasPartBumps ? 24 : 6);
+      const ring: [number, number][] = [];
+      for (let i = 0; i < clean.length; i++) {
+        const a = clean[i], b = clean[(i + 1) % clean.length], k = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / stepL));
+        for (let j = 0; j < k; j++) ring.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]);
+      }
+      const N = ring.length, dir = ring.map(([x, y], i): [number, number] => {
+        if (!facet) return closestDir(x, y);
+        const a = ring[(i + N - 1) % N], b = ring[(i + 1) % N], lu = Math.hypot(x - a[0], y - a[1]), lv = Math.hypot(b[0] - x, b[1] - y);     // the corner's own miter, so a flat stays flat all the way down
+        const mx = -(y - a[1]) / lu - (b[1] - y) / lv, my = (x - a[0]) / lu + (b[0] - x) / lv, k = 2 / Math.max(0.6, mx * mx + my * my);
+        return [mx * k, my * k];
+      });
+      const foot: [number, number][] = tuck > 0 ? ring.map(([x, y], i) => [x + tuck * dir[i][0], y + tuck * dir[i][1]]) : ring;
+      return { ring, dir, foot };
+    });
+    footW = new CrossSection(softRings.map(s => s.foot), 'Positive');
+    innerW = footW.offset(tuck > 0 ? -(p.wall + (facet ? 0.15 * tuck : 0)) : -innerReach, 'Round', 2, 32).simplify(0.03);
   }
   // the wrist rest, part of the case: its top set from the lowest cap top over the desk
   const rested = p.rest ? rest(m, soft ? footW.offset(-0.05) : outerW, Math.min(...keys.map(k => pt(mul(plate, k.m), 0, 0, sw.top)[2])), p.rest, p.restDrop, p.wall, !!soft) : undefined;

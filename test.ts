@@ -3162,4 +3162,49 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(rFull.base.intersect(rFull.solid).volume() < 1e-3, 'organic raised-display body/base overlap');
   release(from);
   console.log('ok  organic soft-port hood routes bottom lip round hoodKeepOut without notching or splitting runs'); }
+// soft outline ring uses 6 mm resampling whenever part bumps exist, eliminating 49-64 deg boundary-chord folds beside raised displays
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const mkParts = (): Part[] => [
+    { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -0.9275, 73.9497, -6.4, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13.725, 82.1397, -14.4, 1] },
+    { id: 3, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 57.15, 105.2897, 9.1, 1] },
+  ];
+  const topCreases = ({ pos: vp, idx: tv }: { pos: Float32Array; idx: Uint32Array }) => {
+    const nt = tv.length / 3, fnx = new Float64Array(nt), fny = new Float64Array(nt), fnz = new Float64Array(nt);
+    const edges = new Map<string, number[]>();
+    for (let t = 0; t < nt; t++) {
+      const ia = tv[3 * t], ib = tv[3 * t + 1], ic = tv[3 * t + 2], a = ia * 3, b = ib * 3, c = ic * 3;
+      const ux = vp[b] - vp[a], uy = vp[b + 1] - vp[a + 1], uz = vp[b + 2] - vp[a + 2];
+      const vx = vp[c] - vp[a], vy = vp[c + 1] - vp[a + 1], vz = vp[c + 2] - vp[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
+      if (l > 0) { fnx[t] = nx / l; fny[t] = ny / l; fnz[t] = nz / l; }
+      for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]]) {
+        const k = u < v ? `${u}_${v}` : `${v}_${u}`;
+        const arr = edges.get(k); if (arr) arr.push(t); else edges.set(k, [t]);
+      }
+    }
+    let c15 = 0, c30 = 0, maxDeg = 0;
+    for (const [k, tris] of edges) {
+      if (tris.length !== 2) continue;
+      const [t1, t2] = tris;
+      if (!(fnz[t1] > 0.3 && fnz[t2] > 0.3)) continue;
+      const [u, v] = k.split('_').map(Number);
+      const mx = (vp[u * 3] + vp[v * 3]) / 2, my = (vp[u * 3 + 1] + vp[v * 3 + 1]) / 2, mz = (vp[u * 3 + 2] + vp[v * 3 + 2]) / 2;
+      if (mz < 15 || my < 93 || (mx > 42 && mx < 73 && my > 91 && my < 120)) continue;
+      const deg = Math.acos(Math.max(-1, Math.min(1, fnx[t1] * fnx[t2] + fny[t1] * fny[t2] + fnz[t1] * fnz[t2]))) * 180 / Math.PI;
+      if (deg > maxDeg) maxDeg = deg;
+      if (deg >= 15) c15++;
+      if (deg >= 30) c30++;
+    }
+    return { c15, c30, maxDeg };
+  };
+  const baseP: Params = { ...DEFAULTS, preset: 'lily58/rev1', finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const cKit = topCreases(build(m, baseP, mkParts()).body);
+  assert.ok(cKit.maxDeg < 30 && cKit.c30 === 0 && cKit.c15 < 20, `lily58 organic +12 kit top-skin crease: max=${cKit.maxDeg.toFixed(1)} deg, >=30:${cKit.c30}, >=15:${cKit.c15}`);
+  const cOled = topCreases(build(m, baseP, [mkParts()[2]]).body);
+  assert.ok(cOled.maxDeg < 20 && cOled.c30 === 0 && cOled.c15 < 5, `lily58 organic +12 OLED top-skin crease: max=${cOled.maxDeg.toFixed(1)} deg, >=30:${cOled.c30}, >=15:${cOled.c15}`);
+  release(from);
+  console.log('ok  organic part-bump outline resampling eliminates boundary-chord creases beside raised display'); }
 console.log('all checks passed');
