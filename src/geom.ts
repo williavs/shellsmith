@@ -1342,6 +1342,15 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
     const low = Math.min(...deckW.toPolygons().flat().map(([x, y]) => (at - TOP - n[0] * x - n[1] * y) / n[2]));
     level = Math.max(p.rim, (p.lip + 1.5 - low) * n[2]);
+    // carry the wall down under any mended hole outside innerW so dropped < 1.6 mm deck tails inside outerW keep full p.wall and leave no trapped wall pockets
+    if (!holesW.isEmpty()) {
+      const holeWall = holesW.offset(0.05).subtract(innerW);
+      if (!holeWall.isEmpty()) mends.push(Manifold.union([
+        ...mends.map(s => Manifold.hull([s, s.translate([0, 0, -BIG])]).intersect(tall(holeWall))),
+        ...(level > 0 ? [under(holeWall.intersect(deckW.offset(p.wall + 0.2, 'Round')), level)] : []),
+        ...(p.rim > 0 ? [under(holeWall, p.rim)] : []),
+      ]));
+    }
     // into the wall beside it by 0.4 (the wall stands that high there anyway): a deck cut off at the wall's face only touches it, and whether
     // a touch joins is the arithmetic's luck (a light's pod behind the keys came off when an ear 15 mm away moved the numbers)
     const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(roofM.subtract(deckW.offset(0.4, 'Round'))));
