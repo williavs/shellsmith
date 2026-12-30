@@ -9,7 +9,7 @@ import { SCREWS, into, screw, screwSpots, spread, throughPcb, within } from './s
 import { rest } from './rest.ts';
 import { hinge } from './hinge.ts';
 import { PCBS } from './pcbs.ts';
-import { BIG, CLEAR, SKIN, faceUp, openings, piecesOf } from './openings.ts';
+import { BIG, CLEAR, SKIN, faceUp, facing, openings, piecesOf, WALL_PORTS } from './openings.ts';
 import { bounds, GAP, PILLAR } from './mount.ts';
 import { kept, mark, release } from './gc.ts';
 
@@ -30,6 +30,9 @@ export const SWITCHES: Record<'low' | 'mx' | 'choc', Switch> = {
 /** A board built on its own PCB (pcbs.ts) is 1.6 thick, its top the switch's `pcb` under the plate's top; hot-swap sockets and switch pins
  *  reach `under` it. Its screws go through its own mounting holes (screws.ts throughPcb). */
 export const PCB = { thick: 1.6, under: 2 };
+// CHOSEN: 10 mm — every table-seated page default is under 8.4 mm except ferris/sweep organic (17.75) and draculad organic (14.88), which are real findings and should warn
+const DEEP = 10;
+
 /** A part's name as people read it: no shop number in front ("5666 Iot Button NeoPixel BFF" is "Iot Button NeoPixel BFF"), a capital first. The name itself stays the key (kits, links, the BOM's product link) */
 export const label = (name: string) => { const s = name.replace(/^\d{3,5}[-\s]+/, ''); return s[0].toUpperCase() + s.slice(1); };
 
@@ -1348,7 +1351,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     : Manifold.hull([skin.intersect(tall(c.offset(1.2)))]).intersect(tall(c.offset(0.05)));       // ponytail: in a bowl, the hull of the skin either side. Its edges can ramp; patch per tile pair if a bowled board shows it
 
   let outerW: CrossSection, footW: CrossSection, holesW: CrossSection, mends: Manifold[], roofM: CrossSection, level = p.rim;
-  let plainParts: Manifold[] = [];
+  let plainParts: Manifold[] = [], plainUnder: Manifold | undefined;
   let softRings: { ring: [number, number][]; dir: [number, number][]; foot: [number, number][] }[] = [];
 
   if (!soft) {
@@ -1379,7 +1382,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     }
     // into the wall beside it by 0.4 (the wall stands that high there anyway): a deck cut off at the wall's face only touches it, and whether
     // a touch joins is the arithmetic's luck (a light's pod behind the keys came off when an ear 15 mm away moved the numbers)
-    const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(roofM.subtract(deckW.offset(0.4, 'Round'))));
+    plainUnder = under(outerW, level);
+    const deck = plainUnder.subtract(under(innerW, level - TOP)).subtract(tall(roofM.subtract(deckW.offset(0.4, 'Round'))));
     // the wall under the skin's edge. Its top FOLLOWS THE SKIN; it only rises to the deck beside a deck, or to the rim when one is asked for
     const beside = deckW.offset(p.wall + 0.2, 'Round');
     const crown = Manifold.union([underTop, under(beside, level), ...(p.rim > 0 ? [under(outerW, p.rim)] : [])]);
@@ -3244,7 +3248,42 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const capTravel = W(Manifold.union(keys.map(k => box(k, cap(k, 1), 0.01, 40))));
     for (const i of capCheck) if (W(hulls[i]).intersect(capTravel).volume() > 1) warn.push(`${label(parts[i].name)} sits under the keycaps: move it clear of the keys.`);
   }
-  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body), bottom: mesh(bottom), plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
+  const bodyMesh = mesh(body), bottomMesh = mesh(bottom);
+  // buried-part warning (keyboards only, wall ports only): built bore through the outer wall > DEEP mm (after body/bottom are meshed so lazy CSG order never shifts)
+  const wallCheck = parts.filter(q => WALL_PORTS.includes(q.port ?? 0));
+  if (wallCheck.length) {
+    const outer = soft ? [nutClip ?? softOuterRef!] : [plainUnder!, underTop, ...covers.map(c => c.shell)];
+    for (const q of wallCheck) {
+      const { b, onX, s: sgn } = facing(q), a = onX ? 0 : 1, c = 1 - a, end = sgn > 0 ? b.max[a] : b.min[a];
+      let cLo = Infinity, cHi = -Infinity, zLo = Infinity, zHi = -Infinity;
+      if (q.port === -2 || q.port === -3) {
+        for (let k = 0; k + 2 < q.points.length; k += 3) if (Math.abs(q.points[k + a] - end) <= 0.5) {
+          const cv = q.points[k + c], zv = q.points[k + 2];
+          if (cv < cLo) cLo = cv; if (cv > cHi) cHi = cv;
+          if (zv < zLo) zLo = zv; if (zv > zHi) zHi = zv;
+        }
+      }
+      const mc = Number.isFinite(cLo) ? (cLo + cHi) / 2 : (b.min[c] + b.max[c]) / 2, mz = Number.isFinite(zLo) ? (zLo + zHi) / 2 : (b.min[2] + b.max[2]) / 2;
+      const T = mul(plate, q.matrix), M = pt(T, onX ? end : mc, onX ? mc : end, mz), o = onX ? 0 : 4;
+      const ux = sgn * T[o], uy = sgn * T[o + 1], uz = sgn * T[o + 2], ul = Math.hypot(ux, uy, uz) || 1;
+      const U: V3 = [ux / ul, uy / ul, uz / ul], p0: V3 = [M[0] - BIG * U[0], M[1] - BIG * U[1], M[2] - BIG * U[2]], p1: V3 = [M[0] + BIG * U[0], M[1] + BIG * U[1], M[2] + BIG * U[2]];
+      const ivs: [number, number][] = [];
+      for (const s of outer) {
+        const hits = s.rayCast(p0, p1);
+        for (let k = 0; k + 1 < hits.length; k += 2) ivs.push([(hits[k].distance * 2 - 1) * BIG, (hits[k + 1].distance * 2 - 1) * BIG]);
+      }
+      if (!ivs.length) continue;
+      ivs.sort((u, v) => u[0] - v[0]);
+      const merged: [number, number][] = [ivs[0]];
+      for (let i = 1; i < ivs.length; i++) {
+        const prev = merged[merged.length - 1], cur = ivs[i];
+        if (cur[0] <= prev[1] + 1e-4) prev[1] = Math.max(prev[1], cur[1]); else merged.push(cur);
+      }
+      const chosen = merged.find(iv => iv[0] <= 0.05 && iv[1] >= -0.05) ?? merged.filter(iv => iv[1] <= 0.05).at(-1) ?? merged[0];
+      if (chosen[1] > DEEP) warn.push(`${label(q.name)} sits ${Math.round(chosen[1])} mm inside the case: move it closer to a wall.`);
+    }
+  }
+  return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: bodyMesh, bottom: bottomMesh, plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
     ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
 }
 

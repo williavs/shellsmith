@@ -23,7 +23,7 @@ const WANTS: [RegExp, Spot][] = [
   [/wing|bff|cowbell|bonnet|backpack/i, {}],                                                                     // rides on another board: no socket of its own
   [/^connector (?:audio|barreljack|rj|usb|video):/i, { port: -3, own: true }],                                   // standalone KiCad connectors: one mouth, so its body and lugs are not extra sockets
   [/^\d+ mag connector\b/i, { port: -3, own: true }],                                                            // standalone Adafruit magnetic pogo connectors: one mouth, no extra socket bits
-  [/^(?:usb_c_receptacle_gct_usb4505-03-0-a|usb_c_receptacle_gct_usb4510-03-1-a|usb-c-c168688|audio_jack_3\.5mm_trrs_smd_horizontal|power_jack_pth|power_jack_smd|usb-a_4|usb-c_16|usb-b-pth|rj45_slim_rjpsl-001ta1|usb4105|usb_micro_vertical|micro-usb-smd|hdmi_th|usb_b_th_horizontal_cui|usb_b_th_vertical|usb_c_usb4105-gf-a-060|usb_mini_b_horizontal|usb_c_hro_type-c-31-m-14|3-5mm-audio-jack|hdmi-connector|mini-usb-b-female-smd|usb-micro-b)$/i, { port: -3, own: true }],   // standalone connectors from more.json: exact names so a visitor's breakout file never matches
+  [/^(?:usb_c_receptacle_gct_usb4505-03-0-a|usb_c_receptacle_gct_usb4510-03-1-a|usb-c-c168688|audio_jack_3\.5mm_trrs_smd_horizontal|power_jack_pth|power_jack_smd|usb-a_4|usb-c_16|usb-b-pth|rj45_slim_rjpsl-001ta1|usb4105|usb_micro_vertical|micro-usb-smd|hdmi_th|usb_b_th_horizontal_cui|usb_b_th_vertical|usb_c_usb4105-gf-a-060|usb_mini_b_horizontal|usb_c_hro_type-c-31-m-14|3-5mm-audio-jack|hdmi-connector|mini-usb-b-female-smd|usb-micro-b|usb-2_0-type-a-dual-stacked-jack-pcb)$/i, { port: -3, own: true }],   // standalone connectors from more.json: exact names so a visitor's breakout file never matches
   [/slide switch|jack|usb|charger|micro ?sd|hdmi|mag connector|kb2040|pico|teensy|trinke|qt ?py|itsybitsy|feather|huzzah|metro|gemma|playground|grand central|matrix portal|esp32|rp2040|rp2350|nrf52|powerboost|pisugar|rj45|rj11|dvi|barrel/i, { port: -3 }],   // plugs in through a wall
   [/^display 7segment:|^display: (?:hdsp|hdsm|hlcp|ea_ediptft)|^7-segment|^segment_4x7$|^oled-128x32$/i, { port: -1, bare: true }],  // bare 7-segment, bar-graph, EA eDIPTFT, and pin-header-only OLED displays
   [/tft|oled|e-?ink|epaper|display|matrix|segment|lcd|neopixel|neoring|jewel/i, { port: -1 }],                    // seen through a window
@@ -112,7 +112,7 @@ const BIT_RULES: [Bit['kind'], RegExp][] = [
   ['button', /btn|button|tact|kmr|evq|6mm_smt|skrp|pts\d|sw_?push/i],
   ['switch', /^(?!.*sw_dip).*(?:spdt|slide|ss-?12|js20|mss)/i],
   ['light', /led|neopixel|ws2812|sk6812|apa102/i],
-  ['mic', /\bmic|ics-?4|sph0|spk0|inmp|mems/i],
+  ['mic', /\b(?:mics?|microphone)\b|ics-?4|sph0|spk0|inmp|mems/i],
   ['sensor', /\bals\b|als-|ldr|pt26|photo|vcnl|apds/i],
   ['sound', /buzzer|speaker/i],
 ];
@@ -271,7 +271,7 @@ function hull2D(pts: [number, number][]): number[] {
 }
 /** A part's extra openings beyond its main `port`, and its display glass when one is identified: by solid name first, else by shape
  *  (islands higher than the screen for buttons, overhanging blocks at the four board edges for sockets). Called after wants() has turned `geo`. */
-export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, bare = false): { bits: Bit[]; glass?: Float32Array } {
+export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, bare = false, own = false): { bits: Bit[]; glass?: Float32Array } {
   geo.computeBoundingBox();
   const p = geo.attributes.position as THREE.BufferAttribute, pa = p.array, idx = geo.index, ia = idx?.array, b = geo.boundingBox!;
   const partDx = b.max.x - b.min.x, partDy = b.max.y - b.min.y, longX = partDx > partDy;
@@ -511,7 +511,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     }
   }
 
-  return { bits: bits.filter(bit => !(bit.wall && bit.wall === port)), glass };
+  return { bits: bits.filter(bit => !(bit.wall && bit.wall === port) && !(own && (bit.kind === 'socket' || bit.kind === 'button'))), glass };
 }
 /** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
  *  everything from that end down to there spans (as shares, lower axis first). */

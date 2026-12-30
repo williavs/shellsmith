@@ -89,11 +89,9 @@ const BITS: Record<Bit['kind'], [string, string]> = { socket: ['Socket', 'Socket
 
 const headerUI = new WeakMap<Placed, { hdr: number[]; sync: () => void }>();
 
-// a jack (panel-mount, or the one on a keyboard's PCB) is its own socket, out through its wall: a socket its file gives is that same jack, read
-// again at its solder end or its sides
+// a jack or lone connector is its own socket, out through its wall: a socket or button its file gives is its own shell, lugs, lip or LED lenses
 function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, jack = false, bare = false) {
-  const found = !loose && stem === undefined ? bitsOf(geo, solids, port, bare) : undefined;
-  if (found && jack) found.bits = found.bits.filter(b => b.kind !== 'socket');
+  const found = !loose && stem === undefined ? bitsOf(geo, solids, port, bare, jack) : undefined;
   const under = underside(geo);
   return {
     points: geo.attributes.position.array as Float32Array,
@@ -156,7 +154,8 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   const extra = Object.assign(document.createElement('div'), { className: 'bits', onclick: (e: Event) => e.stopPropagation() });
   Object.assign(extra.style, { gridColumn: '1 / 4', display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: '0.85em' });
   const showBits = () => {
-    const live = (q.bits ?? []).filter(b => !(b.wall && b.wall === q.port));
+    // a keyboard is cut for a part's own opening only, so the others are offered in an enclosure alone (the mode changes only with no part in, main.ts)
+    const live = S.p.mode === 'box' ? (q.bits ?? []).filter(b => !(b.wall && b.wall === q.port)) : [];
     extra.replaceChildren();
     extra.hidden = !live.length;
     if (!live.length) return;
