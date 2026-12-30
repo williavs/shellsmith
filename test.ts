@@ -3339,4 +3339,49 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     `lily58 organic +12 display rim cusp/ripple: minClr=${minClr.toFixed(2)} (need>=${roofNeed}), dip=${dip.toFixed(2)} mm (<0.25), rimDih=${maxRimDih.toFixed(1)} deg (<15), ripple=${ripple.toFixed(3)} mm (<0.03)`);
   release(from);
   console.log('ok  organic 2 mm pBumps + interior triangle sampling eliminate raised-display rim cusp, roof sag and slope ripple'); }
+// soft top grid refines to 1.5 mm (G/2) under part bumps while keeping 3 mm elsewhere, halving slope strip band dihedral without cracks
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const parts: Part[] = [
+    { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -0.9275, 73.9497, -6.4, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13.725, 82.1397, -14.4, 1] },
+    { id: 3, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 57.15, 105.2897, 9.1, 1] },
+  ];
+  const p: Params = { ...DEFAULTS, preset: 'lily58/rev1', finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const r = build(m, p, parts);
+  assert.equal(String(r.solid.status()), 'NoError', `lily58 organic +12 solid status: ${r.solid.status()}`);
+  assert.equal(r.solid.decompose().length, 1, `lily58 organic +12 lump count: ${r.solid.decompose().length}`);
+  const obb = hullOf(m, parts[2]).transform(parts[2].matrix as never).transform(r.plate as never).boundingBox();
+  const yMid = (obb.min[1] + obb.max[1]) / 2, { pos, idx } = r.body;
+  const hitNormal = (x: number, y: number): [number, number, number] | null => {
+    let bestZ = -Infinity, bn: [number, number, number] | null = null;
+    for (let t = 0; t < idx.length; t += 3) {
+      const ia = idx[t] * 3, ib = idx[t + 1] * 3, ic = idx[t + 2] * 3;
+      const ax = pos[ia], ay = pos[ia + 1], az = pos[ia + 2], bx = pos[ib], by = pos[ib + 1], bz = pos[ib + 2], cx = pos[ic], cy = pos[ic + 1], cz = pos[ic + 2];
+      if (x < Math.min(ax, bx, cx) - 1e-6 || x > Math.max(ax, bx, cx) + 1e-6 || y < Math.min(ay, by, cy) - 1e-6 || y > Math.max(ay, by, cy) + 1e-6) continue;
+      const d00 = bx - ax, d01 = cx - ax, d10 = by - ay, d11 = cy - ay, det = d00 * d11 - d01 * d10;
+      if (Math.abs(det) < 1e-12) continue;
+      const u = ((x - ax) * d11 - d01 * (y - ay)) / det, v = (d00 * (y - ay) - (x - ax) * d10) / det;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) {
+        const z = az + u * (bz - az) + v * (cz - az), e1z = bz - az, e2z = cz - az;
+        const nx = d10 * e2z - e1z * d11, ny = e1z * d01 - d00 * e2z, nl = Math.hypot(nx, ny, det);
+        if (nl > 1e-12 && det / nl > 0.5 && z > bestZ) { bestZ = z; bn = [nx / nl, ny / nl, det / nl]; }
+      }
+    }
+    return bn;
+  };
+  let maxBandDeg = 0, prevN: [number, number, number] | null = null;
+  for (let x = obb.max[0] + 2; x <= obb.max[0] + 28; x += 0.1) {
+    const n = hitNormal(x, yMid);
+    if (!n) { prevN = null; continue; }
+    if (prevN) {
+      const deg = Math.acos(Math.max(-1, Math.min(1, prevN[0] * n[0] + prevN[1] * n[1] + prevN[2] * n[2]))) * 180 / Math.PI;
+      if (deg > maxBandDeg) maxBandDeg = deg;
+    }
+    prevN = n;
+  }
+  assert.ok(maxBandDeg > 0 && maxBandDeg < 7, `lily58 organic +12 slope band dihedral ${maxBandDeg.toFixed(1)} deg (need < 7 deg)`);
+  release(from);
+  console.log('ok  organic 1.5 mm local bump grid halves raised-display slope band dihedral without T-junction cracks'); }
 console.log('all checks passed');

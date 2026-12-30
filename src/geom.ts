@@ -1477,6 +1477,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     return { pW, hProj, ux, uy, uFace };
   }) : [];
   let hasPartBumps = false;
+  const BUMP_MIN = 0.05;
+  let bumpAt = (_x: number, _y: number) => 0;
   if (soft && parts.length) {
     const roofNeed = Math.max(1.6, Math.min(p.wall, TOP));
     const outerP = outerW.toPolygons() as [number, number][][];
@@ -1569,18 +1571,19 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const pBumps: [number, number, number][] = [];
     for (const [x, y, needZ] of cellNeed.values()) {
       const def = needZ - baseSmoothTop(x, y);
-      if (def > 0.05) pBumps.push([x, y, def]);
+      if (def > BUMP_MIN) pBumps.push([x, y, def]);
     }
     if (pBumps.length) {
       hasPartBumps = true;
-      smoothTop = (x: number, y: number) => {
-        let z = baseSmoothTop(x, y), add = 0;
+      bumpAt = (x: number, y: number) => {
+        let add = 0;
         for (let i = 0; i < pBumps.length; i++) {
           const dx = x - pBumps[i][0], dy = y - pBumps[i][1], d2 = dx * dx + dy * dy;
           if (d2 < 3600) { const v = pBumps[i][2] * Math.exp(-d2 / 360); if (v > add) add = v; }
         }
-        return z + add;
+        return add;
       };
+      smoothTop = (x: number, y: number) => baseSmoothTop(x, y) + bumpAt(x, y);
       gridZ.clear();
       liftPolyKeys();
       if (facet) {
@@ -1790,14 +1793,55 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         };
         const edgeSet = new Set<string>(), edgeList: [number, number][] = [];
         const addE = (u: number, v: number) => { const k = `${u},${v}`; edgeSet.add(k); edgeList.push([u, v]); };
+        const SUB = hasPartBumps && !facet ? 2 : 1; // G / 2 = 1.5 mm where part bumps lift the skin, G = 3 mm elsewhere
+        const ref = SUB > 1 ? new Uint8Array((nx - 1) * (ny - 1)) : undefined;
+        if (ref) {
+          const ptB = new Uint8Array(nx * ny);
+          for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (ptIn[j * nx + i] && bumpAt(x0 + i * G, y0 + j * G) > BUMP_MIN) ptB[j * nx + i] = 1;
+          for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+            const ci = j * (nx - 1) + i;
+            if (sq[ci] && (ptB[j * nx + i] || ptB[j * nx + i + 1] || ptB[(j + 1) * nx + i] || ptB[(j + 1) * nx + i + 1])) ref[ci] = 1;
+          }
+        }
+        const snx = (nx - 1) * SUB + 1;
+        const sId = SUB > 1 ? new Int32Array(snx * ((ny - 1) * SUB + 1)).fill(-1) : undefined;
+        const getS = (si: number, sj: number) => {
+          if (si % SUB === 0 && sj % SUB === 0) return getG(si / SUB, sj / SUB);
+          const k = sj * snx + si;
+          if (sId![k] < 0) { const x = x0 + si * G / SUB, y = y0 + sj * G / SUB; sId![k] = pos.length / 3; pos.push(x, y, topAt(x, y)); }
+          return sId![k];
+        };
         for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
-          if (!sq[j * (nx - 1) + i]) continue;
-          const v00 = getG(i, j), v10 = getG(i + 1, j), v11 = getG(i + 1, j + 1), v01 = getG(i, j + 1);
-          tri.push(v00, v10, v11, v00, v11, v01);
+          const ci = j * (nx - 1) + i;
+          if (!sq[ci]) continue;
           addE(j * nx + i, j * nx + i + 1);
           addE(j * nx + i + 1, (j + 1) * nx + i + 1);
           addE((j + 1) * nx + i + 1, (j + 1) * nx + i);
           addE((j + 1) * nx + i, j * nx + i);
+          const r0 = ref ? ref[ci] : 0;
+          const sBot = ref ? (j > 0 && sq[(j - 1) * (nx - 1) + i] && (r0 || ref[(j - 1) * (nx - 1) + i])) : 0;
+          const sRgt = ref ? (i + 1 < nx - 1 && sq[j * (nx - 1) + i + 1] && (r0 || ref[j * (nx - 1) + i + 1])) : 0;
+          const sTop = ref ? (j + 1 < ny - 1 && sq[(j + 1) * (nx - 1) + i] && (r0 || ref[(j + 1) * (nx - 1) + i])) : 0;
+          const sLft = ref ? (i > 0 && sq[j * (nx - 1) + i - 1] && (r0 || ref[j * (nx - 1) + i - 1])) : 0;
+          if (!r0 && !sBot && !sRgt && !sTop && !sLft) {
+            const v00 = getG(i, j), v10 = getG(i + 1, j), v11 = getG(i + 1, j + 1), v01 = getG(i, j + 1);
+            tri.push(v00, v10, v11, v00, v11, v01);
+          } else if (r0 && sBot && sRgt && sTop && sLft) {
+            for (let dj = 0; dj < SUB; dj++) for (let di = 0; di < SUB; di++) {
+              const a = getS(i * SUB + di, j * SUB + dj), b = getS(i * SUB + di + 1, j * SUB + dj);
+              const c = getS(i * SUB + di + 1, j * SUB + dj + 1), d = getS(i * SUB + di, j * SUB + dj + 1);
+              tri.push(a, b, c, a, c, d);
+            }
+          } else {
+            // transition or rim-adjacent cell: fan from cell centre to the split/coarse perimeter so no T-junction forms
+            const rv: number[] = [];
+            if (sBot) { for (let k = 0; k < SUB; k++) rv.push(getS(i * SUB + k, j * SUB)); } else rv.push(getG(i, j));
+            if (sRgt) { for (let k = 0; k < SUB; k++) rv.push(getS((i + 1) * SUB, j * SUB + k)); } else rv.push(getG(i + 1, j));
+            if (sTop) { for (let k = 0; k < SUB; k++) rv.push(getS((i + 1) * SUB - k, (j + 1) * SUB)); } else rv.push(getG(i + 1, j + 1));
+            if (sLft) { for (let k = 0; k < SUB; k++) rv.push(getS(i * SUB, (j + 1) * SUB - k)); } else rv.push(getG(i, j + 1));
+            const vc = getS(i * SUB + 1, j * SUB + 1);
+            for (let k = 0; k < rv.length; k++) tri.push(vc, rv[k], rv[(k + 1) % rv.length]);
+          }
         }
         const nextMap = new Map<number, number>();
         for (const [u, v] of edgeList) if (!edgeSet.has(`${v},${u}`)) nextMap.set(v, u);
