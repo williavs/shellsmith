@@ -205,7 +205,7 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     // as a plug's grip: a USB-C plug's is 12.35 x 6.5 at most (USB-C spec), 1.7 and 1.6 round its 8.94 x 3.26 socket, so 2.2 with air, square
     // cornered as the grip is. A socket at the wall has its face outside it already: the pocket starts past the case and changes nothing
     const tip = nose(q).rotate(up), face = tip.project(), tb = tip.boundingBox(), z = tb.max[2];
-    if (q.snug) return face.offset(CLEAR / 2, 'Round').extrude(60).rotate(up.map(v => -v) as V3);
+    if (snug(q)) return face.offset(CLEAR / 2, 'Round').extrude(60).rotate(up.map(v => -v) as V3);
     if (!soft) return face.offset(1.5).extrude(60).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
     // soft: ensure a real USB-C (12.4 x 6.5) or TRS (10 round) plug passes cleanly from socket face out through the flared wall and roll
     const from = Math.min(0, tb.min[2]), fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1];
