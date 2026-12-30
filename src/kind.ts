@@ -112,7 +112,7 @@ const BIT_RULES: [Bit['kind'], RegExp][] = [
   ['button', /btn|button|tact|kmr|evq|6mm_smt|skrp|pts\d|sw_?push/i],
   ['switch', /^(?!.*sw_dip).*(?:spdt|slide|ss-?12|js20|mss)/i],
   ['light', /led|neopixel|ws2812|sk6812|apa102/i],
-  ['mic', /\bmic|ics-?4|sph0|spk0|inmp|mems/i],
+  ['mic', /\b(?:mics?|microphone)\b|ics-?4|sph0|spk0|inmp|mems/i],
   ['sensor', /\bals\b|als-|ldr|pt26|photo|vcnl|apds/i],
   ['sound', /buzzer|speaker/i],
 ];
