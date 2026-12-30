@@ -60,7 +60,7 @@ export const DEFAULTS = {
 };
 export type Params = typeof DEFAULTS;
 /** Default screw count for a mode (7 hold a keyboard's long walls, 4 a box's corners); swapScrews switches defaults only when unchanged. */
-export const screwsFor = (mode: Params['mode'], given?: number) => given ?? (mode === 'box' ? 4 : DEFAULTS.screws);
+export const screwsFor = (mode: Params['mode']) => mode === 'box' ? 4 : DEFAULTS.screws;
 export const swapScrews = (from: Params['mode'], to: Params['mode'], cur: number) => cur === screwsFor(from) ? screwsFor(to) : cur;
 type Num = { [K in keyof Params]: Params[K] extends number ? K : never }[keyof Params];
 export const SLIDERS: (string | [Num, string, number, number, number])[] = [
