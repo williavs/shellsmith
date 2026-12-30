@@ -45,8 +45,11 @@ export const presetBase = (preset: string): Partial<Design> => ({
 });
 // the link is someone else's text: only known keys, in range, get in
 const link: Record<string, unknown> = (() => { try { const o = JSON.parse(decodeURIComponent(location.hash.slice(1))); return o && typeof o === 'object' ? o : {}; } catch { return {}; } })();
-/** Did the opening link carry a style choice (`soft` or `finish`)? Page-written links carry both. */
-export const linkHasStyle = 'soft' in link || 'finish' in link;
+/** Does a link name a board preset without carrying any style or shape setting (`soft`, `finish`, `tent`, `bowl`, `dish`)? Only such bare board links take the page's style default; older saved links without `soft`/`finish` carry `tent`/`bowl`/`dish` and stay locked plain. */
+export const isBareBoardLink = (o: Record<string, unknown>) =>
+  typeof o.preset === 'string' && Object.hasOwn(PRESETS, o.preset)
+  && !('soft' in o || 'finish' in o || 'tent' in o || 'bowl' in o || 'dish' in o);
+export const bareBoardLink = isBareBoardLink(link);
 /** The shape a link describes: only known keys, in range. */
 export function fromLink(o: Record<string, unknown> = link): Design {
   const preset = typeof o.preset === 'string' && Object.hasOwn(PRESETS, o.preset) ? o.preset : '';

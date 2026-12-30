@@ -11,7 +11,7 @@ import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
 import { bom, check, csv, flat, mirror, threeMf, type Check } from './pack';
-import { $, BODY, S, UNKEYED, fromLink, linkHasStyle, parts, presetBase, saved, waiting, whole } from './state';
+import { $, BODY, S, UNKEYED, bareBoardLink, fromLink, parts, presetBase, saved, waiting, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
 import { draw, showBuilt, themed } from './view';
@@ -94,7 +94,7 @@ const hardware = () => [plate(), ...boards()].filter(Boolean).join('\n') || 'No 
 onBuilt.push(() => { $('#screwNote').textContent = hardware(); });                         // what the build found room for
 
 // case style: Plain (soft = 0) or Classic / Organic / Poly (soft = 2..12). Each style keeps its own Flow: Organic starts at 8 (a full lip and wide swept sides), Classic and Poly at 2 (the least plastic). A new keyboard starts Organic when tented or bowled; an open design keeps its style
-let styleLocked = linkHasStyle, flows: Record<Params['finish'], number> = { organic: 8, classic: 2, poly: 2 };
+let styleLocked = location.hash.length >= 2 && !bareBoardLink, flows: Record<Params['finish'], number> = { organic: 8, classic: 2, poly: 2 };
 if (S.p.soft > 0) flows[S.p.finish] = S.p.soft;
 const caseStyle = $<HTMLSelectElement>('#caseStyle'), flowRow = $('#flowRow'), flowNum = $<HTMLInputElement>('#flowNum'), flowRange = $<HTMLInputElement>('#flowRange');
 const wantsSoft = (p: Params) => p.mode !== 'box' && (p.tent !== 0 || p.bowl !== 0 || p.dish !== 0);
@@ -361,7 +361,7 @@ for (const b of rail) b.onclick = () => go(b.dataset.go!);
 const walk = (d: number) => { const on = shown(), i = on.findIndex(b => b.dataset.go === document.body.dataset.step); if (on[i + d]) go(on[i + d].dataset.go!); };
 $('#prev').onclick = () => walk(-1); $('#next').onclick = () => walk(1);
 sync.push(() => { const b = rail.find(b => b.dataset.go === document.body.dataset.step); go(b && getComputedStyle(b).display !== 'none' ? b.dataset.go! : 'make'); });
-if (location.hash.length >= 2 && !saved.length) applyStyleDefault();
+if (bareBoardLink && !saved.length) applyStyleDefault();
 sync.forEach(f => f());
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
