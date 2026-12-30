@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
 import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, stabsOf, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
-import { encodeOff, fromLink, isBitOff, parseSaved } from './src/state.ts';
+import { encodeOff, fromLink, isBareBoardLink, isBitOff, parseSaved, presetBase } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -3158,9 +3158,48 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(bitsOf(edged, es, 0, true).bits.filter(b => b.kind === 'socket').length, 0, 'a bare part still got the edge socket');
   for (const n of ['Button Switch THT: SW_DIP_SPSTx04_Slide_9.78x12.34mm_W7.62mm_P2.54mm', 'Potentiometer THT: Potentiometer_Bourns_3009P_Horizontal', 'Battery: BatteryHolder_Keystone_2993']) assert.deepEqual(wants(n, edged.clone()), { bare: true }, n);
   assert.equal(wants('JS202011JCQN', edged.clone()).bare, true);
-  assert.equal(wants('Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', edged.clone()).bare, undefined, 'speaker|buzzer is mixed: not bare');
+  // split & new bare WANTS entries drop the edge overhang socket while keeping real audio/display/wing/connector boards non-bare
+  for (const [n, port] of [
+    ['MLX90614-TemperatureIR', undefined], ['Choc_Stem_Choc_Size_Normal', undefined], ['2831 Photo Transistor Light Sensor', undefined],
+    ['Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', -4], ['3923 Mini Oval Speaker', -4], ['Display 7Segment: DA04-11CGKWA', -1], ['OLED-128x32', -1],
+    ['Relay THT: Relay_DPDT_FRT5', undefined], ['Relay_10.0x6.5mm_SMD', undefined], ['AGQ200', undefined],
+    ['Converter DCDC: Converter_DCDC_RECOM_R-78E-0.5_THT', undefined], ['Fuse: Fuseholder_Blade_Mini_Keystone_3568', undefined], ['Fuse_3522-2', undefined],
+    ['NEO-F9P', undefined], ['SW_Wurth_WS-DISV_416131160804', undefined], ['DS04-254-2-04BK-SMT', undefined], ['ROT_EC11E', undefined],
+    ['LED_PTH_5mm_Red', undefined], ['ATtiny85', undefined], ['ROB-12100', undefined],
+  ] as const) {
+    const w = wants(n, edged.clone());
+    assert.equal(w.port, port, `${n} port`);
+    assert.equal(bitsOf(edged, es, w.port ?? 0, !!w.bare).bits.filter(b => b.kind === 'socket').length, 0, `${n} still got an edge socket`);
+    assert.equal(w.bare, true, `${n} must be bare`);
+  }
+  // toggle / actuator switches excluded from bare keep their 8c56745 lever-end wall opening
+  const totv = mergeGeometries([
+    new THREE.BoxGeometry(12.7, 9.3, 6.6),
+    new THREE.BoxGeometry(0.8, 6.1, 1.2).translate(-4.7, 7.7, 0),
+    new THREE.BoxGeometry(0.8, 6.1, 1.2).translate(0, 7.7, 0),
+    new THREE.BoxGeometry(0.8, 6.1, 1.2).translate(4.7, 7.7, 0),
+    new THREE.BoxGeometry(6, 19.7, 6).translate(0, -14.5, 0),
+  ]);
+  totv.center().computeBoundingBox();
+  const wTotv = wants('SW_Wurth_WS-TOTV_472123010111', totv.clone());
+  assert.deepEqual(bitsOf(totv, [], wTotv.port ?? 0, !!wTotv.bare).bits.filter(b => b.kind === 'socket').map(b => b.wall), [-3], 'SW_Wurth_WS-TOTV_472123010111 must keep its single lever-end (-3) wall opening');
+  for (const [n, port] of [
+    ['3346 Adafruit Speaker Bonnet for Pi Rev D', -4], ['3885 STEMMA Speaker rev A', -4], ['Arduino Modulino Buzzer', -4],
+    ['3502 Sharp Memory Display Breakout', -1], ['3191 Power Relay FeatherWing', undefined], ['relay board with screw terminals', undefined],
+    ['fuse holder with a terminal', undefined], ['Screw_Terminal_3.5mm_2P_Black', undefined],
+    ['SW_Wurth_WS-TOTV_472123010111', undefined], ['SW_Wurth_WS-PBTV_465031172506', undefined], ['SW_Wurth_WS-MITV_463093370402', undefined],
+    ['SW_Wurth_WS-TATV_4301X61307X6', undefined], ['SW_Wurth_WS-TASV_430152130826', undefined], ['ESE-24MV1', undefined],
+    ['SW_XKB_DM1-16UP-1', undefined], ['Tact Switch SMD 6x6x9.5mm', undefined],
+    ['HC-SR04', undefined], ['endstop-v1-2-makerbot', undefined],
+  ] as const) {
+    const w = wants(n, edged.clone());
+    assert.equal(w.port, port, `${n} port`);
+    assert.equal(w.bare, undefined, `${n} must not be bare`);
+    assert.equal(bitsOf(edged, es, w.port ?? 0, !!w.bare).bits.filter(b => b.kind === 'socket').length, 1, `${n} lost its edge socket`);
+  }
+  assert.equal(wants('fuse holder with a jack', edged.clone()).bare, undefined, 'fuse holder with a jack must not be bare');
   release(from);
-  console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flag on DIP switches, trimmers, batteries and slide switches'); }
+  console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flags on DIPs, trimmers, batteries, slides, buzzers, keycaps, relays, DCDC, fuses, displays, switches, sensors and hardware'); }
 { // keyhole seam join: tie deck to key plate by >= 1.2 mm when TOP - 1.2 < level <= TOP; level <= TOP - 1.2 and level > TOP unchanged
   const from = mark();
   const inv = (M: number[]) => [M[0], M[4], M[8], 0, M[1], M[5], M[9], 0, M[2], M[6], M[10], 0, -(M[0] * M[12] + M[1] * M[13] + M[2] * M[14]), -(M[4] * M[12] + M[5] * M[13] + M[6] * M[14]), -(M[8] * M[12] + M[9] * M[13] + M[10] * M[14]), 1];
@@ -3213,4 +3252,29 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     release(f); }
   release(from);
   console.log('ok  keyhole seam join >= 1.2 mm for TOP-1.2 < level <= TOP, rim=1 and level > TOP untouched'); }
+// bare preset link uses the shared preset base (zeroed thumb nudge, board BODY overrides), builds warn-free, and keeps link overrides
+{ const from = mark();
+  const corne = fromLink({ preset: 'crkbd/rev1' });
+  assert.deepEqual(corne, { ...DEFAULTS, ...presetBase('crkbd/rev1'), preset: 'crkbd/rev1' }, 'bare crkbd link did not match presetBase');
+  assert.deepEqual(build(m, corne, []).warn, [], 'bare crkbd/rev1 link warned');
+  const kint = fromLink({ preset: 'kinesis/kint41' });
+  assert.equal(kint.bowl, 15); assert.equal(kint.dish, 5); assert.equal(kint.tent, 0);
+  assert.equal(fromLink({ preset: 'crkbd/rev1', tent: 20 }).tent, 20);
+  assert.equal(fromLink({}).thumbX, DEFAULTS.thumbX);
+  // style-default lock: bare board links unlock style default; pre-styled saved links (full JSON without soft/finish) and shaped links stay locked plain
+  assert.equal(isBareBoardLink({ preset: 'crkbd/rev1' }), true);
+  assert.equal(isBareBoardLink({ preset: 'kinesis/kint41' }), true);
+  assert.equal(isBareBoardLink({ preset: 'crkbd/rev1', tent: 20 }), false);
+  assert.equal(isBareBoardLink({}), false);
+  assert.equal(isBareBoardLink({ tent: 20 }), false);
+  for (const old of [
+    { ...DEFAULTS, ...presetBase('crkbd/rev1'), preset: 'crkbd/rev1', tent: 14 },
+    { ...DEFAULTS, ...presetBase('kinesis/kint41'), preset: 'kinesis/kint41' },
+  ]) {
+    const raw = JSON.parse(JSON.stringify(old)); delete raw.soft; delete raw.finish;
+    assert.equal(isBareBoardLink(raw), false, `old-style saved link for ${old.preset} should stay style-locked`);
+    assert.equal(fromLink(raw).soft, 0);
+  }
+  release(from);
+  console.log('ok  bare preset link matches presetBase and builds warn-free'); }
 console.log('all checks passed');

@@ -10,7 +10,8 @@ export type Solid = { name: string; start: number; count: number };
 // Tag the shelf index by hand if the guesses annoy.
 const WANTS: [RegExp, Spot][] = [
   [/batter|mah\b|coin ?cell|cr2032/i, { bare: true }],                                                           // hidden away
-  [/speaker|buzzer/i, { port: -4 }],                                                                             // behind a grill
+  [/^(?!.*modulino).*buzzer|^(?!.*(?:bonnet|stemma)).*speaker/i, { port: -4, bare: true }],                      // bare buzzer / speaker behind a grill: no edge socket
+  [/speaker|buzzer/i, { port: -4 }],                                                                             // audio board behind a grill (Speaker Bonnet, STEMMA Speaker, Modulino Buzzer)
   [/\bmic\b|microphone|sensor audio/i, { port: 2 }],
   [/wroom|wrover|esp-12|^rf module|sipeed|coral/i, { bare: true }],                                              // a bare radio / compute module: no socket of its own
   [/sw_dip|potentiometer.*horizontal/i, { bare: true }],                                                         // a DIP switch's levers and a side-adjust trimmer's screw are no knob or wall slide to stand out (KiCad names slide DIPs 'SW_DIP_*_Slide')
@@ -19,7 +20,19 @@ const WANTS: [RegExp, Spot][] = [
   [/(tft|oled|e-?ink|display|segment|alphanum|lcd|8x8.*matrix).*(wing|bonnet|backpack)|whisplay|cheap yellow|pyportal|pybadge|pygamer|edgebadge|magtag|funhouse|hallowing|clue\b/i, { port: -1 }],                           // a display on a wing is still a display
   [/wing|bff|cowbell|bonnet|backpack/i, {}],                                                                     // rides on another board: no socket of its own
   [/slide switch|jack|usb|charger|micro ?sd|hdmi|mag connector|kb2040|pico|teensy|trinke|qt ?py|itsybitsy|feather|huzzah|metro|gemma|playground|grand central|matrix portal|esp32|rp2040|rp2350|nrf52|powerboost|pisugar|rj45|rj11|dvi|barrel/i, { port: -3 }],   // plugs in through a wall
+  [/^display 7segment:|^display: (?:hdsp|hdsm|hlcp|ea_ediptft)|^7-segment|^segment_4x7$|^oled-128x32$/i, { port: -1, bare: true }],  // bare 7-segment, bar-graph, EA eDIPTFT, and pin-header-only OLED displays
   [/tft|oled|e-?ink|epaper|display|matrix|segment|lcd|neopixel|neoring|jewel/i, { port: -1 }],                    // seen through a window
+  [/^(?:choc|mx)_stem_/i, { bare: true }],                                                                        // keycap stems (KLP Lame)
+  [/^relay (?:tht|smd):|^relay_\d|^agq200$/i, { bare: true }],                                                   // bare relays (KiCad Relay THT/SMD, SparkFun Relay_<dim>, AGQ200)
+  [/^converter dcdc:|^cre1s$/i, { bare: true }],                                                                  // bare DC-DC converter bricks
+  [/^fuse:|^fuse_\d/i, { bare: true }],                                                                           // bare fuses and fuseholders (KiCad Fuse:, SparkFun Fuse_<dim>)
+  [/^(?:lily|neo|nina)-|^sam_ap\d/i, { bare: true }],                                                             // bare u-blox SMD RF / GNSS modules
+  [/^sw_wurth_(?!ws-(?:totv|pb|mitv|sl|tat[uv]|rotu|tasv_430152(?:07|08|09|13)))/i, { bare: true }],              // bare Würth switches whose 8c56745 sockets are body/leads only (actuators on +z or internal DIPs); actuator-opening families stay non-bare
+  [/^ds04-254|^tact switch smd (?:4\.|6x6mm$)|^tact_switch_12mm$|^silde_switch_smd$|^sw_(?:06_smd|kailh_|mx6c-|ssss)|^navigation_smd_|^rot_ec11e$|^cmi-1275c|^microswitch-/i, { bare: true }],  // bare DIP / top-actuated / non-actuator-socket switches; switches whose only actuator opening was a wall socket stay non-bare
+  [/^led_pth_|^cbi_led_|^led-5mm$|^rgb-led-5mm$|light_pipe|^t1_34$/i, { bare: true }],                            // bare THT LEDs and light pipes
+  [/^(?:atmega328_optiboot|attiny85$|dip-|smdip-|to-220|to-263|mosfet-|q5-dd_)/i, { bare: true }],                // bare ICs, transistors and semiconductor packages
+  [/^(?:mlx90614|2831 photo transistor|component_ir$|dht22 \/ am2302|pmw3360$)/i, { bare: true }],               // bare IR, photo, humidity and optical sensors
+  [/^rob-\d+|^screw_(?:4-40|m3)$|^heat-sink-|^mounting_sinhoo_/i, { bare: true }],                                // bare mechanical hardware (Actobotics brackets, screws, heatsinks, solder standoffs)
 ];
 // bare connectors, whose solder lugs and pins fool the shape test: the end looked at in the file
 const ENDS: Record<string, number> = { '3692 TRS Jack': -2, '805 slide switch': -8 };

@@ -34,11 +34,26 @@ export function leftShape(m: ManifoldToplevel | undefined, p: Design, keys: Key[
 export const ownKeys = (r: Built) => !!r.left && (r.left.keys.length !== r.keys.length || r.left.keys.some((k, i) => k.id !== r.keys[i].id));
 /** What a new set of keys starts from: keys moved or removed by hand belong to the old keys (preset, counts, reset). */
 export const UNKEYED = { edits: [] as number[][], gone: [] as number[], goneL: undefined };
+// what the real board's body does that its flat key map does not say: the sculpted ones get their wells back. ponytail: eyeballed from the Dactyl numbers, not measured off the boards
+const WELL = { bowl: 15, dish: 5 };
+export const BODY: Record<string, Partial<Params>> = { 'bastardkb/charybdis/3x5/elitec': { ...WELL, tent: 15 }, 'kinesis/kint41': WELL, 'zmk/glove80': WELL, 'willyv3/typedeck': { rest: 60, hinge: 1, floor: 3 }, dz60: { sw: 'mx' }, 'shellsmith/deck': { sw: 'mx' } };   // typedeck as printed: a wrist rest, tented on its hinge
+/** What a board preset starts from: flat on the desk unless its body says otherwise, its thumb cluster where the board has it. Shared by choose() and fromLink(). */
+export const presetBase = (preset: string): Partial<Design> => ({
+  bowl: 0, dish: 0, tent: 0, tilt: 0, thumb: [], thumbX: 0, thumbY: 0, thumbRot: 0,
+  thumbFan: DEFAULTS.thumbFan, thumbDrop: 0, thumbTilt: 0, thumbRoll: 0, thumbRows: DEFAULTS.thumbRows,
+  addThumbs: 0, inner: 0, ...BODY[preset],
+});
 // the link is someone else's text: only known keys, in range, get in
 const link: Record<string, unknown> = (() => { try { const o = JSON.parse(decodeURIComponent(location.hash.slice(1))); return o && typeof o === 'object' ? o : {}; } catch { return {}; } })();
+/** Does a link name a board preset without carrying any style or shape setting (`soft`, `finish`, `tent`, `bowl`, `dish`)? Only such bare board links take the page's style default; older saved links without `soft`/`finish` carry `tent`/`bowl`/`dish` and stay locked plain. */
+export const isBareBoardLink = (o: Record<string, unknown>) =>
+  typeof o.preset === 'string' && Object.hasOwn(PRESETS, o.preset)
+  && !('soft' in o || 'finish' in o || 'tent' in o || 'bowl' in o || 'dish' in o);
+export const bareBoardLink = isBareBoardLink(link);
 /** The shape a link describes: only known keys, in range. */
 export function fromLink(o: Record<string, unknown> = link): Design {
-  const p: Design = { ...DEFAULTS };
+  const preset = typeof o.preset === 'string' && Object.hasOwn(PRESETS, o.preset) ? o.preset : '';
+  const p: Design = preset ? { ...DEFAULTS, ...presetBase(preset), preset } : { ...DEFAULTS };
   const off = new Set(Object.values(OPTIONAL).map(([k]) => k));         // a feature that is off is 0, whatever its slider's range
   for (const s of SLIDERS) if (typeof s !== 'string' && Number.isFinite(Number(o[s[0]]))) p[s[0]] = off.has(s[0]) && Number(o[s[0]]) === 0 ? 0 : Math.min(s[3], Math.max(s[2], Number(o[s[0]])));
   for (const k of ['cols', 'rows', 'inner', 'thumbs', 'thumbRows', 'addThumbs'] as const) p[k] = Math.round(p[k]);
@@ -49,7 +64,6 @@ export function fromLink(o: Record<string, unknown> = link): Design {
   if (o.mode === 'box') p.mode = 'box';
   if (typeof o.shape === 'string' && Object.hasOwn(SHAPES, o.shape)) p.shape = o.shape as Params['shape'];
   if (typeof o.lid === 'string' && Object.hasOwn(LIDS, o.lid)) p.lid = o.lid as Params['lid'];
-  if (typeof o.preset === 'string' && Object.hasOwn(PRESETS, o.preset)) p.preset = o.preset;
   if (typeof o.from === 'string' && Object.hasOwn(PRESETS, o.from)) p.from = o.from;
   // keys moved by hand: [key, across, up, turn], kept within a key's reach of where the layout put them
   if (Array.isArray(o.edits)) p.edits = o.edits.filter((e): e is number[] => Array.isArray(e) && e.length === 4 && e.every(Number.isFinite) && Number.isInteger(e[0]) && e[0] >= 0 && e[0] < 200).slice(0, 200)
