@@ -1699,7 +1699,9 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         }
         pos.push(bx, by, zBand);
         if (tuck > 0) {
-          const hFoot = topAt(foot[i][0], foot[i][1]), run = hFoot - rLoc - band - 0.02;
+          const hFoot = topAt(foot[i][0], foot[i][1]);
+          const zEnd = facet ? Math.min(Math.max(0.02, zBand - 0.1), Math.max(0.02, hFoot - h)) : 0.02;
+          const run = hFoot - rLoc - band - zEnd;
           let prevZ = zBand;
           for (let s = 1; s <= FLARE_N; s++) {
             if (s === FLARE_N) { pos.push(foot[i][0], foot[i][1], 0.02); continue; }

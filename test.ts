@@ -3248,6 +3248,23 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const deg = flareMaxDeg(build(m, { ...DEFAULTS, preset, finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 }, []));
     assert.ok(deg < 42, `${preset} organic flare-wall max dihedral ${deg.toFixed(1)} deg >= 42 deg`);
   }
+  const rPoly = build(m, { ...DEFAULTS, preset: 'crkbd/rev1', finish: 'poly', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 }, []);
+  const botPolys = rPoly.base.project().toPolygons() as [number, number][][];
+  let polyOverhang = 0;
+  for (const poly of rPoly.solid.slice(0.5).toPolygons() as [number, number][][]) {
+    let area = 0; for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; area += a[0] * b[1] - b[0] * a[1]; }
+    if (area <= 0) continue;
+    for (const [px, py] of poly) if (outsideFoot(botPolys, px, py)) {
+      let d = Infinity;
+      for (const bp of botPolys) for (let i = 0; i < bp.length; i++) {
+        const a = bp[i], b = bp[(i + 1) % bp.length], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2)) : 0;
+        d = Math.min(d, Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy)));
+      }
+      if (d > polyOverhang) polyOverhang = d;
+    }
+  }
+  assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
 console.log('all checks passed');
