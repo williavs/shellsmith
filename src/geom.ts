@@ -1442,17 +1442,21 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   })() : undefined;
 
   // the key plate stays whole: an opening out of a part's top that would go through the plate under a key or blank tile is not cut, and a part
-  // sitting in that plate is said (the strip round the keys that carries the wall is fair game: lights live there)
-  const keyPlate = W(Manifold.union(tiles.map(k => box(k, cap(k), -TOP, 0)))), opening = parts.filter(q => q.port), plateSafe = ports.filter((port, i) => {
-    const through = faceUp(opening[i].port) && W(port).intersect(keyPlate).volume() > 0.5;
-    if (through) warn.push(`${opening[i].name}: its opening would go through the key plate, so it is not cut. Move it clear of the keys.`);
-    return !through;
+  // sitting in that plate or in the keycap travel volume above it is said (the strip round the keys that carries the wall is fair game: lights live there)
+  const keyPlate = W(Manifold.union(tiles.map(k => box(k, cap(k), -TOP, 0)))), keyWarned = new Set<Part>(), plateSafe = parts.filter(q => q.port).flatMap((q, i) => {
+    const portM = ports[i], through = faceUp(q.port) && W(portM).intersect(keyPlate).volume() > 0.5;
+    if (through) { keyWarned.add(q); warn.push(`${q.name}: its opening would go through the key plate, so it is not cut. Move it clear of the keys.`); }
+    return through ? [] : [{ portM, q }];
   });
-  parts.forEach((q, i) => { if (grownW[i].intersect(keyPlate).volume() > 1) warn.push(`${label(q.name)} sits in the key plate: move it clear of the keys.`); });
+  const capCheck: number[] = [];   // parts with no key warning yet: checked against the keycap travel at the end, so no solid is made before the body's
+  parts.forEach((q, i) => {
+    if (keyWarned.has(q)) return;
+    if (grownW[i].intersect(keyPlate).volume() > 1) warn.push(`${label(q.name)} sits in the key plate: move it clear of the keys.`);
+    else capCheck.push(i);
+  });
   // soft: clip horizontal port tunnels at first exit from outerW, then smoothly raise topAt over any covered part or port tunnel
   // that would leave < max(1.6, min(wall, TOP)) of deck above it (smooth Gaussian rise, no boxy step)
-  const softPortMeta = soft ? plateSafe.map((portM, idx) => {
-    const q = opening[idx];
+  const softPortMeta = soft ? plateSafe.map(({ portM, q }) => {
     if (faceUp(q.port)) return { pW: W(portM), hProj: CrossSection.union([]), ux: 0, uy: 0, uFace: 0 };
     let pW = W(portM);
     const qi = parts.indexOf(q), hProj = W(hulls[qi]).project();
@@ -1575,7 +1579,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       sampleSolid(threaded(q) ? W(hulls[i].minkowskiSum(Manifold.cube(2 * CLEAR, true))) : grownW[i]);
     }
     for (let idx = 0; idx < plateSafe.length; idx++) {
-      if (faceUp(opening[idx].port)) continue;
+      if (faceUp(plateSafe[idx].q.port)) continue;
       const inOut = softPortMeta[idx].pW.intersect(tall(outerW).translate([0, 0, -BIG / 2]));
       if (!inOut.isEmpty()) sampleSolid(inOut);
     }
@@ -2081,8 +2085,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const fixRooms = soft && fixings.length ? Manifold.union(fixings.map(f => f.room)) : none;
   const safeCavAll = facet && softSafeIn ? softSafeIn : innerW;
   const wallRing05 = soft ? footW.subtract(safeCavAll) : CrossSection.union([]);
-  const softPorts = soft ? plateSafe.map((portM, idx) => {
-    const q = opening[idx];
+  const softPorts = soft ? plateSafe.map(({ portM, q }, idx) => {
     if (faceUp(q.port)) return { cut: W(portM), hood: none };
     const { pW, hProj, ux, uy, uFace } = softPortMeta[idx];
     const pbb = pW.boundingBox(), obb = outerW.bounds();
@@ -2250,7 +2253,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // soft: panel-mount nut bulkheads stand up from the bottom plate (wide >= nut + 3 mm each side, >= wall thick, braced to the floor by U-channel ribs)
   // and solid is cleared straight down over the bulkhead, jack, and installed nut so the case lifts straight off with the jack and nut in place
   const lowEndNotches = soft ? softPorts.flatMap((sp, idx) => {
-    if (faceUp(opening[idx].port) || sp.cut.isEmpty() || sp.cut.boundingBox().min[2] >= 0) return [];
+    if (faceUp(plateSafe[idx].q.port) || sp.cut.isEmpty() || sp.cut.boundingBox().min[2] >= 0) return [];
     const sub0 = sp.cut.trimByPlane([0, 0, -1], 0);
     if (sub0.isEmpty()) return [];
     const notch = sub0.project().subtract(softPortMeta[idx].hProj);
@@ -2258,7 +2261,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   }) : [];
   // horizontal port tunnels whose bottom inside the case sits in (0.02, 0.85) mm above z = 0 leave an unprintable < 0.8 mm bed bridge; open that sill cleanly to z = 0
   const portSillCuts = soft ? softPorts.flatMap((sp, idx) => {
-    const q = opening[idx];
+    const { q } = plateSafe[idx];
     if (faceUp(q.port) || sp.cut.isEmpty() || sp.cut.boundingBox().min[2] >= 0.85) return [];
     const inCase = sp.cut.intersect(tall(outerW.offset(2)).translate([0, 0, -2]));
     if (inCase.isEmpty()) return [];
@@ -2292,7 +2295,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const halfW = Math.max(cr + 3.4, vIn + ribT);
     const halfH = Math.max(cr + 1.5, (b.max[2] - b.min[2]) / 2 + 2.5);
     const backT = Math.max(wallT - keep, 1.0);
-    const spIdx = opening.indexOf(q);
+    const spIdx = plateSafe.findIndex(s => s.q === q);
     const spCut = spIdx >= 0 && softPorts[spIdx] ? softPorts[spIdx].cut : none;
     const nutD = (shW[0] + keep * uT[0]) * uT[0] + (shW[1] + keep * uT[1]) * uT[1] + (shW[2] + keep * uT[2]) * uT[2];
     const nutPort = spCut.isEmpty() ? none : spCut.trimByPlane([uT[0], uT[1], uT[2]], nutD - 0.1);
@@ -2631,7 +2634,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       const es = e.solid ??= e.make();
       if (raw.intersect(es).isEmpty()) continue;
       if (plainCutsU === undefined) {
-        const pCuts = [...plateSafe.map(W), ...noses.map(k => k.plan.extrude(k.top))];
+        const pCuts = [...plateSafe.map(s => W(s.portM)), ...noses.map(k => k.plan.extrude(k.top))];
         plainCutsU = pCuts.length ? Manifold.union(pCuts) : none;
       }
       if (plainCutsU.isEmpty() || es.intersect(plainCutsU).isEmpty()) { hit.push(es); continue; }
@@ -2896,7 +2899,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       box(k, cap(k, 1), 0.01, 40),                                                               // nothing stands where the cap travels
     ]))),
     ...capCols.map(c => { const ck = clipKeepFor(c.boundingBox()); return ck.isEmpty() || c.intersect(ck).isEmpty() ? c : c.subtract(ck); }), ...capRimCuts,
-    ...cutGrown, ...nutBulkheads.map(nb => nb.cut), ...covers.map(c => c.room), ...(soft ? [...softPorts.map(sp => sp.cut), ...portSillCuts] : plateSafe.map(W)), ...(soft ? softSlots.map(s => s.cut) : noses.map(k => k.plan.extrude(k.top))), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
+    ...cutGrown, ...nutBulkheads.map(nb => nb.cut), ...covers.map(c => c.room), ...(soft ? [...softPorts.map(sp => sp.cut), ...portSillCuts] : plateSafe.map(s => W(s.portM))), ...(soft ? softSlots.map(s => s.cut) : noses.map(k => k.plan.extrude(k.top))), ...(board ? [W(slab(board.offset(0.5), -BIG, pcbHi))] : []),   // under a PCB is all room (its posts stand on the bottom plate); up to its top only: the bosses over its holes bear on it
   ])).trimByPlane([0, 0, 1], 0);
   // ponytail: the cap-travel cut shaves loose shards off webs and tile margins, and coincident faces leave crumbs. Keep the case, drop
   // what is under 1 % of it, and say so when a dropped piece is big enough to be a real part of the design.
@@ -3183,6 +3186,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (soft) { const bl = bottom.decompose().sort((a, b) => b.volume() - a.volume()); if (bl.length > 1 && bl.slice(1).every(l => Math.abs(l.volume()) < 1e-2)) bottom = bl[0]; }
   const bb = body.boundingBox();
   // (no simplify() here: on this mesh manifold 3.5.5's simplify moved faces and lost 270 mm3 of a Microdox case)
+  if (capCheck.length) {
+    const capTravel = W(Manifold.union(keys.map(k => box(k, cap(k, 1), 0.01, 40))));
+    for (const i of capCheck) if (grownW[i].intersect(capTravel).volume() > 1) warn.push(`${label(parts[i].name)} sits under the keycaps: move it clear of the keys.`);
+  }
   return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body), bottom: mesh(bottom), plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
     ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
 }
