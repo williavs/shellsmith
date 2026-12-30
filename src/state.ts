@@ -1,6 +1,6 @@
 // What the page knows: the shape (it lives in the URL, so a link is a design), the last build, and the parts placed in it.
 import type * as THREE from 'three';
-import { DEFAULTS, OPTIONAL, SLIDERS, SWITCHES, layout, settle, type Bit, type Key, type Mesh, type Params } from './geom.ts';
+import { DEFAULTS, OPTIONAL, SLIDERS, SWITCHES, layout, screwsFor, settle, type Bit, type Key, type Mesh, type Params } from './geom.ts';
 import type { ManifoldToplevel } from 'manifold-3d';
 import type { Solid } from './kind.ts';
 import { PRESETS } from './boards.ts';
@@ -54,6 +54,7 @@ export const bareBoardLink = isBareBoardLink(link);
 export function fromLink(o: Record<string, unknown> = link): Design {
   const preset = typeof o.preset === 'string' && Object.hasOwn(PRESETS, o.preset) ? o.preset : '';
   const p: Design = preset ? { ...DEFAULTS, ...presetBase(preset), preset } : { ...DEFAULTS };
+  if (o.mode === 'box') { p.mode = 'box'; p.screws = screwsFor('box'); }
   const off = new Set(Object.values(OPTIONAL).map(([k]) => k));         // a feature that is off is 0, whatever its slider's range
   for (const s of SLIDERS) if (typeof s !== 'string' && Number.isFinite(Number(o[s[0]]))) p[s[0]] = off.has(s[0]) && Number(o[s[0]]) === 0 ? 0 : Math.min(s[3], Math.max(s[2], Number(o[s[0]])));
   for (const k of ['cols', 'rows', 'inner', 'thumbs', 'thumbRows', 'addThumbs'] as const) p[k] = Math.round(p[k]);
@@ -61,7 +62,6 @@ export function fromLink(o: Record<string, unknown> = link): Design {
   if (typeof o.sw === 'string' && Object.hasOwn(SWITCHES, o.sw)) p.sw = o.sw as Params['sw'];
   if (typeof o.screw === 'string' && Object.hasOwn(SCREWS, o.screw)) p.screw = o.screw as Params['screw'];
   if (o.wired === 'pcb') p.wired = 'pcb';
-  if (o.mode === 'box') p.mode = 'box';
   if (typeof o.shape === 'string' && Object.hasOwn(SHAPES, o.shape)) p.shape = o.shape as Params['shape'];
   if (typeof o.lid === 'string' && Object.hasOwn(LIDS, o.lid)) p.lid = o.lid as Params['lid'];
   if (typeof o.from === 'string' && Object.hasOwn(PRESETS, o.from)) p.from = o.from;

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
-import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, stabsOf, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
+import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, screwsFor, settle, stabsOf, swapScrews, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
 import { encodeOff, fromLink, isBareBoardLink, isBitOff, parseSaved, presetBase } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
@@ -3358,4 +3358,30 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// box mode defaults to 4 screws (kb to 7) through screwsFor / fromLink; explicit counts survive, mode swap preserves user counts, and box #reset yields 4
+{ assert.equal(screwsFor('kb'), 7);
+  assert.equal(screwsFor('box'), 4);
+  assert.equal(screwsFor('box', 6), 6);
+  const bNo = fromLink({ mode: 'box' }), b7 = fromLink({ mode: 'box', screws: 7 }), b0 = fromLink({ mode: 'box', screws: 0 });
+  const kbBare = fromLink({}), kbOld = fromLink({ preset: 'crkbd/rev1', tent: 14, wall: 2.4 });
+  assert.deepEqual([bNo.mode, bNo.screws], ['box', 4], 'box link without screws must default to 4');
+  assert.deepEqual([b7.mode, b7.screws], ['box', 7], 'box link stating screws=7 must keep 7');
+  assert.deepEqual([b0.mode, b0.screws], ['box', 0], 'box link stating screws=0 must keep 0');
+  assert.deepEqual([kbBare.mode, kbBare.screws], ['kb', 7], 'link without mode must default to kb with 7 screws');
+  assert.deepEqual([kbOld.mode, kbOld.screws], ['kb', 7], 'pre-box link must default to kb with 7 screws');
+  assert.equal(swapScrews('kb', 'box', 7), 4, 'kb->box default swap 7->4');
+  assert.equal(swapScrews('box', 'kb', 4), 7, 'box->kb default swap 4->7');
+  assert.equal(swapScrews('kb', 'box', 5), 5, 'kb->box keeps user count 5');
+  assert.equal(swapScrews('box', 'kb', 5), 5, 'box->kb keeps user count 5');
+  const resetBox = { ...fromLink({ mode: 'box' }), soft: 0, finish: 'organic' as const };
+  assert.equal(resetBox.screws, 4, '#reset in box mode must reset screws to 4');
+  // box link without screws builds a small 6x6 tactile box cleanly (4/4, no warning); explicit screws=7 keeps the warning
+  const from = mark(), cube = (w: number, h: number, d: number) => new Float32Array([-w/2, w/2].flatMap(x => [-h/2, h/2].flatMap(y => [0, d].flatMap(z => [x, y, z]))));
+  const tact: Part = { id: 1, name: 'Tactile', port: 0, points: cube(6, 6, 4), matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] };
+  const r4 = box(m, bNo, [{ ...tact }]), r7 = box(m, b7, [{ ...tact }]);
+  assert.equal(r4.screws.length, 4);
+  assert.ok(!r4.warn.some(w => /screws found room/.test(w)), `default box link should not warn: ${r4.warn}`);
+  assert.ok(r7.warn.some(w => /Only 4 of 7 screws found room/.test(w)), `explicit box screws=7 should keep warning: ${r7.warn}`);
+  release(from);
+  console.log('ok  box mode screws default to 4 via screwsFor / fromLink (swap & reset verified)'); }
 console.log('all checks passed');
