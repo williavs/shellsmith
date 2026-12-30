@@ -1449,6 +1449,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     return through ? [] : [{ portM, q }];
   });
   const capCheck: number[] = [];   // parts with no key warning yet: checked against the keycap travel at the end, so no solid is made before the body's
+  // (the part's own hull, not its grown one: a part right beside a key has only its clearance in that key's travel)
   parts.forEach((q, i) => {
     if (keyWarned.has(q)) return;
     if (grownW[i].intersect(keyPlate).volume() > 1) warn.push(`${label(q.name)} sits in the key plate: move it clear of the keys.`);
@@ -3099,7 +3100,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // (no simplify() here: on this mesh manifold 3.5.5's simplify moved faces and lost 270 mm3 of a Microdox case)
   if (capCheck.length) {
     const capTravel = W(Manifold.union(keys.map(k => box(k, cap(k, 1), 0.01, 40))));
-    for (const i of capCheck) if (grownW[i].intersect(capTravel).volume() > 1) warn.push(`${label(parts[i].name)} sits under the keycaps: move it clear of the keys.`);
+    for (const i of capCheck) if (W(hulls[i]).intersect(capTravel).volume() > 1) warn.push(`${label(parts[i].name)} sits under the keycaps: move it clear of the keys.`);
   }
   return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: mesh(body), bottom: mesh(bottom), plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
     ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
