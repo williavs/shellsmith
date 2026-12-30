@@ -9,7 +9,7 @@ import Module from 'manifold-3d';
 import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, screwsFor, settle, stabsOf, swapScrews, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
 import { encodeOff, fromLink, isBareBoardLink, isBitOff, parseSaved, presetBase } from './src/state.ts';
 import { box } from './src/box.ts';
-import { SCREWS, buy, into } from './src/screws.ts';
+import { SCREWS, buy, into, screwSpots, threadR } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
@@ -32,6 +32,78 @@ import { clipSpots } from './src/clips.ts';
 import { BUILDS, BATTERY, CHARGES } from './src/builds.ts';
 
 const m = await Module(); m.setup(); track(m);
+// wall-port flush + boss keep-off rules (src/box.ts, src/screws.ts): run standalone with `node test.ts --wallflush`
+function wallflushTests() {
+  const { Manifold: M, CrossSection: CS } = m, I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const bx = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const rotM = (deg: number, x = 0, y = 0) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180); return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, y, 0, 1]; };
+  const P: Params = { ...DEFAULTS, mode: 'box', shape: 'box', lid: 'screws', screws: 4 };
+  const loss = (r: ReturnType<typeof box>, p: Params) => {
+    const s = SCREWS[p.screw], rThr = threadR(s, !!p.insert), bore = p.insert ? s.insert : s.tap;
+    let boss = 0, thr = 0;
+    for (const [x, y] of r.screws) {
+      const tap = M.cylinder(s.tall + 2, bore, bore, 24).translate([x, y, -1]);
+      boss = Math.max(boss, M.cylinder(s.tall, s.r, s.r, 32).translate([x, y, 0]).subtract(tap).subtract(r.solid).volume());
+      thr = Math.max(thr, M.cylinder(s.tall, rThr, rThr, 32).translate([x, y, 0]).subtract(tap).subtract(r.solid).volume());
+    }
+    return { boss, thr };
+  };
+  const minPair = (sp: number[][]) => sp.reduce((d, a, i) => sp.slice(i + 1).reduce((e, b) => Math.min(e, Math.hypot(a[0] - b[0], a[1] - b[1])), d), Infinity);
+  // 1. part with a side bit and an own port: side bit stays clear of thread walls, own port stays flush, and the outer-boss graze on the own port is NOT needlessly cleared (fails if own-port filter o.code === undefined is removed)
+  { const part: Part = { id: 1, name: 'sidebit+own', port: -2, matrix: I, points: new Float32Array(bx(-7, 7, -14, 14, 0, 5)),
+      bits: [{ kind: 'socket', wall: -7, plan: [3, -4, 7, -4, 7, 4, 3, 4], lo: 0, hi: 4, past: 2, on: true }] };
+    const r = box(m, P, [part]), l = loss(r, P), r0 = box(m, { ...P, screws: 0 }, [{ ...part, hull: undefined }]);
+    assert.equal(r.screws.length, 4, `side bit + own port kept ${r.screws.length} of 4 screws`);
+    assert.ok(l.thr < 0.05, `side bit + own port cut ${l.thr.toFixed(2)} mm³ of thread wall`);
+    assert.ok(r.solid.boundingBox().max[1] - r0.solid.boundingBox().max[1] <= 0.5, 'own port pushed back more than 0.5 mm');
+    assert.ok(l.boss > 0.5 && r.size[0] < 32, `own-port outer-boss graze was needlessly pushed out (bossLost=${l.boss.toFixed(2)}, width=${r.size[0].toFixed(2)})`);
+    assert.deepEqual(r.warn, [], `side bit + own port warned: ${r.warn}`);
+    console.log('ok  wallflush 1: side bit + own port clears bit, keeps port flush, leaves outer-boss graze'); }
+  // 2. a post beside its own port keeps its whole thread wall and keeps the port flush
+  { const part: Part = { id: 1, name: 'ownport', port: -2, matrix: I, points: new Float32Array(bx(-5, 5, -7, 7, 0, 5)) };
+    const r = box(m, P, [part]), l = loss(r, P), r0 = box(m, { ...P, screws: 0 }, [{ ...part, hull: undefined }]);
+    assert.ok(r.screws.length >= 3 && l.thr < 0.05, `post beside own port lost ${l.thr.toFixed(2)} mm³ of thread wall (${r.screws.length} screws)`);
+    assert.ok(r.solid.boundingBox().max[1] - r0.solid.boundingBox().max[1] <= 0.5, `own port set back ${(r.solid.boundingBox().max[1] - r0.solid.boundingBox().max[1]).toFixed(2)} mm > 0.5`);
+    console.log('ok  wallflush 2: post beside its own port keeps its whole thread wall'); }
+  // 3. four packed ported walls keep all 4 screws with whole thread walls (both box and hug)
+  { const parts = () => [[0, 0, 7], [180, 0, -7], [-90, 7, 0], [90, -7, 0]].map(([deg, x, y], k): Part => ({
+      id: k + 1, name: `p${k}`, port: -2, matrix: rotM(deg, x, y), points: new Float32Array(bx(-5, 5, -6, 6, 0, 5)) }));
+    for (const shape of ['box', 'hug'] as const) {
+      const r = box(m, { ...P, shape }, parts()), l = loss(r, { ...P, shape });
+      assert.equal(r.screws.length, 4, `four packed ported walls (${shape}) kept ${r.screws.length} of 4 screws`);
+      assert.ok(l.thr < 0.05 && r.solid.decompose().length === 1 && !r.warn.length, `four packed walls (${shape}) cut ${l.thr.toFixed(2)} mm³ or warned: ${r.warn}`);
+    }
+    console.log('ok  wallflush 3: four packed ported walls keep their 4 screws'); }
+  // 4. asked 6 loses at most one screw (and stays thread-whole or warns)
+  { const part: Part = { id: 1, name: 'ask6', port: -2, matrix: I, points: new Float32Array(bx(-9, 9, -11, 11, 0, 5)) };
+    const p6: Params = { ...P, screws: 6 }, r = box(m, p6, [part]), l = loss(r, p6);
+    assert.ok(r.screws.length >= 5, `asked 6 kept only ${r.screws.length} screws (lost > 1)`);
+    assert.ok(l.thr < 0.05 || r.warn.includes('A screw post is cut by an opening.'), `asked 6 cut ${l.thr.toFixed(2)} mm³ of thread wall without warning`);
+    console.log('ok  wallflush 4: asked 6 loses at most one screw'); }
+  // 5. two corner posts never overlap (spacing >= 2 * s.r)
+  { const s = SCREWS[P.screw], shallow = CS.square([20, 6.8], true).offset(-0.5, 'Round').offset(0.5, 'Round');
+    const line = (shallow.offset(-into(s, P.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = shallow.bounds();
+    const corners = [[min[0], min[1]], [max[0], max[1]], [max[0], min[1]], [min[0], max[1]]].map(c => line.reduce((a, v) => Math.hypot(v[0] - c[0], v[1] - c[1]) < Math.hypot(a[0] - c[0], a[1] - c[1]) ? v : a));
+    const sp = screwSpots(shallow, CS.square([2, 2], true), 4, s, P.wall, 2 * s.r + 1, corners);
+    assert.ok(minPair(sp) >= 2 * s.r - 1e-4, `two corner posts overlap: minPair ${minPair(sp).toFixed(2)} < ${(2 * s.r).toFixed(2)}`);
+    console.log('ok  wallflush 5: two corner posts never overlap'); }
+  // 6. case (c) warns on a cut thread wall that cannot be cleared within minScrews; case (a) outer-boss graze does not warn
+  { const cPart: Part = { id: 1, name: 'caseC', port: -2, matrix: I, points: new Float32Array(bx(-3.5, 3.5, -2.5, 2.5, 0, 5)) };
+    const rc = box(m, P, [cPart]), lc = loss(rc, P);
+    assert.ok(lc.thr > 0.05 && rc.warn.includes('A screw post is cut by an opening.'), `case (c) did not warn on cut thread wall (thrLost=${lc.thr.toFixed(2)}, warn=${JSON.stringify(rc.warn)})`);
+    const aParts: Part[] = [[0, 0, 6], [180, 0, -6], [-90, 6, 0], [90, -6, 0]].map(([deg, x, y], k) => ({
+      id: k + 1, name: `a${k}`, port: -2, matrix: rotM(deg, x, y), points: new Float32Array(bx(-5, 5, -6, 6, 0, 5)) }));
+    const ra = box(m, P, aParts), la = loss(ra, P);
+    assert.ok(la.boss > 0.5 && la.thr < 0.05 && ra.warn.length === 0, `case (a) outer-boss graze wrong (boss=${la.boss.toFixed(2)}, thr=${la.thr.toFixed(2)}, warn=${JSON.stringify(ra.warn)})`);
+    console.log('ok  wallflush 6: case (c) warns on cut thread wall and case (a) outer-boss graze does not'); }
+  // 7. low up-facing opening cutting a boss thread wall is cleared or warns (Step 1 defect fix)
+  { const upPart: Part = { id: 1, name: 'lowUp', port: 0, matrix: I, points: new Float32Array(bx(-10, 10, -10, 10, 0, 3)),
+      bits: [{ kind: 'button', plan: [4, 4, 15, 4, 15, 15, 4, 15], lo: 0, hi: 3, down: true, on: true }] };
+    const ru = box(m, P, [upPart]), lu = loss(ru, P);
+    assert.ok(lu.thr < 0.05 || ru.warn.includes('A screw post is cut by an opening.'), `low up-facing opening cut ${lu.thr.toFixed(2)} mm³ of thread wall without warning`);
+    console.log('ok  wallflush 7: low up-facing opening clears boss thread wall or warns'); }
+}
+if (process.argv.includes('--wallflush')) { wallflushTests(); console.log('all wallflush checks passed'); process.exit(0); }
 // what a build makes is freed after it: a static, a method and a constructor are each seen (gc.ts once saw only the statics, and leaked 7 MB a build)
 { const from = mark(), a = m.Manifold.cube([1, 1, 1]), b = a.translate([1, 0, 0]), c = new m.CrossSection([[[0, 0], [1, 0], [0, 1]]]), d = c.extrude(1); release(from); assert.ok(([a, b, c, d] as unknown as { isDeleted(): boolean }[]).every(o => o.isDeleted()), 'gc frees every solid a build makes'); console.log('ok  gc frees statics, methods and constructors'); }
 // a stemmed part (a tactile switch: a 6 x 6 body, a 3 x 3 plunger on it) is grown piece by piece: the same solid as growing it whole, which takes manifold ~0.8 s
@@ -303,7 +375,8 @@ console.log('ok  a case too small for a wire clip gets none, and is built');
   const { min, max } = r.solid.boundingBox(), reach = p.wall + into(SCREWS[p.screw], p.wall) + 0.5;
   const inCorner = ([x, y]: number[]) => Math.min(x - min[0], max[0] - x) < reach && Math.min(y - min[1], max[1] - y) < reach;
   assert.ok(r.screws.length === 4 && r.screws.every(inCorner) && new Set(r.screws.map(([x, y]) => `${x > 0}${y > 0}`)).size === 4, `a box's screws are not in its four corners: ${JSON.stringify(r.screws)}`);
-  console.log('ok  a box puts its screws in its four corners'); }
+  console.log('ok  a box puts its screws in its four corners');
+  wallflushTests(); }
 // a board's own mounting holes are read off its shape, and an enclosure stands it on a standoff under each, tapped for the screw that size
 // takes (a Feather: 2.5 mm holes 45.72 x 17.78 apart, M2.5), standing on the bottom plate as part of it
 { const holes = [-1, 1].flatMap(x => [-1, 1].map(y => [x * 22.86, y * 8.89]));
