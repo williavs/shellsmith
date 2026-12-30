@@ -23,9 +23,9 @@ const WANTS: [RegExp, Spot][] = [
   [/^display 7segment:|^display: (?:hdsp|hdsm|hlcp|ea_ediptft)|^7-segment|^segment_4x7$|^oled-128x32$/i, { port: -1, bare: true }],  // bare 7-segment, bar-graph, EA eDIPTFT, and pin-header-only OLED displays
   [/tft|oled|e-?ink|epaper|display|matrix|segment|lcd|neopixel|neoring|jewel/i, { port: -1 }],                    // seen through a window
   [/^(?:choc|mx)_stem_/i, { bare: true }],                                                                        // keycap stems (KLP Lame)
-  [/relay|^agq200$/i, { bare: true }],                                                                            // bare relays (after wing/bonnet so 3191 Power Relay FeatherWing stays untouched)
+  [/^relay (?:tht|smd):|^relay_\d|^agq200$/i, { bare: true }],                                                   // bare relays (KiCad Relay THT/SMD, SparkFun Relay_<dim>, AGQ200)
   [/^converter dcdc:|^cre1s$/i, { bare: true }],                                                                  // bare DC-DC converter bricks
-  [/\bfuse\b|^fuse[:_-]|fuseholder/i, { bare: true }],                                                            // bare fuses and fuseholders
+  [/^fuse:|^fuse_\d/i, { bare: true }],                                                                           // bare fuses and fuseholders (KiCad Fuse:, SparkFun Fuse_<dim>)
   [/^(?:lily|neo|nina)-|^sam_ap\d/i, { bare: true }],                                                             // bare u-blox SMD RF / GNSS modules
   [/^sw_wurth_/i, { bare: true }],                                                                                // bare Würth Elektronik switches
   [/^ds04-254|^tact[_ -]?sw|^silde_switch_smd$|^sw_(?:06_smd|esp3020|kailh_|mx6c-|push_|skhllc|ssss|xkb_)|^push_smd_|^navigation_smd_|^rot_ec11e$|^ese-24mv1$|^cmi-1275c|^microswitch-|^interuptor conmutador|^endstopsmall$/i, { bare: true }],  // bare tactile, DIP, detector, rotary and micro switches

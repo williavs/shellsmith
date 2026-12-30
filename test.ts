@@ -3136,7 +3136,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   for (const [n, port] of [
     ['MLX90614-TemperatureIR', undefined], ['Choc_Stem_Choc_Size_Normal', undefined], ['ESE-24MV1', undefined], ['2831 Photo Transistor Light Sensor', undefined],
     ['Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', -4], ['3923 Mini Oval Speaker', -4], ['Display 7Segment: DA04-11CGKWA', -1], ['OLED-128x32', -1],
-    ['Relay THT: Relay_DPDT_FRT5', undefined], ['Converter DCDC: Converter_DCDC_RECOM_R-78E-0.5_THT', undefined], ['Fuse: Fuseholder_Blade_Mini_Keystone_3568', undefined],
+    ['Relay THT: Relay_DPDT_FRT5', undefined], ['Relay_10.0x6.5mm_SMD', undefined], ['AGQ200', undefined],
+    ['Converter DCDC: Converter_DCDC_RECOM_R-78E-0.5_THT', undefined], ['Fuse: Fuseholder_Blade_Mini_Keystone_3568', undefined], ['Fuse_3522-2', undefined],
     ['NEO-F9P', undefined], ['SW_Wurth_WS-DISV_416131160804', undefined], ['LED_PTH_5mm_Red', undefined], ['ATtiny85', undefined], ['ROB-12100', undefined],
   ] as const) {
     const w = wants(n, edged.clone());
@@ -3146,7 +3147,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   for (const [n, port] of [
     ['3346 Adafruit Speaker Bonnet for Pi Rev D', -4], ['3885 STEMMA Speaker rev A', -4], ['Arduino Modulino Buzzer', -4],
-    ['3502 Sharp Memory Display Breakout', -1], ['3191 Power Relay FeatherWing', undefined], ['Screw_Terminal_3.5mm_2P_Black', undefined],
+    ['3502 Sharp Memory Display Breakout', -1], ['3191 Power Relay FeatherWing', undefined], ['relay board with screw terminals', undefined],
+    ['fuse holder with a terminal', undefined], ['Screw_Terminal_3.5mm_2P_Black', undefined],
     ['HC-SR04', undefined], ['endstop-v1-2-makerbot', undefined],
   ] as const) {
     const w = wants(n, edged.clone());
@@ -3154,6 +3156,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     assert.equal(w.bare, undefined, `${n} must not be bare`);
     assert.equal(bitsOf(edged, es, w.port ?? 0, !!w.bare).bits.filter(b => b.kind === 'socket').length, 1, `${n} lost its edge socket`);
   }
+  assert.equal(wants('fuse holder with a jack', edged.clone()).bare, undefined, 'fuse holder with a jack must not be bare');
   release(from);
   console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flags on DIPs, trimmers, batteries, slides, buzzers, keycaps, relays, DCDC, fuses, displays, switches, sensors and hardware'); }
 console.log('all checks passed');
