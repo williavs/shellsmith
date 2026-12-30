@@ -183,7 +183,9 @@ function buildKeepOuts(p: any, rNew: any, rRef: any, parts: any[], isBox: boolea
     if (isPcb) {
       const sw = newGeom.SWITCHES[p.sw as 'low' | 'mx' | 'choc'];
       const pcbHi = -(sw.pcb ?? 0), pcbLo = pcbHi - newGeom.PCB.thick, lift = rNew.plate[14];
-      const fx = newScrews.throughPcb(m, at, p.floor, sDef, [pcbLo + lift, pcbHi + lift, -p.plate + lift, rNew.solid.boundingBox().max[2]]);
+      const topZ = p.soft > 0 ? Math.max(lift, rNew.solid.intersect(Manifold.cube([0.2, 0.2, 2 * BIG], true).translate([at[0], at[1], 0])).boundingBox().max[2]) : lift;
+      const pcbRoof = p.soft > 0 ? Math.min(1.3, Math.max(0.8, topZ - (pcbHi + lift) - 1.0)) : 0.8;
+      const fx = newScrews.throughPcb(m, at, p.floor, sDef, [pcbLo + lift, pcbHi + lift, -p.plate + lift, topZ], pcbRoof);
       screwSolids.push(fx.tap, fx.hole);
       if (fx.clear) screwSolids.push(fx.clear);
     } else {
@@ -273,17 +275,21 @@ for (let idx = 0; idx < cases.length; idx++) {
     outsideRef: 0, swPocket: 0, swBodies: 0, capTravel: 0, parts: 0, screws: 0, lipBottom: 0, cavity: 0, aboveSkin: 0, rest: 0,
   };
   if (added && addedVol >= 1e-6) {
-    let rem = added;
+    const outPart = added.subtract(refSilCol);
+    const outVol = outPart.volume();
+    bins.outsideRef = outVol >= 1e-6 ? outVol : 0;
+    const baseRem = bins.outsideRef > 0 ? added.intersect(refSilCol) : added;
+    let rem = baseRem;
+    const taken: any[] = [];
     const take = (region: any | null) => {
       if (!region || rem.isEmpty()) return 0;
       const hit = rem.intersect(region);
       const v = hit.volume();
-      if (v > 0) rem = rem.subtract(region);
+      if (v < 1e-6) return 0;
+      taken.push(region);
+      rem = baseRem.subtract(m.Manifold.union(taken));
       return v;
     };
-    const outPart = rem.subtract(refSilCol);
-    bins.outsideRef = outPart.volume();
-    if (bins.outsideRef > 0) rem = rem.intersect(refSilCol);
 
     const ko = buildKeepOuts(pNew, rNew, rRef, makeParts(rawParts), isBox);
     bins.swPocket = take(ko.swPocket);
@@ -294,7 +300,7 @@ for (let idx = 0; idx < cases.length; idx++) {
     bins.lipBottom = take(rNew.base);
     bins.cavity = take(ko.underSkin);
     bins.aboveSkin = take(ko.aboveSkin);
-    bins.rest = rem.isEmpty() ? 0 : rem.volume();
+    bins.rest = taken.length || bins.outsideRef > 0 ? (rem.isEmpty() ? 0 : rem.volume()) : addedVol;
   }
   const binSum = BIN_NAMES.reduce((s, k) => s + bins[k], 0);
   const residual = addedVol - binSum;
