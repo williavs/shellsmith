@@ -1888,6 +1888,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       cleanPolys = thinPocket(true);
       cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
     }
+    const reflexCaps: CrossSection[] = [];
     const wedge = cleanPolys.flatMap(pts => {
       const M = pts.length;
       const eNorm = (i: number): [number, number] => {
@@ -1946,6 +1947,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         for (let i = 0; i < M; i++) addEdge(nodes, i, miters[i], miters[(i + 1) % M], false);
         return [sweep(nodes, true)];
       }
+      if (!facet) for (const s of concIdx) {
+        const [n1x, n1y] = eNorm((s + M - 1) % M), [n2x, n2y] = eNorm(s);
+        if (n1x * n2y - n1y * n2x < -1e-4) reflexCaps.push(CrossSection.circle(0.25, 12).translate(pts[s]));
+      }
       const chains: Manifold[] = [];
       for (let ci = 0; ci < concIdx.length; ci++) {
         const s = concIdx[ci], e = concIdx[(ci + 1) % concIdx.length];
@@ -1969,7 +1974,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       }
       return chains;
     });
-    const pocketCore = cleanPocket.offset(-0.2, 'Round', 2, 16);
+    const pocketCoreBase = cleanPocket.offset(-0.2, 'Round', 2, 16);
+    const pocketCore = reflexCaps.length ? pocketCoreBase.add(CrossSection.union(reflexCaps).intersect(cleanPocket.offset(-0.01))) : pocketCoreBase;
     const pocketCut = Manifold.union([...(pocketCore.isEmpty() ? [] : [tall(pocketCore)]), ...wedge]).subtract(underTop);
     const baseSolid = softOuter.subtract(Manifold.union([hollow, pocketCut]));
     return mends.length ? baseSolid.add(Manifold.union(mends).intersect(tall(pocket!))) : baseSolid;
