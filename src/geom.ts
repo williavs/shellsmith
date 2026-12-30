@@ -1348,10 +1348,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     // the wall under the skin's edge. Its top FOLLOWS THE SKIN; it only rises to the deck beside a deck, or to the rim when one is asked for
     const beside = deckW.offset(p.wall + 0.2, 'Round');
     const crown = Manifold.union([underTop, under(beside, level), ...(p.rim > 0 ? [under(outerW, p.rim)] : [])]);
-    // Tie deck to key plate by >= 1.2 mm when TOP - 1.2 < level <= TOP (a thinner seam splits along layer lines).
-    const thinSeam = level > TOP - 1.2 && level <= TOP && !deckW.isEmpty();
+    // Tie flat-board deck to key plate by >= 1.2 mm when TOP - 1.2 < level <= TOP (a thinner seam splits along layer lines).
+    const thinSeam = level0 && level > TOP - 1.2 && level <= TOP && !deckW.isEmpty();
     const seamClear = thinSeam && hulls.length ? Manifold.union(hulls.map(h => { const hw = W(h); return Manifold.hull([hw, hw.project().extrude(1e-3)]); })) : none;
-    const seam = thinSeam ? under(deckW.offset(0.4, 'Round').intersect(roofW.offset(p.wall + 0.4, 'Round')), level).subtract(under(innerW, -1.2)).subtract(seamClear) : none;
+    const seam = thinSeam ? under(deckW.offset(0.4, 'Round').intersect(roofW.offset(p.wall + 0.4, 'Round')).intersect(outerW), level).trimByPlane([n[0], n[1], n[2]], at - 1.2).subtract(seamClear) : none;
     const ring = tall(roofW.subtract(roofM.offset(-p.wall, 'Round'))).intersect(crown)
       .subtract((level > TOP || thinSeam) && !deckW.isEmpty()
         ? underSkin.intersect(tall(innerW.subtract(beside))).add(under(innerW.intersect(beside), level - TOP).subtract(thinSeam ? overBot.subtract(seamClear) : overBot))
