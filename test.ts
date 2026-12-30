@@ -1101,14 +1101,9 @@ const lit = m.Manifold.cube(1, true).transform(light.matrix as never).transform(
 assert.ok(m.Manifold.cube([4, 4, lit[2] - 3]).translate([lit[0] - 2, lit[1] - 2, 2.5]).intersect(holed.base).volume() < 1e-3, 'the light got a cradle');
 const stabbed = (id: string) => PRESETS[id].keys.filter(k => k[2] >= 2 && !k[4]).length;     // keys that take stabilizers: such a board is built on MX, the only switch they are cut for
 const picked = (id: string) => ({ ...BOARD, preset: id, sw: stabbed(id) ? 'mx' as const : DEFAULTS.sw });
-// sideways thumb push is the follow-up that returns these two capped bowl-12 plain presets to []
-const bowl12Warn: Record<string, string[]> = {
-  'zsa/moonlander': ['Thumb key K27 sits too close beside K28 for a full wall between them. Move the thumb cluster sideways.'],
-  'gboards/gergoplex': ['Thumb key K15 sits too close beside K10 for a full wall between them. Move the thumb cluster sideways.'],
-};
 for (const id of Object.keys(PRESETS)) for (const bowl of [0, 12]) {
   const from = mark(), r = build(m, { ...picked(id), bowl, dish: bowl / 3 }, []);
-  assert.deepEqual(r.warn, bowl === 12 ? (bowl12Warn[id] ?? []) : [], PRESETS[id].name);   // bowled too: its columns step apart and its thumbs down until no cap meets another (geom.ts laid)
+  assert.deepEqual(r.warn, [], PRESETS[id].name);                // bowled too: its columns step apart and its thumbs down until no cap meets another (geom.ts laid)
   assert.equal(r.screws.length, DEFAULTS.screws, `${PRESETS[id].name}: screws`);
   // the case as a slicer or CAD reads it is one solid: no boss held to the wall by a pinch, no paper sheet (Redox, Minidox did)
   assert.equal(new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: r.body.pos, triVerts: r.body.idx })).decompose().length, 1, `${PRESETS[id].name}${bowl ? ', bowled' : ''}: the case mesh reads as more than one solid`);
@@ -3241,19 +3236,55 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   checkFinish('organic', org, kOrg);
   release(from);
   console.log(`ok  kint41 thumb push-down keeps >= ${SKIN} mm cap-to-recess wall, identical in plain and organic`); }
-// thumb-wall all-or-nothing 5 mm cap, finish-exact recess warning, and knob exclusion
+// thumb-wall all-or-nothing 5 mm cap + 2 mm pure-X sideways shift, knob exclusion, tent invariance, and unclearable warning
 { const from = mark();
-  // 1. Capped case: moonlander b15 d5 — cannot clear within 5 mm, so all-or-nothing applies zero recess push (thumbs deepEqual unpushed) and warns
-  const mp = settle({ ...DEFAULTS, ...presetBase('zsa/moonlander'), preset: 'zsa/moonlander', bowl: 15, dish: 5, finish: 'organic', soft: 8, fit: 0.25 } as Params);
-  const mFlat = layout(m, settle({ ...mp, bowl: 0, dish: 0 }));
-  const mr = build(m, mp, []);
-  assert.deepEqual(mr.keys.filter(k => k.thumb).map(k => k.m), mFlat.filter(k => k.thumb).map(k => k.m), 'moonlander b15 d5 capped thumbs moved instead of staying at unpushed layout');
-  assert.ok(mr.warn.some(w => /Thumb key K27 sits too close beside K28/.test(w)), `moonlander b15 d5 missing capped-wall warning: ${JSON.stringify(mr.warn)}`);
-  // Finish-exact recess warning: moonlander b0 d5 fails SKIN on plain (hole+2) but clears on organic non-MX (hole+1.4)
-  const m0Base = { ...DEFAULTS, ...presetBase('zsa/moonlander'), preset: 'zsa/moonlander', bowl: 0, dish: 5, fit: 0.25 } as Params;
-  assert.ok(build(m, settle({ ...m0Base, soft: 0 }), []).warn.some(w => /Thumb key K27 sits too close beside K28/.test(w)), 'moonlander b0 d5 plain did not warn');
-  assert.ok(!build(m, settle({ ...m0Base, finish: 'organic', soft: 8 }), []).warn.some(w => /sits too close beside/.test(w)), 'moonlander b0 d5 organic warned despite hole+1.4 clearing SKIN');
-  // 2. Sofle dish -5 organic — encoder k18 (knob) does not drive the recess push, move <= 2 mm
+  const s2 = Math.SQRT1_2, dirs18: [number, number, number][] = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[s2,s2,0],[s2,-s2,0],[-s2,s2,0],[-s2,-s2,0],[s2,0,s2],[s2,0,-s2],[-s2,0,s2],[-s2,0,-s2],[0,s2,s2],[0,s2,-s2],[0,-s2,s2],[0,-s2,-s2]];
+  const pairWall18 = (r: ReturnType<typeof build>, p: Params, pair: [number, number]) => {
+    const sw = SWITCHES[p.sw], W = (s: any) => s.transform(r.plate as never), flTop = p.floor + p.lip + 0.3;
+    const lb = (k: typeof r.keys[0], w: number, h: number, x: number, y: number, lo: number, hi: number) =>
+      m.Manifold.cube([w, h, hi - lo], true).translate([x, y, (lo + hi) / 2]).transform(k.m as never);
+    const plugs = W(m.Manifold.union(r.keys.flatMap(k => [lb(k, sw.hole + 0.04, sw.hole + 0.04, 0, 0, -p.plate - 0.1, 0.2), ...stabsOf(k, p.sw).map(x => lb(k, 6.79, 12.34, x, -0.62, -p.plate - 0.1, 0.2))])));
+    const polys = (r.solid.project().toPolygons() as [number, number][][]).filter(ring => ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0) > 0);
+    const fl = new m.CrossSection(polys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+    const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+    const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 10, bb.max[1] - bb.min[1] + 10, bb.max[2] - bb.min[2] + 10]).translate([bb.min[0] - 5, bb.min[1] - 5, bb.min[2] - 5]);
+    const air = env.subtract(S), inner = air.decompose().filter(c => c.volume() > 1000 && c.boundingBox().min[0] > bb.min[0] - 4);
+    assert.ok(inner.length > 0, `${p.preset}: cavity not sealed`);
+    const cav = m.Manifold.union(inner), outV = air.subtract(cav);
+    const P = new THREE.Matrix4().fromArray(r.plate), kt = r.keys[pair[0]], kf = r.keys[pair[1]];
+    const ptT = new THREE.Vector3(0, 0, -p.plate).applyMatrix4(new THREE.Matrix4().fromArray(kt.m)).applyMatrix4(P);
+    const ptF = new THREE.Vector3(0, 0, -p.plate).applyMatrix4(new THREE.Matrix4().fromArray(kf.m)).applyMatrix4(P);
+    const mid = ptT.clone().add(ptF).multiplyScalar(0.5);
+    const crop = m.Manifold.cube([Math.abs(ptT.x - ptF.x) + 18, Math.abs(ptT.y - ptF.y) + 18, Math.abs(ptT.z - ptF.z) + 22], true).translate([mid.x, mid.y, mid.z]);
+    const cavC = cav.intersect(crop), outC = outV.intersect(crop);
+    const hit = (d: number) => dirs18.some(([dx, dy, dz]) => { const h = cavC.translate([dx * d, dy * d, dz * d]).intersect(outC); return !h.isEmpty() && h.volume() > 0.003 && h.decompose().some(c => c.volume() > 0.003 && c.boundingBox().max[2] >= flTop + 0.15); });
+    if (!hit(SKIN)) return SKIN;
+    let lo = 0, hi = SKIN; for (let it = 0; it < 6; it++) { const midD = (lo + hi) / 2; if (hit(midD)) hi = midD; else lo = midD; }
+    return hi;
+  };
+  // 1. Both bowl-12 presets (moonlander, gergoplex) clear sideways <= 2 mm pure X, warn-free, built pair wall >= SKIN
+  for (const [id, pair] of [['zsa/moonlander', [27, 28]], ['gboards/gergoplex', [15, 10]]] as [string, [number, number]][]) {
+    const bp = settle({ ...BOARD, preset: id, bowl: 12, dish: 4, fit: 0.25 } as Params);
+    const flatT = layout(m, settle({ ...bp, bowl: 0, dish: 0 }))[pair[0]];
+    const rPln = build(m, bp, []);
+    const dx = rPln.keys[pair[0]].m[12] - flatT.m[12], dy = rPln.keys[pair[0]].m[13] - flatT.m[13];
+    assert.ok(Math.abs(dx) > 0 && Math.abs(dx) <= 2 + 1e-6 && Math.abs(dy) < 1e-6, `${id} b12 d4 expected pure-X shift <= 2 mm, got (${dx.toFixed(2)},${dy.toFixed(2)})`);
+    assert.deepEqual(rPln.warn, [], `${id} b12 d4 plain warned`);
+    assert.ok(pairWall18(rPln, bp, pair) >= SKIN, `${id} b12 d4 plain pair wall < SKIN`);
+  }
+  // 2. Tent invariance & visitor thumbX respected in layout frame
+  const mp0 = settle({ ...DEFAULTS, ...presetBase('zsa/moonlander'), preset: 'zsa/moonlander', bowl: 15, dish: 5, tent: 0, fit: 0.25 } as Params);
+  const kT0 = layout(m, mp0), kT20 = layout(m, settle({ ...mp0, tent: 20 }));
+  assert.deepEqual(kT0.map(k => k.m), kT20.map(k => k.m), 'moonlander b15 d5 sideways shift varied with tent');
+  const kTx = layout(m, settle({ ...mp0, thumbX: -0.5 }));
+  assert.ok(Math.abs(kTx[27].m[12] - kT0[27].m[12]) < 1e-6, 'visitor thumbX did not combine with sideways shift');
+  // 3. Unclearable case: redox b15 d5 stays unpushed (identical to 1c72506) and warns
+  const rp = settle({ ...DEFAULTS, ...presetBase('redox/rev1/base'), preset: 'redox/rev1/base', bowl: 15, dish: 5, finish: 'organic', soft: 8, fit: 0.25 } as Params);
+  const rFlat = layout(m, settle({ ...rp, bowl: 0, dish: 0 }));
+  const rr = build(m, rp, []);
+  assert.deepEqual(rr.keys.filter(k => k.thumb).map(k => k.m), rFlat.filter(k => k.thumb).map(k => k.m), 'redox b15 d5 unclearable thumbs moved');
+  assert.ok(rr.warn.some(w => /Thumb key K21 sits too close beside K22/.test(w)), `redox b15 d5 missing warning: ${JSON.stringify(rr.warn)}`);
+  // 4. Sofle dish -5 organic — encoder k18 (knob) does not drive push, move <= 2 mm
   const sp = settle({ ...DEFAULTS, ...presetBase('sofle/rev1'), preset: 'sofle/rev1', bowl: 0, dish: -5, finish: 'organic', soft: 8, fit: 0.25 } as Params);
   const sFlat = layout(m, settle({ ...sp, bowl: 0, dish: 0 }));
   const sr = build(m, sp, []);
@@ -3263,7 +3294,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const sSw = SWITCHES[sp.sw];
   assert.ok(overlap(boxIn(sr.keys[19].m, sSw.keycap[0] + 1, sSw.keycap[1] + 1, 0.01, 40), boxIn(sr.keys[18].m, sSw.hole + 2, sSw.hole + 2, -sp.plate - sSw.below, -sSw.lip), -SKIN), 'sofle k18/k19 should stay within SKIN without driving push');
   assert.ok(!sr.warn.some(w => /Thumb key K18/.test(w)), `sofle k18 emitted recess warning: ${JSON.stringify(sr.warn)}`);
-  // 3. None of the 32 page defaults emits the capped-wall warning
+  // 5. None of the 32 page defaults emits the capped-wall warning
   for (const id of Object.keys(PRESETS)) {
     const f2 = mark(), pb = { ...DEFAULTS, ...presetBase(id), preset: id, fit: 0.25 } as Params;
     const wantsSoft = pb.tent !== 0 || pb.bowl !== 0 || pb.dish !== 0;
@@ -3272,7 +3303,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     release(f2);
   }
   release(from);
-  console.log(`ok  thumb-wall all-or-nothing 5 mm cap (moonlander unpushed + finish-exact warn), sofle knob skip (${sMove.toFixed(2)} mm), 0/32 page-default warnings`); }
+  console.log(`ok  thumb-wall pure-X sideways shift <= 2 mm (moonlander/gergoplex b12d4 clear >= 1.2 mm, tent-invariant, redox unpushed+warned), sofle knob skip (${sMove.toFixed(2)} mm), 0/32 page-default warnings`); }
 // actuator openings for encoders (ROT_EC11*, SW_Wurth_WS-ENTV_*) and T1_34 LED lens (-2)
 { const from = mark();
   const encGeo = () => {

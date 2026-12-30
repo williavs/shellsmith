@@ -247,7 +247,7 @@ export function applyHand(now: Params, f: Partial<Params>, thumb: { at: [number,
 }
 // an arc from under the inner column (or from a measured thumb, its resting key at home + at), stepping toward the other hand on its own plane.
 // Further thumbRows step one pitch toward the wrist along each key's own -y (concentric arcs); row 0's chord widens so the innermost row keeps 1 mm cap clearance.
-function thumbArc(a: Key, home: Key, p: Params, down: number, count = p.thumbs, base = 0): Key[] {
+function thumbArc(a: Key, home: Key, p: Params, down: number, count = p.thumbs, base = 0, side = 0): Key[] {
   if (!count) return [];
   const rows = Math.max(1, Math.round(p.thumbRows));
   const [cw] = SWITCHES[p.sw].keycap, step = p.pitch + cw * Math.tan(rad(p.thumbFan) / 2) + 2 * (rows - 1) * p.pitch * Math.sin(rad(p.thumbFan) / 2);
@@ -279,7 +279,7 @@ function thumbArc(a: Key, home: Key, p: Params, down: number, count = p.thumbs, 
     const off = arc(0, 0, br + p.thumbRot)[rest];
     bx = home.x + p.thumb[0] - off.x; by = home.y + p.thumb[1] - off.y;
   }
-  return arc(bx + p.thumbX, by + p.thumbY - down, br + p.thumbRot);
+  return arc(bx + p.thumbX + side, by + p.thumbY - down, br + p.thumbRot);
 }
 function obb2Hit(a: Key, b: Key, cw: number, ch: number, pitch: number, grow: number): boolean {
   const ahw = (cw + grow + ((a.w ?? 1) - 1) * pitch) / 2, ahh = (ch + grow + ((a.h ?? 1) - 1) * pitch) / 2;
@@ -298,7 +298,7 @@ function capsHit(as: Key[], bs: Key[], cw: number, ch: number, pitch: number, gr
   for (let i = 0; i < as.length; i++) for (let j = 0; j < bs.length; j++) if (obb2Hit(as[i], bs[j], cw, ch, pitch, grow)) return true;
   return false;
 }
-const RECESS_CAP = 5;
+const RECESS_CAP = 5, SIDE_CAP = 2;
 const recessW = (p: Params) => SWITCHES[p.sw].hole + (p.soft > 0 && p.sw !== 'mx' ? 1.4 : 2);
 function boxesOf(keys: Key[], p: Params, rw = SWITCHES[p.sw].hole + 2) {
   const sw = SWITCHES[p.sw], size = (k: Key, one: number) => sizeOf(k, p, one), cap = (k: Key, grow: number) => capFoot(k, p, grow);
@@ -324,15 +324,21 @@ function pairHit(a: ReturnType<typeof boxesOf>, b: ReturnType<typeof boxesOf>, w
   }
   return false;
 }
-function pushDown(fixed: ReturnType<typeof boxesOf>, mk: (d: number) => Key[], start: number, p: Params, capped?: boolean[]): number {
+function pushDown(fixed: ReturnType<typeof boxesOf>, mk: (d: number, side?: number) => Key[], start: number, p: Params, capped?: boolean[]): [number, number] {
   let d0 = start;
   while (d0 < 30 && pairHit(fixed, boxesOf(mk(d0), p), false)) d0 += 0.25;
   let d = d0;
   const lim = Math.min(30, d0 + RECESS_CAP);
   while (d <= lim && pairHit(fixed, boxesOf(mk(d), p), true)) d += 0.25;
-  if (d <= lim) return d;
+  if (d <= lim) return [d, 0];
+  const tB = boxesOf(mk(d0), p), hit = recessPair(fixed, tB);
+  if (hit) {
+    const dir = tB.ring[hit[1]].c[0] < fixed.ring[hit[0]].c[0] ? -1 : 1;
+    for (let s = 0.25; s <= SIDE_CAP + 1e-6; s += 0.25)
+      if (!pairHit(fixed, boxesOf(mk(d0, dir * s), p), true)) return [d0, dir * s];
+  }
   if (capped) capped[0] = true;
-  return d0;
+  return [d0, 0];
 }
 function laid(_m: ManifoldToplevel | undefined, given: Params, capped?: boolean[]): Key[] {
   const p = settle(given);
@@ -376,12 +382,12 @@ function laid(_m: ManifoldToplevel | undefined, given: Params, capped?: boolean[
     const isThumb = ks.map(([, y, , , flagged]) => !!flagged || y < floor - 0.45), nT = Math.max(1, isThumb.filter(Boolean).length);
     // the thumb cluster moves and turns as one, about its own middle (Across / Up-down / Turn): how a board's angled cluster is put back
     const tx = ks.reduce((s, k, i) => s + (isThumb[i] ? k[0] : 0), 0) / nT * p.pitch, ty = ks.reduce((s, k, i) => s + (isThumb[i] ? k[1] : 0), 0) / nT * p.pitch;
-    const putOne = (i: number, out: number[], down = 0) => {
+    const putOne = (i: number, out: number[], down = 0, side = 0) => {
       const [x, y, w, h, , turn = 0, knob] = ks[i], thumb = isThumb[i];
-      return framed(thumb ? chain(move(tx + p.thumbX, ty + p.thumbY - down, 0), rz(p.thumbRot), move(x * p.pitch - tx, y * p.pitch - ty, 0), rz(turn)) : chain(move(cx * p.pitch + out[colOf[i]], cy * p.pitch, 0), bend(-p.dish * (x - cx), ry, d => move(d, 0, 0), x - cx, p.dish), bend(p.bowl * (y - cy), rx, d => move(0, d, 0), y - cy, p.bowl), rz(turn)), thumb ? p.thumbRot + turn : turn,
+      return framed(thumb ? chain(move(tx + p.thumbX + side, ty + p.thumbY - down, 0), rz(p.thumbRot), move(x * p.pitch - tx, y * p.pitch - ty, 0), rz(turn)) : chain(move(cx * p.pitch + out[colOf[i]], cy * p.pitch, 0), bend(-p.dish * (x - cx), ry, d => move(d, 0, 0), x - cx, p.dish), bend(p.bowl * (y - cy), rx, d => move(0, d, 0), y - cy, p.bowl), rz(turn)), thumb ? p.thumbRot + turn : turn,
         { w, h, ...(knob ? { knob: true } : {}), ...(thumb ? { thumb } : links[i]) });
     };
-    const put = (out: number[], down = 0) => ks.map((_, i) => putOne(i, out, down));
+    const put = (out: number[], down = 0, side = 0) => ks.map((_, i) => putOne(i, out, down, side));
     // a bowl or dish turns each column on arcs of its own, and a staggered neighbour's close their cap tops together (a Glove80's to 17.6 mm
     // apart, under its 18 mm caps): each column steps out from the middle one, as the fitted layout's do, until its caps clear the one before
     const out = colX.map(() => 0), convex = p.bowl < -0.5 || p.dish < -0.5;
@@ -405,25 +411,25 @@ function laid(_m: ManifoldToplevel | undefined, given: Params, capped?: boolean[
       }
     }
     // the thumbs stay flat under bowled fingers, so they step down, as the fitted layout's do, until nothing of theirs is in the fingers' way
-    let down = 0;
+    let down = 0, side = 0;
     const own = (keys: Key[], t: boolean) => keys.filter((_, i) => isThumb[i] === t);
     if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) {
       const k0 = put(out, 0), fKeys = own(k0, false), t0 = own(k0, true), thumbIds = ks.flatMap((_, i) => isThumb[i] ? [i] : []);
-      if (t0.length && !broken(fKeys, p) && !broken(t0, p)) down = pushDown(boxesOf(fKeys, p), d => thumbIds.map(i => putOne(i, out, d)), 0, p, capped);
+      if (t0.length && !broken(fKeys, p) && !broken(t0, p)) [down, side] = pushDown(boxesOf(fKeys, p), (d, s = 0) => thumbIds.map(i => putOne(i, out, d, s)), 0, p, capped);
     }
-    const base = put(out, down);
+    const base = put(out, down, side);
     if (!p.addThumbs) return base;
     // a split board with no thumbs of its own: put the fitted layout's thumb arc under the bottom key of its inner column, keeping every board key in place
     const minX = Math.min(...base.map(k => k.x));
     const anchor = base.filter(k => k.x - minX < p.pitch / 2).reduce((lo, k) => k.y < lo.y ? k : lo);
     const [cw, ch] = SWITCHES[p.sw].keycap;
-    const thumbs = (d: number) => thumbArc(anchor, anchor, p, d, p.addThumbs, base.length);
-    let td = 0;
+    const thumbs = (d: number, s = 0) => thumbArc(anchor, anchor, p, d, p.addThumbs, base.length, s);
+    let td = 0, tside = 0;
     while (capsHit(thumbs(td), base, cw, ch, p.pitch, 1)) td += 0.25;
     if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) {
-      if (!broken(base, p) && !broken(thumbs(td), p)) td = pushDown(boxesOf(base, p), thumbs, td, p, capped);
+      if (!broken(base, p) && !broken(thumbs(td), p)) [td, tside] = pushDown(boxesOf(base, p), thumbs, td, p, capped);
     }
-    return [...base, ...thumbs(td)];
+    return [...base, ...thumbs(td, tside)];
   }
   const [cw, ch] = SWITCHES[p.sw].keycap;
   const mid = Math.min(2, p.cols - 1), home = Math.min(1, p.rows - 1), convex = p.bowl < -0.5 || p.dish < -0.5;
@@ -463,12 +469,12 @@ function laid(_m: ManifoldToplevel | undefined, given: Params, capped?: boolean[
     innerPos = mkInner(x);
   }
   const fingers = nIn ? [...keys, ...innerPos] : keys;
-  const a = keys[0], thumbs = (down: number) => thumbArc(a, cols[Math.min(1, p.cols - 1)][home], p, down, p.thumbs, keys.length);
-  let down = 0;
+  const a = keys[0], thumbs = (down: number, side = 0) => thumbArc(a, cols[Math.min(1, p.cols - 1)][home], p, down, p.thumbs, keys.length, side);
+  let down = 0, side = 0;
   while (p.thumbs && capsHit(thumbs(down), fingers, cw, ch, p.pitch, 1)) down += 0.25;
   if (p.thumbs && (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) && !broken(fingers, p) && !broken(thumbs(down), p))
-    down = pushDown(boxesOf(fingers, p), thumbs, down, p, capped);
-  const ts = thumbs(down);
+    [down, side] = pushDown(boxesOf(fingers, p), thumbs, down, p, capped);
+  const ts = thumbs(down, side);
   if (!nIn) return [...keys, ...ts];
   const inBase = keys.length + ts.length;
   innerPos.forEach((k, i) => { if (i + 1 < nIn) k.up = inBase + i + 1; });
