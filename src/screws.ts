@@ -11,8 +11,11 @@ export const SCREWS = {
   m3: { name: 'M3', r: 3.5, tall: 6, tap: 1.3, insert: 2, through: 1.7, head: 3.1 },
 };
 export type Screw = typeof SCREWS.m3;
+const TWO_PERIM = 0.8;   // two 0.4 mm print perimeters: the wall outside a boss and the thread tube the screw bites
 /** How far a boss's centre stands in from the wall's inside face: far enough to leave two perimeters (0.8) of wall outside it. */
-export const into = (s: Screw, wall: number) => Math.max(0.5, s.r + 0.8 - wall);
+export const into = (s: Screw, wall: number) => Math.max(0.5, s.r + TWO_PERIM - wall);
+/** Outer radius of the thread wall the screw bites: bore plus two perimeters, never wider than the boss itself. */
+export const threadR = (s: Screw, insert: boolean) => Math.min(s.r, (insert ? s.insert : s.tap) + TWO_PERIM);
 /** What to buy: flat (countersunk) heads, the longest stock length within reach (the plate and as far as the tapped hole goes). */
 export const buy = (s: Screw, reach: number, insert: boolean) =>
   `${s.name} × ${[3, 4, 5, 6, 8, 10, 12, 14, 16].filter(l => l <= reach).pop()} mm flat head screws${insert ? `, and ${s.name} heat-set inserts (${2 * s.insert} mm hole)` : ''}`;
@@ -48,7 +51,9 @@ export function screwSpots(inner: CrossSection, low: CrossSection, n: number, s:
   const corners = open.filter(([x, y]) => within(rings, x, y) && RING.filter(([dx, dy]) => within(rings, x + dx, y + dy)).length < 0.4 * RING.length);
   // corners stand a quarter of the case's diagonal apart: a thumb cluster's run of small corners takes one screw, not all of them
   const b = inner.bounds(), gap = 4 * s.r, apart = Math.max(gap, Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1]) / 4);
-  return spread(open, n, gap, spread(corners, n, apart, spread(corners.filter(([x, y]) => within(clean, x, y)), n, apart, first.filter(([x, y]) => !within(blocked, x, y)).slice(0, n))));
+  // seed spots (a box's four corners) must clear each other's bosses, so a shallow box never puts two overlapping bosses on one edge
+  const seed = first.reduce<XY[]>((a, c) => a.length < n && !within(blocked, c[0], c[1]) && a.every(q => Math.hypot(q[0] - c[0], q[1] - c[1]) >= 2 * s.r) ? [...a, c] : a, []);
+  return spread(open, n, gap, spread(corners, n, apart, spread(corners.filter(([x, y]) => within(clean, x, y)), n, apart, seed)));
 }
 
 /** Up to n of these places, as far apart as they go and never closer than gap: the first is the one farthest from the middle, each next the one farthest from those taken. */

@@ -8,7 +8,7 @@ import { fit } from './fit.ts';
 import { CLEAR, hullOf, openings, piecesOf } from './openings.ts';
 import { CAP_PIN, FLANGE, FLANGE_AIR, GAP, RIM, bitCapDims, bounds, ceiling, hang, hangs, holders, standoffs, type Cap } from './mount.ts';
 import { clip, clipSpots } from './clips.ts';
-import { SCREWS, into, screw, screwSpots } from './screws.ts';
+import { SCREWS, into, screw, screwSpots, threadR } from './screws.ts';
 import { seat } from './seats.ts';
 
 export const SHAPES = { hug: 'Hugs the parts', box: 'Rounded box' };
@@ -121,21 +121,62 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     // the bottom plate's screws, placed before the walls: a case that hugs its parts has no room inside for a boss, so a boss may stand just
     // outside the outline and the outline grows an ear round it (as a flat keyboard's does, geom.ts): the hull of the boss and the outline near it
     const low = CS.union([...op.grown.map(g => g.project()), ...flanges, ...shaftFoot, ...(dead.length ? [new CS(dead as never, 'Positive')] : [])]), s = SCREWS[p.screw];
-    const place = (round: CrossSection) => {
+    const place = (round: CrossSection, avoid = low) => {
       // a box's corners: where its wall line comes nearest each corner of its bounds, so the boss sits in the rounded corner
       const line = (round.offset(-into(s, p.wall), 'Round').toPolygons() as [number, number][][]).flat(), { min, max } = round.bounds();
       const corners = p.shape === 'box' && line.length ? [[min[0], min[1]], [max[0], max[1]], [max[0], min[1]], [min[0], max[1]]].map(c => line.reduce((a, v) => Math.hypot(v[0] - c[0], v[1] - c[1]) < Math.hypot(a[0] - c[0], a[1] - c[1]) ? v : a)) : [];
-      const spots = p.lid === 'screws' ? screwSpots(round, low, p.screws, s, p.wall, 2 * s.r + 1, corners) : [];   // an ear reaches far enough for a boss to clear a part that fills the case
+      const spots = p.lid === 'screws' ? screwSpots(round, avoid, p.screws, s, p.wall, 2 * s.r + 1, corners) : [];   // an ear reaches far enough for a boss to clear a part that fills the case
       const ear = (at: [number, number]) => CS.hull([CS.circle(into(s, p.wall), 32).translate(at), round.intersect(CS.circle(3 * s.r, 32).translate(at))]);
       const eared = CS.union([round, ...spots.map(ear)]);
       return { spots, inner: p.shape === 'box' && spots.length ? rect(eared.bounds()).add(eared) : eared };   // a box takes its ears in: still a box
     };
-    // a box that took ears in along its sides is wider there, and its corners may now be free: the screws are placed again in that box,
-    // and moved there when they all still fit and the box grows no further (0.1: an ear's arc rounds a few hundredths either way)
-    const first = place(round), again = p.shape === 'box' && first.spots.length ? place(first.inner) : first, wide = (c: CrossSection) => { const { min, max } = c.bounds(); return [...min, ...max]; };
-    const { spots, inner } = again.spots.length >= first.spots.length && wide(again.inner).every((v, i) => Math.abs(v - wide(first.inner)[i]) < 0.1) ? again : first;
+    // wall openings trimmed to a z band, clipped to ear reach so bosses clear side bits without seeding outer ear candidates
+    const cut = (list: typeof op.opens, lo: number, hi: number) => list.flatMap(o => { const b = o.solid.boundingBox(), c = b.min[2] < hi && b.max[2] > lo ? o.solid.trimByPlane([0, 0, -1], -hi).trimByPlane([0, 0, 1], lo) : undefined; return c && !c.isEmpty() ? [c.project()] : []; });
+    const liveOpens = p.lid === 'screws' ? op.opens.filter(o => (!o.up || !capped.has(parts.indexOf(o.part))) && (!o.bit || !bitCaps.some(c => c.bit === o.bit))) : [];
+    const wallOpens = liveOpens.filter(o => !o.up), bitCuts = cut(wallOpens.filter(o => o.code === undefined), -p.floor - 1, s.tall + 0.5);
+    const wide = (c: CrossSection) => { const { min, max } = c.bounds(); return [...min, ...max]; };
+    const placeWith = (extra: CrossSection[], cuts: CrossSection[]) => {
+      const at = (rnd: CrossSection) => place(rnd, extra.length || cuts.length ? CS.union([low, ...extra, ...(cuts.length ? cuts.map(c => c.intersect(rnd.offset(2 * s.r + 1, 'Round'))).filter(f => !f.isEmpty()) : [])]) : low);
+      // a box that took ears in along its sides is wider there, and its corners may now be free: the screws are placed again in that box,
+      // and moved there when they all still fit and the box grows no further (0.1: an ear's arc rounds a few hundredths either way)
+      const first = at(round), again = p.shape === 'box' && first.spots.length ? at(first.inner) : first;
+      return again.spots.length >= first.spots.length && wide(again.inner).every((v, i) => Math.abs(v - wide(first.inner)[i]) < 0.1) ? again : first;
+    };
+    // place plain; untouched if every own port stays within 0.5 of its 0-screw place; else fenced when it keeps all screws, or within one (floor 3) and set-back > wall
+    const plain = placeWith([], bitCuts), nPlain = plain.spots.length, minScrews = Math.max(Math.min(nPlain, 3), nPlain - 1);
+    let placed = plain, fences: CrossSection[] = [];
+    const rays = wallOpens.flatMap(({ part: q, code }) => {
+      if (code === undefined) return [];
+      const qb = q.hull!.boundingBox(), onX = (code > -4) === (qb.max[0] - qb.min[0] > qb.max[1] - qb.min[1]), sg = code === -2 || code === -7 ? 1 : -1, M4 = q.matrix;
+      const dx = sg * M4[onX ? 0 : 4], dy = sg * M4[onX ? 1 : 5], dl = Math.hypot(dx, dy), lx = (qb.min[0] + qb.max[0]) / 2, ly = (qb.min[1] + qb.max[1]) / 2;
+      return dl < 1e-6 ? [] : [[M4[0] * lx + M4[4] * ly + M4[12], M4[1] * lx + M4[5] * ly + M4[13], dx / dl, dy / dl] as const];
+    });
+    // half-plane past round along each own port's exit (pad: keepOff grows by s.r + 0.6, ear has radius into; +0.05 keeps wall-line points)
+    const makeFences = () => {
+      const rb = round.bounds(), pad = s.r + 0.65 - into(s, p.wall), span = 200;
+      return rays.map(([, , ux, uy]) => Math.abs(ux) > 1 - 1e-9 ? CS.square([span, rb.max[1] - rb.min[1] + 2 * span]).translate([ux > 0 ? rb.max[0] + pad : rb.min[0] - pad - span, rb.min[1] - span])
+        : Math.abs(uy) > 1 - 1e-9 ? CS.square([rb.max[0] - rb.min[0] + 2 * span, span]).translate([rb.min[0] - span, uy > 0 ? rb.max[1] + pad : rb.min[1] - pad - span])
+        : (() => { const pts = (round.toPolygons() as [number, number][][]).flat(), sup = Math.max(...pts.map(([x, y]) => x * ux + y * uy)), perp = pts.map(([x, y]) => -x * uy + y * ux), c0 = Math.min(...perp); return CS.square([span, Math.max(...perp) - c0 + 2 * span]).translate([sup + pad, c0 - span]).rotate(Math.atan2(uy, ux) * 180 / Math.PI); })());
+    };
+    if (rays.length) {
+      const exitOf = (cs: CrossSection, cx: number, cy: number, ux: number, uy: number) => { const h = cs.intersect(CS.square([200, 0.02], true).translate([100, 0]).rotate(Math.atan2(uy, ux) * 180 / Math.PI).translate([cx, cy])); return h.isEmpty() ? -Infinity : Math.max(...(h.toPolygons() as [number, number][][]).flat().map(([x, y]) => (x - cx) * ux + (y - cy) * uy)); };
+      const baseOut = round.offset(p.wall, 'Round'), curOut = placed.inner.offset(p.wall, 'Round'), worst = Math.max(...rays.map(([cx, cy, ux, uy]) => exitOf(curOut, cx, cy, ux, uy) - exitOf(baseOut, cx, cy, ux, uy)));
+      if (worst > 0.5) { const f = makeFences(), tryF = placeWith(f, bitCuts); if (tryF.spots.length >= nPlain || (tryF.spots.length >= minScrews && worst > p.wall)) { placed = tryF; fences = f; } }
+    }
+    // outer-boss grazes stay; a cut into a screw's thread wall re-places with all low openings in the ground within minScrews, else keeps and warns
+    let cutPost = false;
+    if (liveOpens.length && placed.spots.length) {
+      const rThr = threadR(s, !!p.insert), thrCuts = cut(liveOpens, -p.floor, s.tall), hitsThr = (sp: [number, number][]) => thrCuts.length > 0 && sp.some(at => thrCuts.some(c => c.intersect(CS.circle(rThr, 24).translate(at)).area() > 1e-3));
+      if (hitsThr(placed.spots)) {
+        const allCuts = [...bitCuts, ...cut(liveOpens.filter(o => o.up || o.code !== undefined), -p.floor - 1, s.tall + 0.5)];
+        let alt = placeWith(fences.length ? fences : rays.length ? makeFences() : [], allCuts);
+        if (!fences.length && (alt.spots.length < nPlain || hitsThr(alt.spots))) { const unf = placeWith([], allCuts); if (!hitsThr(unf.spots) && (hitsThr(alt.spots) || unf.spots.length > alt.spots.length)) alt = unf; }
+        if (alt.spots.length >= minScrews && !hitsThr(alt.spots)) placed = alt; else cutPost = true;
+      }
+    }
+    const { spots, inner } = placed;
     const mouth = inner.offset(-fit(p.lid === 'press' ? 'press' : 'snug', p.tol), 'Round'), ring = mouth.subtract(mouth.offset(-LIP, 'Round'));
-    return { H, parts, ...op, low, spots, inner, mouth, ring };
+    return { H, parts, ...op, low, spots, inner, mouth, ring, cutPost };
   };
   let cur = plan();
   for (;;) {
@@ -218,7 +259,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     if (hasBtnBits) bitCaps = findBitCaps(given.length ? ceiling(m, given, p.headroom, capped) : EMPTY[2]);
     cur = plan();
   }
-  const { H, parts, hulls, grown, opens, shy, shafts, rod, threaded, none, tall, low, spots, inner, mouth, ring } = cur;
+  const { H, parts, hulls, grown, opens, shy, shafts, rod, threaded, none, tall, low, spots, inner, mouth, ring, cutPost } = cur;
   const bitSet = new Set(bitCaps.map(c => c.bit));
   const capHoles = [
     ...[...capped.values()].map(c => M.cylinder(over + 3, c.d / 2 + fit('snug', p.tol), c.d / 2 + fit('snug', p.tol), 48).translate([c.cx, c.cy, H - 0.5])),
@@ -227,6 +268,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const ports = [...opens.filter(o => (!o.up || !capped.has(parts.indexOf(o.part))) && (!o.bit || !bitSet.has(o.bit))).map(o => o.solid), ...capHoles];
   const outer = inner.offset(p.wall, 'Round');
   if (spots.length < p.screws && p.lid === 'screws') warn.push(`Only ${spots.length} of ${p.screws} screws found room.`);
+  if (cutPost && p.lid === 'screws') warn.push('A screw post is cut by an opening.');
   if (slide && p.shape !== 'box') warn.push('A sliding lid needs straight walls: the case is a rounded box.');
 
   // under each socket's nose (the end standing in the wall) the wall is cut away: up from the floor when the case lifts off a bottom plate,
