@@ -779,10 +779,21 @@ const xs = (s: number) => layout(m, { ...DEFAULTS, splay: s }).map(k => k.x);
     assert.ok(xor < 1, `seat z=0 base merged-read XOR ${xor.toFixed(2)} mm³`);
     release(from);
   }
-  { // u20 req B: when mesh()'s volume guard trips, fall back silently to re-read + simplify (counted in meshGuardTrips, no user warning, no STEP throw, passes check())
+  { // u20 req B: seed1919#155 and seed1919#140 build clean (check ok, no sliver warning, toStep ok)
     for (const [name, p] of [
       ['seed1919#155', { ...DEFAULTS, sw: 'choc', preset: 'zmk/glove80', tent: 7, tilt: -10, plate: 2, rim: 2, wall: 2, lip: 6, screws: 8 }],
       ['seed1919#140', { ...DEFAULTS, preset: 'ergodox_ez/base', tent: 7, plate: 6, rim: 6, wall: 4, floor: 4, lip: 0, screws: 4, hinge: 1 }],
+    ] as [string, Params][]) {
+      const from = mark();
+      const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
+      assert.ok(chk.ok, `${name}: body failed check: ${chk.issues.join('; ')}`);
+      assert.ok(!r.warn.some(w => w.includes('sliver')), `${name}: must not warn user, got: ${r.warn.join('; ')}`);
+      toStep(r.body, false, name);
+      release(from);
+    }
+    // u20 req B (guard coverage): when mesh()'s volume guard trips, fall back silently to re-read + simplify (counted in meshGuardTrips, no user warning, no STEP throw, passes check())
+    for (const [name, p] of [
+      ['r110#50157', { ...DEFAULTS, sw: 'choc', screw: 'm2', preset: 'lets_split/rev2', tent: 21, tilt: 8, bowl: 0, dish: 2, plate: 2.9, rim: 0, wall: 2.17, floor: 2.4, lip: 4.59, fit: 0.05, screws: 1, clips: 1 }],
     ] as [string, Params][]) {
       const from = mark(), trips0 = meshGuardTrips;
       const r = build(m, p, []), chk = checkFile(name, stl(r.body, false));
@@ -3179,6 +3190,92 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(wants('fuse holder with a jack', edged.clone()).bare, undefined, 'fuse holder with a jack must not be bare');
   release(from);
   console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flags on DIPs, trimmers, batteries, slides, buzzers, keycaps, relays, DCDC, fuses, displays, switches, sensors and hardware'); }
+{ // seam outline clip: crkbd/rev1@t0 rim=3 stays inside the rim=4 (thinSeam=false) plan silhouette, does not overhang bottom plate, and keeps >= 1.2 mm join height on flat boards
+  const from = mark();
+  const inv = (M: number[]) => [M[0], M[4], M[8], 0, M[1], M[5], M[9], 0, M[2], M[6], M[10], 0, -(M[0] * M[12] + M[1] * M[13] + M[2] * M[14]), -(M[4] * M[12] + M[5] * M[13] + M[6] * M[14]), -(M[8] * M[12] + M[9] * M[13] + M[10] * M[14]), 1];
+  const fill2 = (cs: ReturnType<typeof m.CrossSection.square>) => new m.CrossSection((cs.toPolygons() as [number, number][][]).filter(pg => pg.reduce((s, a, i) => s + a[0] * pg[(i + 1) % pg.length][1] - pg[(i + 1) % pg.length][0] * a[1], 0) > 0), 'Positive');
+  const ring = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const kbP = new Float32Array(cube(-17.09, 17.09, -8.89, 8.89, -2.38, 2.38));
+  const trsP = new Float32Array([...cube(-4, 4, -13.8, 9.8, -4, 4), ...ring(3.15, 9.8), ...ring(3.15, 13.8)]);
+  const crkbdPs = (): Part[] => [
+    { id: 1, name: '5302 KB2040', port: -3, points: kbP, matrix: [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, -5.6769, 46.53915, -6.38, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsP, matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -9.3439, 17.96415, -8, 1] },
+  ];
+  const p = settle({ ...BOARD, preset: 'crkbd/rev1', tent: 0, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 3 });
+  const r = build(m, p, crkbdPs()), rRef = build(m, settle({ ...p, rim: 4 }), crkbdPs());
+  // Independent outline reference: same board built with rim=4 (level > TOP so thinSeam is false)
+  const sil = fill2(rRef.solid.project()).offset(0.01, 'Round').extrude(400).translate([0, 0, -200]);
+  const outVol = r.solid.subtract(sil).volume();
+  assert.ok(outVol < 0.1, `seam outline clip: crkbd@t0 rim=3 has ${outVol.toFixed(2)} mm³ outside rim=4 plan silhouette`);
+  const overBot = r.solid.project().subtract(fill2(r.base.project()).offset(p.fit, 'Round')).area();
+  assert.ok(overBot < 0.05, `seam outline clip: crkbd@t0 rim=3 overhangs bottom plate by ${overBot.toFixed(2)} mm²`);
+  // Join height >= 1.2 mm: flat crkbd@t0 (rim=3, rim=2.5 with KB2040 + TRS) and tented crkbd/rev1@t14 (rim=3, plate=3, wall=2.4, no parts:
+  // every key lies in one plane and the notch/ear deck sits at plate top, so thinSeam is true). The sofle@t14 case that stood here before
+  // passed with the seam switched off: plate-frame projection smeared its tilted walls over the deck into a 0.036 mm² wall/plate sliver
+  // reading 2.08 mm, and its two parts occluded the whole deck-to-roof strip. Here deck and roof come from the built solid itself (plate
+  // frame sheared along world Z so vertical walls align, sliced above the plate and below the seam), so no-part boards are measurable too.
+  const mul4 = (A: number[], B: number[]) => Array.from({ length: 16 }, (_, k) => {
+    const r = k & 3, c = k >> 2;
+    return A[r] * B[c * 4] + A[r + 4] * B[c * 4 + 1] + A[r + 8] * B[c * 4 + 2] + A[r + 12] * B[c * 4 + 3];
+  });
+  const counts: number[] = [];
+  for (const [tag, pp, mk] of [
+    ['crkbd@t0 rim=3', settle({ ...p, rim: 3 }), crkbdPs],
+    ['crkbd@t0 rim=2.5', settle({ ...p, rim: 2.5 }), crkbdPs],
+    ['crkbd@t14 rim=3', settle({ ...DEFAULTS, preset: 'crkbd/rev1', tent: 14, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 3, wall: 2.4 }), () => []],
+  ] as [string, Params, () => Part[]][]) {
+    const f = mark(), rr = build(m, pp, mk()), o = openings(m, mk(), pp);
+    const M = rr.plate, T = mul4([1, 0, 0, 0, 0, 1, 0, 0, -M[2] / M[10], -M[6] / M[10], 1, 0, 0, 0, 0, 1], inv(M));
+    const cS = rr.solid.transform(T as never);
+    const sHi = cS.slice(Math.max(0.15, Math.min(0.3, (pp.plate - 1.2) * 0.5))), sLo = cS.slice(-(pp.plate + 1.2) / 2);
+    const inner = fill2(cS.project()).offset(-pp.wall - 0.3, 'Round');
+    const deck = sHi.subtract(sLo).intersect(inner);
+    const roof = m.CrossSection.union(sLo.intersect(inner).decompose().filter(c => c.area() > 50));
+    const excl = m.CrossSection.union([...o.grown.map(g => g.transform(M as never).transform(T as never).project()), ...o.ports.map(g => g.transform(M as never).transform(T as never).project())]).offset(0.5, 'Round');
+    const strip = deck.intersect(roof.offset(0.7, 'Round')).subtract(roof.offset(0.3, 'Round')).subtract(excl);
+    let minH = Infinity, seen = 0;
+    for (const poly of strip.toPolygons() as [number, number][][]) for (let i = 0; i < poly.length; i += Math.max(1, Math.floor(poly.length / 16))) {
+      const hD = cS.intersect(m.Manifold.cube([0.08, 0.08, 30], true).translate([poly[i][0], poly[i][1], 0]));
+      if (hD.isEmpty() || hD.volume() < 1e-4) continue;
+      const inPl = hD.trimByPlane([0, 0, -1], 0).trimByPlane([0, 0, 1], -pp.plate).volume() / (0.08 * 0.08);
+      if (inPl < minH) minH = inPl; seen++;
+    }
+    assert.ok(seen > 0, `${tag}: no point along the seam to measure`);
+    assert.ok(minH >= 1.19, `${tag} join height ${minH.toFixed(3)} < 1.2`);
+    assert.ok(checkFile(`kh_${tag.replace(/[^a-z0-9]/g, '_')}`, stl(rr.body, false)).ok, `${tag} failed check()`);
+    counts.push(seen);
+    release(f);
+  }
+  release(from);
+  console.log(`ok  seam outline clip: crkbd@t0 rim=3 stays inside rim=4 silhouette, zero bottom overhang; join >= 1.2 mm flat and tented (crkbd@t14) on ${counts.join('/')} points`); }
+{ // level0 gate: a bowled board that would take the seam (splitkb/kyria/rev3 bowl=-20) keeps the body volume it has on 2eefaa6
+  const from = mark();
+  const p: Params = { ...DEFAULTS, preset: 'splitkb/kyria/rev3', sw: 'low', screw: 'm2', plate: 2, rim: 2, wall: 2, floor: 2, lip: 2, tent: 20, bowl: -20, screws: 7, insert: 1, clips: 0 };
+  const r = build(m, p, []);
+  // Recorded from 2eefaa6: volume 70636.663211 mm3. With the gate taken out it is 70667.759. If a later change means to move a bowled plain board, record the new volume here
+  assert.ok(Math.abs(r.solid.volume() - 70636.663211) < 0.01, `level0 gate: bowled kyria volume ${r.solid.volume().toFixed(3)} != 2eefaa6 70636.663`);
+  release(from);
+  console.log('ok  level0 gate: a bowled board gets no seam (body volume as on 2eefaa6)'); }
+{ // ring thinSeam branch: reverting (level > TOP || thinSeam) in ring cuts a 1.38 mm horizontal slit through the step wall on crkbd@t14 rim=3
+  const from = mark();
+  const p = settle({ ...DEFAULTS, preset: 'crkbd/rev1', tent: 14, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 3, wall: 2.4 });
+  const r = build(m, p, []);
+  const pcs = r.solid.intersect(m.Manifold.cube([0.08, 0.08, 200], true).translate([-1.90, 11.85, 50])).decompose();
+  assert.equal(pcs.length, 1, `ring thinSeam branch: crkbd@t14 rim=3 step wall at (-1.90,11.85) split into ${pcs.length} pieces (${pcs.map(c => c.boundingBox().min[2].toFixed(2) + '..' + c.boundingBox().max[2].toFixed(2)).join(', ')})`);
+  release(from);
+  console.log('ok  ring thinSeam branch: crkbd@t14 rim=3 step wall stays continuous (no horizontal slit)'); }
+{ // seamClear: reverting seamClear puts 9.23 mm³ of seam plastic under a stem part hull's vertical lift-off sweep beside crkbd@t0 rim=3
+  const from = mark();
+  const p = settle({ ...BOARD, preset: 'crkbd/rev1', tent: 0, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 3, wall: 2.4 });
+  const partPts = new Float32Array(cube(-5, 5, -5, 5, -1, 1));
+  const ps: Part[] = [{ id: 1, name: 'pod', port: 0, stem: 1, points: partPts, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 38.7, 83, 0.8, 1] }];
+  const r = build(m, p, ps);
+  const hw = openings(m, ps, p).hulls[0].transform(r.plate as never);
+  const sweep = m.Manifold.hull([hw, hw.project().extrude(1e-3)]);
+  const inSweep = sweep.intersect(r.solid).volume();
+  assert.ok(inSweep < 0.05, `seamClear: ${inSweep.toFixed(2)} mm³ of seam plastic under part hull lift-off sweep (expected 0)`);
+  release(from);
+  console.log('ok  seamClear: seam clears part hull downward lift-off sweep'); }
 // bare preset link uses the shared preset base (zeroed thumb nudge, board BODY overrides), builds warn-free, and keeps link overrides
 { const from = mark();
   const corne = fromLink({ preset: 'crkbd/rev1' });
