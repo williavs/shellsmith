@@ -1876,7 +1876,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     // if thinning < 0.25 mm edges drops a reflex corner and pushes cleanPocket outside roofM, re-thin preserving reflex corners so wedge never punches a deck slit outside underTop
     let cleanPolys = thinPocket(false);
     let cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
-    if (cleanPocket.subtract(roofM).area() > 1e-4) {
+    if (!cleanPocket.subtract(roofM).isEmpty()) {
       cleanPolys = thinPocket(true);
       cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
     }

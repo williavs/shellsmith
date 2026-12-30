@@ -3373,4 +3373,21 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const cavVol = cavs[0].volume();
   release(from);
   console.log(`ok  plain through-plate pinholes mended: redox/rev1/base sealed (${cavVol.toFixed(0)} mm3 cavity)`); }
+// styled cleanPocket preserves reflex corners on any leak outside roofM (no 1e-4 area cutoff): hillside/46/0_1 organic & classic seal
+{ const from = mark();
+  for (const finish of ['organic', 'classic'] as const) {
+    const p = settle({ ...DEFAULTS, ...presetBase('hillside/46/0_1'), preset: 'hillside/46/0_1', finish, soft: 8 }), sw = SWITCHES[p.sw], r = build(m, p, []);
+    const W = (s: typeof r.solid) => s.transform(r.plate as never);
+    const plugs = W(m.Manifold.union(r.keys.map(k =>
+      m.Manifold.cube([sw.hole + 0.06, sw.hole + 0.06, p.plate + 0.35], true).translate([0, 0, (-p.plate + 0.05) / 2]).transform(k.m as never),
+    )));
+    const polys = (r.solid.project().toPolygons() as [number, number][][]).filter(q => q.reduce((s, a, i) => s + a[0] * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * a[1], 0) > 0);
+    const fl = new m.CrossSection(polys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+    const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+    const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 12, bb.max[1] - bb.min[1] + 12, bb.max[2] - bb.min[2] + 12]).translate([bb.min[0] - 6, bb.min[1] - 6, bb.min[2] - 6]);
+    const cavs = env.subtract(S).decompose().filter(c => c.volume() > 50 && c.boundingBox().min[0] > bb.min[0] - 4);
+    assert.ok(cavs.length >= 1 && cavs[0].volume() > 1000, `hillside/46/0_1 ${finish} soft=8 cavity must be sealed (got ${cavs.length} cavity pieces)`);
+  }
+  release(from);
+  console.log('ok  styled cleanPocket preserves reflex corners on sub-1e-4 roofM leaks (hillside/46/0_1 organic & classic sealed)'); }
 console.log('all checks passed');
