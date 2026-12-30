@@ -3358,4 +3358,43 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// slide switches open on the face their knob sits on (long side -8 and end B -3), not the pins/body end nose() picks
+{ const from = mark();
+  const cqnGeo = mergeGeometries([
+    new THREE.BoxGeometry(9, 4, 3.6).translate(0, -0.25, 0),
+    new THREE.BoxGeometry(7, 2.5, 1.0).translate(0, 3.0, 0),
+    new THREE.BoxGeometry(1.5, 2.0, 1.5).translate(1.0, -3.25, 0),
+  ])!;
+  cqnGeo.center().computeBoundingBox();
+  const pthGeo = mergeGeometries([
+    new THREE.BoxGeometry(11.6, 5.4, 4.0).translate(0, -1.35, 0),
+    new THREE.BoxGeometry(5.6, 4.7, 0.5).translate(0, 3.7, 0),
+    new THREE.BoxGeometry(2.0, 2.0, 2.0).translate(1.0, -5.05, 0),
+  ])!;
+  pthGeo.center().computeBoundingBox();
+  const sliders: [string, THREE.BufferGeometry, number, number, [number, number, number], [number, number, number]][] = [
+    ['Button Switch THT: SW_CK_JS202011CQN_DPDT_Straight', cqnGeo, -8, -3, [1.5, 2.0, 1.5], [1.0, -3.25, 0]],
+    ['Slide_SPDT_PTH_11.6x4.0mm', pthGeo, -3, -2, [2.0, 2.0, 2.0], [1.0, -5.05, 0]],
+  ];
+  for (const [name, geo, wantPort, oldPort, kSz, kAt] of sliders) {
+    const w = wants(name, geo.clone());
+    assert.equal(w.port, wantPort, `${name}: port ${w.port} !== ${wantPort} (old ${oldPort})`);
+    assert.equal(w.bare, true, `${name}: must stay bare`);
+    const gb = geo.boundingBox!, sz = gb.getSize(new THREE.Vector3());
+    const ox = (w.port! > -4) === (sz.x > sz.y), sg = w.port === -2 || w.port === -7 ? 1 : -1;
+    const fa = ox ? sg * Math.PI / 2 : sg > 0 ? 0 : Math.PI;
+    const mh = new THREE.Mesh(geo); mh.rotation.order = 'ZYX'; mh.rotation.set(0, 0, fa);
+    mh.position.set(0, -(Math.abs(Math.sin(fa)) > 0.5 ? sz.x : sz.y) / 2, 2 - gb.min.z); mh.updateMatrix();
+    const mat = mh.matrix.toArray();
+    const part: Part = { id: 1, name, points: geo.attributes.position.array as Float32Array, port: w.port!, matrix: mat };
+    const op = openings(m, [part], { grill: 2, wall: DEFAULTS.wall, soft: 0 });
+    const knobW = m.Manifold.cube(kSz, true).translate(kAt).transform(mat as never);
+    assert.ok(knobW.intersect(op.ports[0]).volume() > 0, `${name}: knob does not meet opening (port=${w.port})`);
+    const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', screws: 0 }, [part]);
+    assert.ok(knobW.boundingBox().max[1] > r.solid.boundingBox().max[1], `${name}: knob tip stays behind opened wall`);
+    assert.equal(r.solid.decompose().filter(c => c.volume() > 1e-2).length, 1, `${name}: body is not 1 piece`);
+    assert.deepEqual(r.warn, [], `${name}: unexpected warnings ${JSON.stringify(r.warn)}`);
+  }
+  release(from);
+  console.log('ok  slide switches open on knob face (long side -8 and end B -3) with knob meeting opening'); }
 console.log('all checks passed');
