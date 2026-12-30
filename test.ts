@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
 import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, stabsOf, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
-import { encodeOff, fromLink, isBitOff, parseSaved } from './src/state.ts';
+import { encodeOff, fromLink, isBareBoardLink, isBitOff, parseSaved, presetBase } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -25,7 +25,7 @@ import { stl } from './src/stl.ts';
 import { step as toStep } from './src/step.ts';
 import { bom, check as checkFile, csv, flat, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
-import { CLEAR, hullOf, openings } from './src/openings.ts';
+import { CLEAR, SKIN, hullOf, openings } from './src/openings.ts';
 import { CAP_PIN, FLANGE_AIR, RIM, capClear, holders } from './src/mount.ts';
 import { fit } from './src/fit.ts';
 import { clipSpots } from './src/clips.ts';
@@ -2274,19 +2274,24 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     assert.ok(r.solid.intersect(r.base).volume() < 0.1, 'case/bottom overlap after floor tab');
     release(f); }
 
-  // 7. Tail build time <= 2.75x plain on ergodox_ez classic s8 tent:38 bowl:-14 (2.5x until the key seats under curved rows were kept: that plastic costs about 8 % here)
+  // 7. Tail build time <= 3.15x plain on ergodox_ez classic s8 tent:38 bowl:-14
+  //    live 2eefaa6: 2.52-2.81x over 20 fresh-process runs (load 5.5-25.5), 2.96x worst seen inside the full suite.
+  //    regression this was written for (81f5376, before 14ed8ce): 3.47-4.05x over 5 runs.
+  //    Caveat: this is a ratio, so plain alone getting more than ~11% faster trips it; re-measure both and reset the bound from the numbers, do not just raise it.
   { const f = mark();
     const pS = settle({ ...DEFAULTS, preset: 'ergodox_ez/base', finish: 'classic', soft: 8, tent: 38, bowl: -14, dish: -3, rim: 5, thumbX: 0, thumbY: 0, thumbRot: 0 });
+    const pP = { ...pS, soft: 0 };
     const ps: Part[] = [
       { id: 1, name: '5302 KB2040', port: -3, points: mcuPts, matrix: atM(-10, 125, -5, Math.PI) },
       { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atM(-25, 130, -5) },
     ];
-    build(m, pS, ps); // warm shell cache fairly
-    // best of three each, taken in turn, in process CPU ms so another job on a shared machine cannot stretch the longer run
-    const time = (q: Params) => { const u = process.cpuUsage(); build(m, q, ps); const d = process.cpuUsage(u); return (d.user + d.system) / 1000; };
+    build(m, pS, ps); build(m, pP, ps); // warm both paths (shell cache, part hulls, JIT)
+    // best of five each, taken in turn, in process CPU ms so shared-machine load scales both together; free solids after each timed build
+    const time = (q: Params) => { const t = mark(), u = process.cpuUsage(); build(m, q, ps); const d = process.cpuUsage(u); release(t); return (d.user + d.system) / 1000; };
     let msS = Infinity, msP = Infinity;
-    for (let i = 0; i < 3; i++) { msS = Math.min(msS, time(pS)); msP = Math.min(msP, Math.max(1, time({ ...pS, soft: 0 }))); }
-    assert.ok(msS <= Math.max(2.75 * msP, msP + 700), `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} ms (${(msS / msP).toFixed(2)}x)`);
+    for (let i = 0; i < 5; i++) { msS = Math.min(msS, time(pS)); msP = Math.min(msP, Math.max(1, time(pP))); }
+    assert.ok(msS <= 3.15 * msP, `styled build too slow vs plain: ${msS.toFixed(0)} vs ${msP.toFixed(0)} CPU ms (${(msS / msP).toFixed(2)}x)`);
+    console.log(`    styled ${msS.toFixed(0)} vs plain ${msP.toFixed(0)} CPU ms (${(msS / msP).toFixed(2)}x, limit 3.15x)`);
     release(f); }
 
   // 8. Zero-area face eliminated in concave pocket bevel notch (fitted 6x4 inner:2 org s6 tent:30 bowl:-14)
@@ -3132,9 +3137,130 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(bitsOf(edged, es, 0, true).bits.filter(b => b.kind === 'socket').length, 0, 'a bare part still got the edge socket');
   for (const n of ['Button Switch THT: SW_DIP_SPSTx04_Slide_9.78x12.34mm_W7.62mm_P2.54mm', 'Potentiometer THT: Potentiometer_Bourns_3009P_Horizontal', 'Battery: BatteryHolder_Keystone_2993']) assert.deepEqual(wants(n, edged.clone()), { bare: true }, n);
   assert.equal(wants('JS202011JCQN', edged.clone()).bare, true);
-  assert.equal(wants('Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', edged.clone()).bare, undefined, 'speaker|buzzer is mixed: not bare');
+  // split & new bare WANTS entries drop the edge overhang socket while keeping real audio/display/wing/connector boards non-bare
+  for (const [n, port] of [
+    ['MLX90614-TemperatureIR', undefined], ['Choc_Stem_Choc_Size_Normal', undefined], ['2831 Photo Transistor Light Sensor', undefined],
+    ['Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', -4], ['3923 Mini Oval Speaker', -4], ['Display 7Segment: DA04-11CGKWA', -1], ['OLED-128x32', -1],
+    ['Relay THT: Relay_DPDT_FRT5', undefined], ['Relay_10.0x6.5mm_SMD', undefined], ['AGQ200', undefined],
+    ['Converter DCDC: Converter_DCDC_RECOM_R-78E-0.5_THT', undefined], ['Fuse: Fuseholder_Blade_Mini_Keystone_3568', undefined], ['Fuse_3522-2', undefined],
+    ['NEO-F9P', undefined], ['SW_Wurth_WS-DISV_416131160804', undefined], ['DS04-254-2-04BK-SMT', undefined], ['CMI-1275C-050', undefined],
+    ['LED_PTH_5mm_Red', undefined], ['ATtiny85', undefined], ['ROB-12100', undefined],
+  ] as const) {
+    const w = wants(n, edged.clone());
+    assert.equal(w.port, port, `${n} port`);
+    assert.equal(bitsOf(edged, es, w.port ?? 0, !!w.bare).bits.filter(b => b.kind === 'socket').length, 0, `${n} still got an edge socket`);
+    assert.equal(w.bare, true, `${n} must be bare`);
+  }
+  // toggle / actuator switches excluded from bare keep their 8c56745 lever-end wall opening
+  const totv = mergeGeometries([
+    new THREE.BoxGeometry(12.7, 9.3, 6.6),
+    new THREE.BoxGeometry(0.8, 6.1, 1.2).translate(-4.7, 7.7, 0),
+    new THREE.BoxGeometry(0.8, 6.1, 1.2).translate(0, 7.7, 0),
+    new THREE.BoxGeometry(0.8, 6.1, 1.2).translate(4.7, 7.7, 0),
+    new THREE.BoxGeometry(6, 19.7, 6).translate(0, -14.5, 0),
+  ]);
+  totv.center().computeBoundingBox();
+  const wTotv = wants('SW_Wurth_WS-TOTV_472123010111', totv.clone());
+  assert.deepEqual(bitsOf(totv, [], wTotv.port ?? 0, !!wTotv.bare).bits.filter(b => b.kind === 'socket').map(b => b.wall), [-3], 'SW_Wurth_WS-TOTV_472123010111 must keep its single lever-end (-3) wall opening');
+  for (const [n, port] of [
+    ['3346 Adafruit Speaker Bonnet for Pi Rev D', -4], ['3885 STEMMA Speaker rev A', -4], ['Arduino Modulino Buzzer', -4],
+    ['3502 Sharp Memory Display Breakout', -1], ['3191 Power Relay FeatherWing', undefined], ['relay board with screw terminals', undefined],
+    ['fuse holder with a terminal', undefined], ['Screw_Terminal_3.5mm_2P_Black', undefined],
+    ['SW_Wurth_WS-TOTV_472123010111', undefined], ['SW_Wurth_WS-PBTV_465031172506', undefined], ['SW_Wurth_WS-MITV_463093370402', undefined],
+    ['SW_Wurth_WS-TATV_4301X61307X6', undefined], ['SW_Wurth_WS-TASV_430152130826', undefined], ['ESE-24MV1', undefined],
+    ['SW_XKB_DM1-16UP-1', undefined], ['Tact Switch SMD 6x6x9.5mm', undefined],
+    ['HC-SR04', undefined], ['endstop-v1-2-makerbot', undefined],
+  ] as const) {
+    const w = wants(n, edged.clone());
+    assert.equal(w.port, port, `${n} port`);
+    assert.equal(w.bare, undefined, `${n} must not be bare`);
+    assert.equal(bitsOf(edged, es, w.port ?? 0, !!w.bare).bits.filter(b => b.kind === 'socket').length, 1, `${n} lost its edge socket`);
+  }
+  assert.equal(wants('fuse holder with a jack', edged.clone()).bare, undefined, 'fuse holder with a jack must not be bare');
   release(from);
-  console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flag on DIP switches, trimmers, batteries and slide switches'); }
+  console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flags on DIPs, trimmers, batteries, slides, buzzers, keycaps, relays, DCDC, fuses, displays, switches, sensors and hardware'); }
+// bare preset link uses the shared preset base (zeroed thumb nudge, board BODY overrides), builds warn-free, and keeps link overrides
+{ const from = mark();
+  const corne = fromLink({ preset: 'crkbd/rev1' });
+  assert.deepEqual(corne, { ...DEFAULTS, ...presetBase('crkbd/rev1'), preset: 'crkbd/rev1' }, 'bare crkbd link did not match presetBase');
+  assert.deepEqual(build(m, corne, []).warn, [], 'bare crkbd/rev1 link warned');
+  const kint = fromLink({ preset: 'kinesis/kint41' });
+  assert.equal(kint.bowl, 15); assert.equal(kint.dish, 5); assert.equal(kint.tent, 0);
+  assert.equal(fromLink({ preset: 'crkbd/rev1', tent: 20 }).tent, 20);
+  assert.equal(fromLink({}).thumbX, DEFAULTS.thumbX);
+  // style-default lock: bare board links unlock style default; pre-styled saved links (full JSON without soft/finish) and shaped links stay locked plain
+  assert.equal(isBareBoardLink({ preset: 'crkbd/rev1' }), true);
+  assert.equal(isBareBoardLink({ preset: 'kinesis/kint41' }), true);
+  assert.equal(isBareBoardLink({ preset: 'crkbd/rev1', tent: 20 }), false);
+  assert.equal(isBareBoardLink({}), false);
+  assert.equal(isBareBoardLink({ tent: 20 }), false);
+  for (const old of [
+    { ...DEFAULTS, ...presetBase('crkbd/rev1'), preset: 'crkbd/rev1', tent: 14 },
+    { ...DEFAULTS, ...presetBase('kinesis/kint41'), preset: 'kinesis/kint41' },
+  ]) {
+    const raw = JSON.parse(JSON.stringify(old)); delete raw.soft; delete raw.finish;
+    assert.equal(isBareBoardLink(raw), false, `old-style saved link for ${old.preset} should stay style-locked`);
+    assert.equal(fromLink(raw).soft, 0);
+  }
+  release(from);
+  console.log('ok  bare preset link matches presetBase and builds warn-free'); }
+// capRimCuts stays inside per-key vertical cap columns so merged thumb lumps do not thin a neighbouring finger's recess wall
+{ const from = mark();
+  // thumbY -3.5 puts the k26/k27 rim lump where the bowled push leaves it, without thumb-wall
+  const p = settle({ ...DEFAULTS, ...presetBase('lily58/rev1'), preset: 'lily58/rev1', bowl: 15, thumbY: -3.5, finish: 'organic', soft: 8, fit: 0.25 } as Params);
+  const r = build(m, p, []), sw = SWITCHES[p.sw], W = (s: any) => s.transform(r.plate as never);
+  assert.deepEqual(r.warn, [], 'lily58 b15 organic warned');
+  const k19 = r.keys[19], k26 = r.keys[26];
+  const lb = (k: typeof k19, w: number, h: number, x: number, y: number, lo: number, hi: number) =>
+    m.Manifold.cube([w, h, hi - lo], true).translate([x, y, (lo + hi) / 2]).transform(k.m as never);
+  const plugs = W(m.Manifold.union(r.keys.map(k => lb(k, sw.hole + 0.04, sw.hole + 0.04, 0, 0, -p.plate - 0.1, 0.2))));
+  const projPolys = (r.solid.project().toPolygons() as [number, number][][]).filter(ring => ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0) > 0);
+  const fl = new m.CrossSection(projPolys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+  const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+  const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 10, bb.max[1] - bb.min[1] + 10, bb.max[2] - bb.min[2] + 10]).translate([bb.min[0] - 5, bb.min[1] - 5, bb.min[2] - 5]);
+  const air = env.subtract(S), inner = air.decompose().filter(c => c.volume() > 1000 && c.boundingBox().min[0] > bb.min[0] - 4);
+  assert.ok(inner.length > 0, 'lily58 b15 organic cavity not sealed');
+  const cav = m.Manifold.union(inner), outV = air.subtract(cav);
+  const P = new THREE.Matrix4().fromArray(r.plate);
+  const p19 = new THREE.Vector3(0, -sw.hole / 2, -p.plate - sw.below / 2).applyMatrix4(new THREE.Matrix4().fromArray(k19.m)).applyMatrix4(P);
+  const p26 = new THREE.Vector3(0, (sw.keycap[1] + 1) / 2, 0).applyMatrix4(new THREE.Matrix4().fromArray(k26.m)).applyMatrix4(P);
+  const mid = p19.clone().add(p26).multiplyScalar(0.5);
+  const crop = m.Manifold.cube([16, 16, 16], true).translate([mid.x, mid.y, mid.z]);
+  const cavC = cav.intersect(crop), outC = outV.intersect(crop), bodyC = r.solid.intersect(crop);
+  assert.ok(Number.isFinite(bodyC.volume()) && bodyC.volume() > 10 && cavC.volume() > 10 && outC.volume() > 10, 'lily58 k19/k26 crop empty');
+  const s2 = Math.SQRT1_2, dirs = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[s2,s2,0],[s2,-s2,0],[-s2,s2,0],[-s2,-s2,0],[s2,0,s2],[s2,0,-s2],[-s2,0,s2],[-s2,0,-s2],[0,s2,s2],[0,s2,-s2],[0,-s2,s2],[0,-s2,-s2]];
+  const flTop = p.floor + p.lip + 0.3;
+  const thinAt = (d: number) => dirs.some(([dx, dy, dz]) => {
+    const h = cavC.translate([dx * d, dy * d, dz * d]).intersect(outC);
+    return !h.isEmpty() && h.volume() > 0.003 && h.decompose().some(c => c.volume() > 0.003 && c.boundingBox().max[2] >= flTop + 0.15);
+  });
+  let wall = SKIN;
+  if (thinAt(SKIN)) { let lo = 0, hi = SKIN; for (let it = 0; it < 7; it++) { const d = (lo + hi) / 2; if (thinAt(d)) hi = d; else lo = d; } wall = hi; }
+  assert.ok(Number.isFinite(wall) && wall >= SKIN, `lily58 b15 organic k19/k26 wall ${wall.toFixed(2)} mm < SKIN (${SKIN} mm)`);
+  release(from);
+  console.log(`ok  lily58 b15 organic k19/k26 rim-cut wall >= ${SKIN} mm (${wall.toFixed(2)} mm)`); }
+// actuator openings for encoders (ROT_EC11*, SW_Wurth_WS-ENTV_*) and T1_34 LED lens (-2)
+{ const from = mark();
+  const encGeo = () => {
+    const g = mergeGeometries([new THREE.BoxGeometry(12, 12, 6), new THREE.CylinderGeometry(3, 3, 18, 24).rotateX(Math.PI / 2).translate(0, 0, 12)]);
+    g.rotateY(Math.PI / 2).center().computeBoundingBox();
+    return g;
+  };
+  for (const name of ['ROT_EC11E', 'ROT_EC11N', 'ROT_EC11', 'ROT_EC11_SMD', 'SW_Wurth_WS-ENTV_482012714003', 'SW_Wurth_WS-ENTV_482016564002', 'SW_Wurth_WS-ENTV_482024764004', 'SW_Wurth_WS-ENTV_4820XX514001']) {
+    const g = encGeo(), w = wants(name, g);
+    assert.ok(w.stem !== undefined && Number.isFinite(w.stem), `${name} must get a stem opening, got ${JSON.stringify(w)}`);
+    const bb = g.boundingBox!;
+    const r = box(m, { ...DEFAULTS, mode: 'box', screws: 4 }, [{ id: 1, name, points: g.attributes.position.array as Float32Array, port: 0, stem: w.stem, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -bb.min.z + 2, 1] }]);
+    assert.deepEqual(r.warn, [], `${name} box warned`);
+    assert.equal(r.solid.slice(r.solid.boundingBox().max[2] - 0.5).toPolygons().length, 2, `${name} shaft did not open the enclosure roof`);
+  }
+  const ledGeo = mergeGeometries([new THREE.BoxGeometry(25, 1.5, 0.8).translate(-12.5, 0, 0), new THREE.BoxGeometry(1, 5.9, 5.9).translate(0.5, 0, 0), new THREE.CylinderGeometry(2.5, 2.5, 7.6, 24).rotateZ(Math.PI / 2).translate(4.8, 0, 0)]);
+  ledGeo.center().computeBoundingBox();
+  const wLed = wants('T1_34', ledGeo);
+  assert.deepEqual(wLed, { port: -2, bare: true }, 'T1_34 must open end A (-2) for its 5 mm lens');
+  assert.equal(openings(m, [{ id: 1, name: 'T1_34', points: ledGeo.attributes.position.array as Float32Array, port: wLed.port!, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5.0, 1] }], DEFAULTS).ports.length, 1);
+  release(from);
+  console.log('ok  actuator openings for ROT_EC11*, SW_Wurth_WS-ENTV_* and T1_34'); }
 // soft-port hood routes the bottom lip round hoodKeepOut instead of notching it into a flat tab or breaking a closed run
 { const from = mark();
   const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
