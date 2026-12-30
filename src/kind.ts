@@ -28,7 +28,6 @@ const WANTS: [RegExp, Spot][] = [
   [/^fuse:|^fuse_\d/i, { bare: true }],                                                                           // bare fuses and fuseholders (KiCad Fuse:, SparkFun Fuse_<dim>)
   [/^(?:lily|neo|nina)-|^sam_ap\d/i, { bare: true }],                                                             // bare u-blox SMD RF / GNSS modules
   [/^sw_wurth_(?!ws-(?:totv|pb|mitv|sl|tat[uv]|rotu|tasv_430152(?:07|08|09|13)))/i, { bare: true }],              // bare Würth switches whose 8c56745 sockets are body/leads only (actuators on +z or internal DIPs); actuator-opening families stay non-bare
-  [/^microswitch-ess05-ege$/i, { port: -8, bare: true }],                                                         // ESS05 microswitch: 17 mm lever blade sits on side B (-y)
   [/^ds04-254|^tact switch smd (?:4\.|6x6mm$)|^tact_switch_12mm$|^silde_switch_smd$|^sw_(?:06_smd|kailh_|mx6c-|ssss)|^navigation_smd_|^cmi-1275c|^microswitch-/i, { bare: true }],  // bare DIP / top-actuated / non-actuator-socket switches; switches whose only actuator opening was a wall socket stay non-bare
   [/^t1_34$/i, { port: -2, bare: true }],                                                                         // 5 mm THT LED (FreeCAD T1_34): spherical lens sits on end A (+x)
   [/^led_pth_|^cbi_led_|^led-5mm$|^rgb-led-5mm$|light_pipe/i, { bare: true }],                                    // bare THT LEDs and light pipes

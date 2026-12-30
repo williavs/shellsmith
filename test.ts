@@ -3199,7 +3199,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  bare preset link matches presetBase and builds warn-free'); }
-// actuator openings for encoders (ROT_EC11*, SW_Wurth_WS-ENTV_*), microswitch-ESS05-EGE lever (-8), and T1_34 LED lens (-2)
+// actuator openings for encoders (ROT_EC11*, SW_Wurth_WS-ENTV_*) and T1_34 LED lens (-2)
 { const from = mark();
   const encGeo = () => {
     const g = mergeGeometries([new THREE.BoxGeometry(12, 12, 6), new THREE.CylinderGeometry(3, 3, 18, 24).rotateX(Math.PI / 2).translate(0, 0, 12)]);
@@ -3214,15 +3214,11 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     assert.deepEqual(r.warn, [], `${name} box warned`);
     assert.equal(r.solid.slice(r.solid.boundingBox().max[2] - 0.5).toPolygons().length, 2, `${name} shaft did not open the enclosure roof`);
   }
-  const swGeo = new THREE.BoxGeometry(19.8, 16.6, 6.4); swGeo.computeBoundingBox();
-  const wSw = wants('microswitch-ESS05-EGE', swGeo);
-  assert.deepEqual(wSw, { port: -8, bare: true }, 'microswitch-ESS05-EGE must open side B (-8) for its lever');
-  assert.equal(openings(m, [{ id: 1, name: 'microswitch-ESS05-EGE', points: swGeo.attributes.position.array as Float32Array, port: wSw.port!, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5.2, 1] }], DEFAULTS).ports.length, 1);
   const ledGeo = mergeGeometries([new THREE.BoxGeometry(25, 1.5, 0.8).translate(-12.5, 0, 0), new THREE.BoxGeometry(1, 5.9, 5.9).translate(0.5, 0, 0), new THREE.CylinderGeometry(2.5, 2.5, 7.6, 24).rotateZ(Math.PI / 2).translate(4.8, 0, 0)]);
   ledGeo.center().computeBoundingBox();
   const wLed = wants('T1_34', ledGeo);
   assert.deepEqual(wLed, { port: -2, bare: true }, 'T1_34 must open end A (-2) for its 5 mm lens');
   assert.equal(openings(m, [{ id: 1, name: 'T1_34', points: ledGeo.attributes.position.array as Float32Array, port: wLed.port!, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5.0, 1] }], DEFAULTS).ports.length, 1);
   release(from);
-  console.log('ok  actuator openings for ROT_EC11*, SW_Wurth_WS-ENTV_*, microswitch-ESS05-EGE and T1_34'); }
+  console.log('ok  actuator openings for ROT_EC11*, SW_Wurth_WS-ENTV_* and T1_34'); }
 console.log('all checks passed');
