@@ -1,7 +1,7 @@
 // The page: sliders -> worker -> three. This file is the left-hand panel and the wiring; the pieces are state (what the page knows),
 // build (the worker), view (the scene), parts, kits (power setups) and caps.
 import * as THREE from 'three';
-import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, THUMB_CTRL, applyHand, canAddThumbs, hasThumbs, nearest, onPcb, settle, type Mesh, type Params } from './geom';
+import { DEFAULTS, HAND, OPTIONAL, PCB_FIXED, SLIDERS, SWITCHES, THUMB_CTRL, applyHand, canAddThumbs, hasThumbs, nearest, onPcb, screwsFor, settle, swapScrews, type Mesh, type Params } from './geom';
 import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
@@ -40,7 +40,6 @@ onBuilt.push(showBuilt, dress, draw, r => {
   $('#standRight').textContent = twoStands ? 'Stand + pins, right' : 'Stand + pins';
 }, () => { $('#empty').hidden = S.p.mode !== 'box' || parts.length > 0; });
 
-const BOX_SCREWS = 4;
 const sync: (() => void)[] = [() => { Object.assign(S.p, settle(S.p)); if (lockable()) Object.assign(S.p, counts(fromLink({ ...S.p, ...counts(nearest({ ...S.p, addThumbs: 0 })) }))); }];   // first: PCB-fixed values and the board's own key counts (never addThumbs) are set before anything shows them
 const sw = $<HTMLSelectElement>('#sw');
 for (const [k, v] of Object.entries(SWITCHES)) sw.add(new Option(v.label, k));
@@ -63,13 +62,12 @@ for (const [id, options, key] of pickers) {
       select();
       for (const q of [...parts]) q.drop();
     }
+    const prev = S.p.mode;
     (S.p[key] as string) = el.value;
     if (key === 'mode') {
       refit = false; S.p.lift = 0;
       S.reframe = true;
-      // each its own number of screws: 7 hold a keyboard's long walls, 4 a box's corners. Swapped only while it is the other's default
-      const [now, was] = S.p.mode === 'box' ? [BOX_SCREWS, DEFAULTS.screws] : [DEFAULTS.screws, BOX_SCREWS];
-      if (S.p.screws === was) S.p.screws = now;
+      S.p.screws = swapScrews(prev, S.p.mode, S.p.screws);
     }   // a keyboard's parts sat round its keys (some under the plate, below an enclosure's floor): laid out again in a row
     if (key === 'wired') refitLift();
     sync.forEach(f => f());
@@ -366,7 +364,7 @@ sync.forEach(f => f());
 // the fit coupon (coupon.ts): print it first, and set Printer (fit) by how the peg goes into its holes
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
 onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
-$('#reset').onclick = () => { const { soft, finish } = S.p; clearHand(); clearWhys.forEach(f => f()); refit = false; S.p = { ...DEFAULTS, mode: S.p.mode, soft, finish }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts and case style) stays: switching that is Make's, with its own ask
+$('#reset').onclick = () => { const { mode, soft, finish } = S.p; clearHand(); clearWhys.forEach(f => f()); refit = false; S.p = { ...DEFAULTS, mode, screws: screwsFor(mode), soft, finish }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts and case style) stays: switching that is Make's, with its own ask
 // undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
 function back() {
   const was = undo();
