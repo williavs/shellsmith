@@ -3256,14 +3256,15 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log(`ok  seam outline clip: crkbd@t0 rim=3 stays inside rim=4 silhouette, zero bottom overhang; join >= 1.2 mm flat and tented (crkbd@t14) on ${counts.join('/')} points`); }
-{ // level0 gate: a bowled board that would take the seam (splitkb/kyria/rev3 bowl=-20) keeps the body volume it has on 2eefaa6
+{ // level0 gate: a bowled board that would take the seam (splitkb/kyria/rev3 bowl=-20) keeps its no-seam body volume
   const from = mark();
   const p: Params = { ...DEFAULTS, preset: 'splitkb/kyria/rev3', sw: 'low', screw: 'm2', plate: 2, rim: 2, wall: 2, floor: 2, lip: 2, tent: 20, bowl: -20, screws: 7, insert: 1, clips: 0 };
   const r = build(m, p, []);
-  // Recorded from 2eefaa6: volume 70636.663211 mm³. Removing the level0 gate moves it to 70667.758983 (+31.096 mm³); tolerance is ~1/10 of that movement (3 mm³)
-  assert.ok(Math.abs(r.solid.volume() - 70636.663211) < 3, `level0 gate: bowled kyria volume ${r.solid.volume().toFixed(3)} != 2eefaa6 70636.663 (±3)`);
+  // Recorded from 97eb63e (thumb push-down moves kyria bowl=-20 thumbs -1 mm to clear K17/K24 SKIN wall, moving 2eefaa6's 70636.663 to 71001.217 mm³).
+  // Removing the level0 gate moves it to 71033.735068 (+32.518 mm³); tolerance is ~1/10 of that movement (3 mm³)
+  assert.ok(Math.abs(r.solid.volume() - 71001.216918) < 3, `level0 gate: bowled kyria volume ${r.solid.volume().toFixed(3)} != 97eb63e 71001.217 (±3)`);
   release(from);
-  console.log('ok  level0 gate: a bowled board gets no seam (body volume as on 2eefaa6)'); }
+  console.log('ok  level0 gate: a bowled board gets no seam (body volume as on 97eb63e)'); }
 { // ring thinSeam branch: reverting (level > TOP || thinSeam) in ring cuts a 1.38 mm horizontal slit through the step wall on crkbd@t14 rim=3
   const from = mark();
   const p = settle({ ...DEFAULTS, preset: 'crkbd/rev1', tent: 14, tilt: 0, bowl: 0, dish: 0, plate: 3, rim: 3, wall: 2.4 });
