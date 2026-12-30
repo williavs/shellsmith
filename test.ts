@@ -3358,4 +3358,23 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// dropping an earlier face-up port through the key plate must not shift plateSafe's pairing with parts in softPortMeta / softPorts / nutBulkheads
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const parts: Part[] = [
+    { id: 1, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0.9, 70.7, -2.3, 1] },
+    { id: 2, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -27.9, 25.8, -6.4, 1] },
+    { id: 3, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 130.7, 22.5, -8.0, 1] },
+  ];
+  const r = build(m, { ...DEFAULTS, preset: 'lily58/rev1', finish: 'classic', soft: 6, rim: 3, wall: 2, thumbX: 0, thumbY: 0, thumbRot: 0 }, parts);
+  assert.ok(r.warn.some(w => w.includes('its opening would go through the key plate')), `expected dropped key-plate port warning, got: ${r.warn}`);
+  const kbSleeveVol = r.solid.intersect(m.Manifold.cube([18, 36, 12]).translate([-37, 48, 1])).volume();
+  assert.ok(kbSleeveVol > 2000, `KB2040 backing sleeve missing after dropped earlier port (vol=${kbSleeveVol.toFixed(1)} mm3)`);
+  const trsSpuriousVol = r.solid.intersect(m.Manifold.cube([16, 36, 11]).translate([122.5, 48, 1])).volume();
+  assert.ok(trsSpuriousVol < 500, `TRS Jack got spurious hood/sleeve after dropped earlier port (vol=${trsSpuriousVol.toFixed(1)} mm3)`);
+  const trsBulkVol = r.base.intersect(m.Manifold.cube([30, 80, 12]).translate([115, 15, 0.5])).volume();
+  assert.ok(trsBulkVol > 6000, `TRS Jack nut bulkhead crippled by shifted spIdx (vol=${trsBulkVol.toFixed(1)} mm3)`);
+  release(from);
+  console.log('ok  dropped key-plate port preserves plateSafe/part pairing for later softPorts and nutBulkheads'); }
 console.log('all checks passed');
