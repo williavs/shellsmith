@@ -1790,7 +1790,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const tallS: Part = { id: 5, name: 'Tall module', port: 0, points: new Float32Array(cubeP(-8, 8, -6, 6, -4, 4)), matrix: atP(45, 84, 4, 0) };
   const pCorne: Params = { ...DEFAULTS, preset: 'crkbd/rev1', tent: 14, thumbX: 0, thumbY: 0, thumbRot: 0, soft: 8, rim: 3 };
   const rParts = build(m, pCorne, [kbS, trsS, btnS, oledS, tallS]);
-  assert.deepEqual(rParts.warn, [], `soft corne parts warn: ${rParts.warn}`);
+  assert.deepEqual(rParts.warn.filter(w => !/sits \d+ mm inside the case/.test(w)), [], `soft corne parts warn: ${rParts.warn}`);
   assert.equal(rParts.solid.decompose().length, 1, 'soft parts body not 1 lump');
   assert.equal(rParts.base.decompose().length, 1, 'soft parts base not 1 lump');
   assert.ok(rParts.base.intersect(rParts.solid).volume() < 1e-3, 'soft parts body/base overlap');
@@ -1918,7 +1918,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const kb: Part = { id: 1, name: '5302 KB2040', port: -3, points: kbPts, matrix: atP(-5.7, 50, -6.4, Math.PI) };
     const trs: Part = { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: trsPts, matrix: atP(-12.5, 18, -8, Math.PI / 2) };
     const r = build(m, p, [kb, trs]);
-    assert.deepEqual(r.warn, [], `${finish}: unexpected warn ${r.warn}`);
+    assert.deepEqual(r.warn.filter(w => !/sits \d+ mm inside the case/.test(w)), [], `${finish}: unexpected warn ${r.warn}`);
     assert.equal(r.solid.decompose().length, 1, `${finish}: body not 1 lump`);
     assert.equal(r.base.decompose().length, 1, `${finish}: base not 1 lump`);
     assert.ok(checkFile(`${finish}_body.stl`, stl(r.body, false), [400, 400, 400]).ok, `${finish}: body STL check failed`);
@@ -3426,7 +3426,7 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   for (const l of lip7P) assert.ok(l.volume() / (1.5 * (baseP.lip - 0.1)) >= 6, `short lip piece under hood: ${(l.volume() / (1.5 * (baseP.lip - 0.1))).toFixed(1)} mm`);
   assert.equal(lip7.intersect(r7.solid).volume(), 0, 'organic 7-screw lip overlaps body');
   const rFull = build(m, baseP, parts);
-  assert.deepEqual(rFull.warn, [], `organic raised-display warn: ${rFull.warn}`);
+  assert.deepEqual(rFull.warn.filter(w => !/sits \d+ mm inside the case/.test(w)), [], `organic raised-display warn: ${rFull.warn}`);
   assert.equal(rFull.solid.decompose().length, 1, 'organic raised-display body split');
   assert.equal(rFull.base.decompose().length, 1, 'organic raised-display base split');
   assert.ok(rFull.base.intersect(rFull.solid).volume() < 1e-3, 'organic raised-display body/base overlap');
@@ -4057,4 +4057,69 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   placedParts.length = 0; S.last = undefined;
   release(from);
   console.log('ok  soft-case blocked seat slides along wall (lily58/rev1 classic s2 TRS bore < 5 mm)'); }
+// next10: buried-part warning (>10 mm bore), whole-word mic rule, own connectors drop button bits, keyboard hides "Also opens"
+{ const from = mark();
+  const { spot } = await import('./src/spot.ts');
+  const { S, parts: placedParts } = await import('./src/state.ts');
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const kbPts = new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]);
+  const trsPts = new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]);
+  const buildClassicKit = (preset: string) => {
+    const p: Params = { ...DEFAULTS, ...presetBase(preset), preset, finish: 'classic', soft: 2 };
+    const bare = build(m, p, []);
+    S.p = { ...S.p, ...p }; S.last = { keys: bare.keys, all: bare.all, plate: bare.plate } as typeof S.last; placedParts.length = 0;
+    const placeOne = (id: number, name: string, pts: Float32Array, port: number, role: 'mcu' | 'jack', mount?: [number, number]) => {
+      const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pts, 3));
+      geo.computeBoundingBox();
+      const msh = new THREE.Mesh(geo); msh.rotation.order = 'ZYX';
+      const to = seat(p.preset, PRESETS[p.preset].keys, bare.all ?? bare.keys, p.pitch, role);
+      spot(msh, { port, mount, to });
+      msh.updateMatrix();
+      const q: Part = { id, name, points: pts, port, mount, matrix: Array.from(msh.matrix.elements) };
+      placedParts.push({ ...q, mesh: msh } as never);
+      return q;
+    };
+    const kit = [placeOne(1, '5302 KB2040', kbPts, -3, 'mcu'), placeOne(2, '3692 TRS Jack', trsPts, -2, 'jack', [6.3, 4])];
+    const r = build(m, p, kit);
+    placedParts.length = 0; S.last = undefined;
+    return r;
+  };
+  const rChar = buildClassicKit('bastardkb/charybdis/3x5/elitec');
+  const rLily = buildClassicKit('lily58/rev1');
+  const buriedRe = /sits \d+ mm inside the case: move it closer to a wall\./;
+  assert.ok(rChar.warn.some(w => buriedRe.test(w)), `charybdis classic with kit must warn buried wall part, got: ${JSON.stringify(rChar.warn)}`);
+  assert.ok(!rLily.warn.some(w => buriedRe.test(w)), `lily58 classic with kit must not warn buried wall part, got: ${JSON.stringify(rLily.warn)}`);
+
+  // mic rule: MICROBUILDER_* is not a mic; "MEMS mic", "MIC", "Microphone" are mics
+  const pcb = new THREE.BoxGeometry(30, 20, 1.6);
+  const smd = new THREE.BoxGeometry(2, 1.25, 1.0).translate(0, 0, -1.3);
+  const micGeo = mergeGeometries([pcb, smd])!;
+  micGeo.computeBoundingBox();
+  const nPcb = pcb.attributes.position.count, nSmd = smd.attributes.position.count;
+  const micBitsFor = (solidName: string) => bitsOf(micGeo, [{ name: 'Board', start: 0, count: nPcb }, { name: solidName, start: nPcb, count: nSmd }], 0).bits.filter(b => b.kind === 'mic');
+  assert.equal(micBitsFor('MICROBUILDER_0805-NO').length, 0, 'MICROBUILDER_* solid must not classify as a mic');
+  assert.equal(micBitsFor('MEMS mic').length, 1, '"MEMS mic" solid must classify as a mic');
+  assert.equal(micBitsFor('MIC').length, 1, '"MIC" solid must classify as a mic');
+  assert.equal(micBitsFor('Microphone').length, 1, '"Microphone" solid must classify as a mic');
+
+  // own connector drops button bits (RJ45 LED lenses, dual USB-A shell lip) and keyboard hides "Also opens"
+  const slab = new THREE.BoxGeometry(16, 16, 1.6);
+  const face = new THREE.BoxGeometry(12, 12, 0.5).translate(0, 0, 1.05);
+  const lip = new THREE.BoxGeometry(4, 2, 0.6).translate(4, 4, 1.6);
+  const ownGeo = mergeGeometries([slab, face, lip])!;
+  ownGeo.computeBoundingBox();
+  for (const name of ['Connector RJ: RJ45_Amphenol_RJHSE538X', 'USB-2_0-type-A-Dual-Stacked-jack-PCB']) {
+    assert.equal(wants(name, ownGeo.clone()).own, true, `${name}: expected own: true`);
+  }
+  const rawOwn = bitsOf(ownGeo, [], -3);
+  assert.ok(rawOwn.bits.some(b => b.kind === 'button'), 'synthetic own connector did not produce shape-fallback button bit');
+  const partsSrc = readFileSync(new URL('./src/parts.ts', import.meta.url), 'utf8');
+  const filterLine = partsSrc.match(/if \(found && jack\) found\.bits = found\.bits\.filter\(([^)]+)\);/);
+  assert.ok(filterLine, 'parts.ts measure() jack filter missing');
+  const jackKeep = new Function('b', `return (${filterLine[1].replace(/^b\s*=>\s*/, '')});`) as (b: Bit) => boolean;
+  assert.equal(rawOwn.bits.filter(jackKeep).filter(b => b.kind === 'button').length, 0, 'own connector kept a button bit after parts.ts measure() filter');
+  assert.ok(/const live = S\.p\.mode === 'box' \?/.test(partsSrc), 'parts.ts showBits must hide "Also opens" outside box mode');
+  release(from);
+  console.log('ok  next10: buried-part warning (charybdis warns, lily58 clean), whole-word mic rule, own connector drops button bits'); }
 console.log('all checks passed');
