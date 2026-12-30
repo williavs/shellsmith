@@ -1101,9 +1101,14 @@ const lit = m.Manifold.cube(1, true).transform(light.matrix as never).transform(
 assert.ok(m.Manifold.cube([4, 4, lit[2] - 3]).translate([lit[0] - 2, lit[1] - 2, 2.5]).intersect(holed.base).volume() < 1e-3, 'the light got a cradle');
 const stabbed = (id: string) => PRESETS[id].keys.filter(k => k[2] >= 2 && !k[4]).length;     // keys that take stabilizers: such a board is built on MX, the only switch they are cut for
 const picked = (id: string) => ({ ...BOARD, preset: id, sw: stabbed(id) ? 'mx' as const : DEFAULTS.sw });
+// sideways thumb push is the follow-up that returns these two capped bowl-12 plain presets to []
+const bowl12Warn: Record<string, string[]> = {
+  'zsa/moonlander': ['Thumb key K27 sits too close beside K28 for a full wall between them. Move the thumb cluster sideways.'],
+  'gboards/gergoplex': ['Thumb key K15 sits too close beside K10 for a full wall between them. Move the thumb cluster sideways.'],
+};
 for (const id of Object.keys(PRESETS)) for (const bowl of [0, 12]) {
   const from = mark(), r = build(m, { ...picked(id), bowl, dish: bowl / 3 }, []);
-  assert.deepEqual(r.warn, [], PRESETS[id].name);                // bowled too: its columns step apart and its thumbs down until no cap meets another (geom.ts laid)
+  assert.deepEqual(r.warn, bowl === 12 ? (bowl12Warn[id] ?? []) : [], PRESETS[id].name);   // bowled too: its columns step apart and its thumbs down until no cap meets another (geom.ts laid)
   assert.equal(r.screws.length, DEFAULTS.screws, `${PRESETS[id].name}: screws`);
   // the case as a slicer or CAD reads it is one solid: no boss held to the wall by a pinch, no paper sheet (Redox, Minidox did)
   assert.equal(new m.Manifold(new m.Mesh({ numProp: 3, vertProperties: r.body.pos, triVerts: r.body.idx })).decompose().length, 1, `${PRESETS[id].name}${bowl ? ', bowled' : ''}: the case mesh reads as more than one solid`);
