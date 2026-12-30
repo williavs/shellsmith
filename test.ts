@@ -3135,4 +3135,31 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(wants('Buzzer Beeper: PUIAudio_SMT_0825_S_4_R', edged.clone()).bare, undefined, 'speaker|buzzer is mixed: not bare');
   release(from);
   console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flag on DIP switches, trimmers, batteries and slide switches'); }
+// soft-port hood routes the bottom lip round hoodKeepOut instead of notching it into a flat tab or breaking a closed run
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const parts: Part[] = [
+    { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -0.9275, 73.9497, -6.4, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13.725, 82.1397, -14.4, 1] },
+    { id: 3, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 57.15, 105.2897, 9.1, 1] },
+  ];
+  const baseP: Params = { ...DEFAULTS, preset: 'lily58/rev1', finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const r0 = build(m, { ...baseP, screws: 0, cradle: 0, clips: 0 }, parts);
+  const lip0 = r0.base.trimByPlane([0, 0, 1], 0.1), lip0P = lip0.decompose();
+  assert.equal(lip0P.length, 1, `hood split unbroken organic lip into ${lip0P.length} pieces`);
+  assert.equal(lip0.slice(baseP.lip / 2).toPolygons().length, 2, `hood notched closed organic lip open (${lip0.slice(baseP.lip / 2).toPolygons().length} rings, want 2)`);
+  assert.equal(lip0.intersect(r0.solid).volume(), 0, 'organic lip overlaps body');
+  const r7 = build(m, { ...baseP, screws: 7, cradle: 0, clips: 0 }, parts);
+  const lip7 = r7.base.trimByPlane([0, 0, 1], 0.1), lip7P = lip7.decompose();
+  assert.equal(lip7P.length, 7, `hood notched organic lip into ${lip7P.length} runs (want 7)`);
+  for (const l of lip7P) assert.ok(l.volume() / (1.5 * (baseP.lip - 0.1)) >= 6, `short lip piece under hood: ${(l.volume() / (1.5 * (baseP.lip - 0.1))).toFixed(1)} mm`);
+  assert.equal(lip7.intersect(r7.solid).volume(), 0, 'organic 7-screw lip overlaps body');
+  const rFull = build(m, baseP, parts);
+  assert.deepEqual(rFull.warn, [], `organic raised-display warn: ${rFull.warn}`);
+  assert.equal(rFull.solid.decompose().length, 1, 'organic raised-display body split');
+  assert.equal(rFull.base.decompose().length, 1, 'organic raised-display base split');
+  assert.ok(rFull.base.intersect(rFull.solid).volume() < 1e-3, 'organic raised-display body/base overlap');
+  release(from);
+  console.log('ok  organic soft-port hood routes bottom lip round hoodKeepOut without notching or splitting runs'); }
 console.log('all checks passed');

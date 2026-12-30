@@ -2862,10 +2862,12 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     return prisms.length === 1 ? s : Manifold.union(prisms);
   };
   const hoodKeepOut = soft ? softPorts.filter(sp => !sp.hood.isEmpty()).map(sp => sp.hood.project().offset(p.fit + 0.6, 'Round', 2, 16)) : [];
+  const hoodKeepOutU = hoodKeepOut.length ? CrossSection.union(hoodKeepOut) : undefined;
   const needLowClip = soft && (softLowClip || hoodKeepOut.length > 0);
   const open = (s: Manifold) => ports.length + fixings.length + (soft ? grownW.length + 1 : 0) ? s.subtract(Manifold.union([...ports.map(W), ...fixings.map(f => f.room), ...(soft ? [...grownW, body.trimByPlane([0, 0, -1], -p.lip - 0.5)] : [])])) : s;   // the openings run through the lip, and it stands clear of every screw boss still in body (including any rejected on the last pass)
-  // the lip, less the openings; a run of it under 6 mm long (between two sockets, or a socket and a screw) is a shard, not a lip
-  if (p.lip) bottom = bottom.add(Manifold.union([none, ...open(mouth.subtract(mouth.offset(-1.5)).extrude(p.lip)).decompose().filter(l => l.volume() > 6 * 1.5 * p.lip)]));
+  // the lip, less the openings; route around soft-port hoods before open() so they don't notch the lip into shards; a run under 6 mm long is a shard, not a lip
+  const lipMouth = hoodKeepOutU ? mouth.subtract(hoodKeepOutU) : mouth;
+  if (p.lip) bottom = bottom.add(Manifold.union([none, ...open(lipMouth.subtract(lipMouth.offset(-1.5)).extrude(p.lip)).decompose().filter(l => l.volume() > 6 * 1.5 * p.lip)]));
   const noseTabs = softSlots.length && soft ? (() => {
     const innerCol = tall(innerW);
     const keptTabs: Manifold[] = [];
@@ -2955,7 +2957,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   // the openings through it and the wall tabs are never theirs to cut
   // in a convex bowl the outer skin dips below the deck/parts, so seats also clear overBot (everything above the skin's underside) or the case jams lifting straight off
   const noseKeepOut = soft && !noseTabs.isEmpty() ? [noseTabs.project().offset(0.4, 'Round').extrude(BIG).translate([0, 0, -1])] : [];
-  const room = tall(hoodKeepOut.length ? mouth.offset(-0.6).subtract(CrossSection.union(hoodKeepOut)) : mouth.offset(-0.6));
+  const room = tall(hoodKeepOutU ? mouth.offset(-0.6).subtract(hoodKeepOutU) : mouth.offset(-0.6));
   const seatEnvs = soft && p.cradle ? parts.map((q, i) => {
     if (q.loose || button(q)) return null;
     const T = mul(plate, q.matrix), b = q.hull!.boundingBox();
