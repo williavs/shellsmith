@@ -1333,15 +1333,24 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const gapsW = innerW.offset(p.wall, 'Round').subtract(roofW), deckW = CrossSection.union([...gapsW.decompose().filter(c => c.area() > 1e-3).map(c => c.offset(-0.8).offset(0.8)), gapsW.intersect(ears)]);
     // a slit or pinhole THROUGH the plate (between tiles that stop just short of each other) is an interior hole of roof + deck, never
     // a bay on the perimeter. Filling holes closes every pinhole (including zero-width slits) in outerW so outerW.offset(-p.wall) cannot
-    // grow a pillar in the cavity; holes over 0.02 mm² are bridged with skin, and roofM excludes them from deck and ring's wall collar
+    // grow a pillar in the cavity; every non-empty interior hole is bridged with skin (no area cutoff), and roofM excludes it from deck's top cut
     const baseW = roofW.add(deckW.offset(0.02));
     outerW = filled(baseW); footW = outerW; holesW = outerW.subtract(baseW);   // 0.02 over the roof: a deck that only touches it can come out as its own island
-    mends = holesW.decompose().filter(c => c.area() > 0.02).map(mendHole);
+    mends = holesW.isEmpty() ? [] : holesW.decompose().map(mendHole);
     roofM = holesW.isEmpty() ? roofW : roofW.add(holesW.offset(0.05));
     innerW = innerW.intersect(outerW.offset(-p.wall, 'Round'));
     if (outerW.decompose().length > 1) warn.push('Something is off on its own island: move it against the case.');
     const low = Math.min(...deckW.toPolygons().flat().map(([x, y]) => (at - TOP - n[0] * x - n[1] * y) / n[2]));
     level = Math.max(p.rim, (p.lip + 1.5 - low) * n[2]);
+    // carry the wall down under any mended hole outside innerW so dropped < 1.6 mm deck tails inside outerW keep full p.wall and leave no trapped wall pockets
+    if (!holesW.isEmpty()) {
+      const holeWall = holesW.offset(0.05).subtract(innerW);
+      if (!holeWall.isEmpty()) mends.push(Manifold.union([
+        ...mends.map(s => Manifold.hull([s, s.translate([0, 0, -BIG])]).intersect(tall(holeWall))),
+        ...(level > 0 ? [under(holeWall.intersect(deckW.offset(p.wall + 0.2, 'Round')), level)] : []),
+        ...(p.rim > 0 ? [under(holeWall, p.rim)] : []),
+      ]));
+    }
     // into the wall beside it by 0.4 (the wall stands that high there anyway): a deck cut off at the wall's face only touches it, and whether
     // a touch joins is the arithmetic's luck (a light's pod behind the keys came off when an ear 15 mm away moved the numbers)
     const deck = under(outerW, level).subtract(under(innerW, level - TOP)).subtract(tall(roofM.subtract(deckW.offset(0.4, 'Round'))));
@@ -1362,7 +1371,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     // so moving inward along that segment by any d in [0, tuck] (or roll) is guaranteed simple (non-crossing) and at least `wall` outside innerW.
     const roofFilled = filled(roofW);
     holesW = roofFilled.subtract(roofW);
-    mends = holesW.decompose().filter(c => c.area() > 0.02).map(mendHole);
+    mends = holesW.isEmpty() ? [] : holesW.decompose().map(mendHole);
     roofM = holesW.isEmpty() ? roofW : roofW.add(holesW.offset(0.05));
     outerW = facet ? filled(innerW.offset(softReach, 'Miter', 2)).simplify(0.3) : filled(innerW.offset(innerReach, 'Round', 2, 32)).simplify(0.04);
     // poly with parts: keep straight sides >= 8.5 mm by merging short miter-clip/part-made edges into sharp corners (never shrinks into innerW)
@@ -1979,7 +1988,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     // if thinning < 0.25 mm edges drops a reflex corner and pushes cleanPocket outside roofM, re-thin preserving reflex corners so wedge never punches a deck slit outside underTop
     let cleanPolys = thinPocket(false);
     let cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
-    if (cleanPocket.subtract(roofM).area() > 1e-4) {
+    if (!cleanPocket.subtract(roofM).isEmpty()) {
       cleanPolys = thinPocket(true);
       cleanPocket = cleanPolys.length ? new CrossSection(cleanPolys, 'Positive') : pocket!;
     }

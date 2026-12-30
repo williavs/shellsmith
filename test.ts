@@ -3932,4 +3932,60 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(area < 1e-4, `lily58/rev1 organic soft=8 tent=14 standing pocket-corner fins ${area.toFixed(4)} mm2 (${standing.volume().toFixed(4)} mm3) != 0`);
   release(from);
   console.log(`ok  styled pocket reflex corners leave 0 standing area (${area.toFixed(4)} mm2)`); }
+// plain cases mend every through-plate pinhole in holesW (including sub-0.02 mm² pinholes like redox/rev1/base) so the cavity seals
+{ const from = mark(), p = settle({ ...DEFAULTS, ...presetBase('redox/rev1/base'), preset: 'redox/rev1/base', soft: 0 }), sw = SWITCHES[p.sw], r = build(m, p, []);
+  const W = (s: typeof r.solid) => s.transform(r.plate as never);
+  const plugs = W(m.Manifold.union(r.keys.map(k =>
+    m.Manifold.cube([sw.hole + 0.06, sw.hole + 0.06, p.plate + 0.35], true).translate([0, 0, (-p.plate + 0.05) / 2]).transform(k.m as never),
+  )));
+  const polys = (r.solid.project().toPolygons() as [number, number][][]).filter(q => q.reduce((s, a, i) => s + a[0] * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * a[1], 0) > 0);
+  const fl = new m.CrossSection(polys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+  const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+  const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 12, bb.max[1] - bb.min[1] + 12, bb.max[2] - bb.min[2] + 12]).translate([bb.min[0] - 6, bb.min[1] - 6, bb.min[2] - 6]);
+  const cavs = env.subtract(S).decompose().filter(c => c.volume() > 50 && c.boundingBox().min[0] > bb.min[0] - 4);
+  assert.ok(cavs.length >= 1 && cavs[0].volume() > 1000, `redox/rev1/base plain default cavity must be sealed (got ${cavs.length} cavity pieces)`);
+  const cavVol = cavs[0].volume();
+  release(from);
+  console.log(`ok  plain through-plate pinholes mended: redox/rev1/base sealed (${cavVol.toFixed(0)} mm3 cavity)`); }
+// styled cleanPocket preserves reflex corners on any leak outside roofM (no 1e-4 area cutoff): hillside/46/0_1 organic & classic seal
+{ const from = mark();
+  for (const finish of ['organic', 'classic'] as const) {
+    const p = settle({ ...DEFAULTS, ...presetBase('hillside/46/0_1'), preset: 'hillside/46/0_1', finish, soft: 8 }), sw = SWITCHES[p.sw], r = build(m, p, []);
+    const W = (s: typeof r.solid) => s.transform(r.plate as never);
+    const plugs = W(m.Manifold.union(r.keys.map(k =>
+      m.Manifold.cube([sw.hole + 0.06, sw.hole + 0.06, p.plate + 0.35], true).translate([0, 0, (-p.plate + 0.05) / 2]).transform(k.m as never),
+    )));
+    const polys = (r.solid.project().toPolygons() as [number, number][][]).filter(q => q.reduce((s, a, i) => s + a[0] * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * a[1], 0) > 0);
+    const fl = new m.CrossSection(polys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+    const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+    const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 12, bb.max[1] - bb.min[1] + 12, bb.max[2] - bb.min[2] + 12]).translate([bb.min[0] - 6, bb.min[1] - 6, bb.min[2] - 6]);
+    const cavs = env.subtract(S).decompose().filter(c => c.volume() > 50 && c.boundingBox().min[0] > bb.min[0] - 4);
+    assert.ok(cavs.length >= 1 && cavs[0].volume() > 1000, `hillside/46/0_1 ${finish} soft=8 cavity must be sealed (got ${cavs.length} cavity pieces)`);
+  }
+  release(from);
+  console.log('ok  styled cleanPocket preserves reflex corners on sub-1e-4 roofM leaks (hillside/46/0_1 organic & classic sealed)'); }
+// plain cases carry the vertical wall down under mended holesW outside innerW: no thin z=5.55 outer wall on ergodox/kyria and no trapped wall pockets on draculad/ferris
+{ const from = mark(), s2 = Math.SQRT1_2;
+  const dirs: [number, number, number][] = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[s2,s2,0],[s2,-s2,0],[-s2,s2,0],[-s2,-s2,0]];
+  for (const preset of ['draculad', 'ferris/sweep', 'ergodox_ez/base', 'splitkb/kyria/rev3']) {
+    const p = settle({ ...DEFAULTS, ...presetBase(preset), preset, soft: 0 }), sw = SWITCHES[p.sw], r = build(m, p, []);
+    const W = (s: typeof r.solid) => s.transform(r.plate as never);
+    const plugs = W(m.Manifold.union(r.keys.flatMap(k => [
+      m.Manifold.cube([sw.hole + 0.06, sw.hole + 0.06, p.plate + 0.35], true).translate([0, 0, (-p.plate + 0.05) / 2]).transform(k.m as never),
+      ...stabsOf(k, p.sw).map(x => m.Manifold.cube([6.75 + 0.06, 12.3 + 0.06, p.plate + 0.35], true).translate([x, -0.62, (-p.plate + 0.05) / 2]).transform(k.m as never)),
+    ])));
+    const polys = (r.solid.project().toPolygons() as [number, number][][]).filter(q => q.reduce((s, a, i) => s + a[0] * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * a[1], 0) > 0);
+    const fl = new m.CrossSection(polys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+    const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+    const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 12, bb.max[1] - bb.min[1] + 12, bb.max[2] - bb.min[2] + 12]).translate([bb.min[0] - 6, bb.min[1] - 6, bb.min[2] - 6]);
+    const air = env.subtract(S), inner = air.decompose().filter(c => c.volume() > 1e-4 && c.boundingBox().min[0] > bb.min[0] - 4);
+    assert.equal(inner.length, 1, `${preset} plain default has ${inner.length - 1} enclosed wall void(s)`);
+    const cav = inner[0], outV = air.subtract(cav), plateUnder = r.plate[14] - p.plate;
+    const cavWall = cav.trimByPlane([0, 0, 1], 5.6).trimByPlane([0, 0, -1], -(plateUnder - 0.1));
+    const hitAt = (d: number) => dirs.some(([dx, dy, dz]) => cavWall.translate([dx * d, dy * d, dz * d]).intersect(outV).volume() > 0.001);
+    const minNeed = preset === 'ergodox_ez/base' ? p.wall - 0.1 : 1.6;
+    assert.ok(!hitAt(minNeed), `${preset} plain default vertical outer wall below plate < ${minNeed.toFixed(2)} mm`);
+  }
+  release(from);
+  console.log('ok  plain wall under holesW: 0 enclosed wall voids and full p.wall on draculad/ferris/ergodox/kyria'); }
 console.log('all checks passed');
