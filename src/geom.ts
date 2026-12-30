@@ -1483,12 +1483,13 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const rollInP = outerW.offset(-roll, 'Round', 2, 16).toPolygons() as [number, number][][];
     const rollMidP = outerW.offset(-roll * 0.5, 'Round', 2, 16).toPolygons() as [number, number][][];
     const pocketP = pocket!.offset(-0.2, 'Round', 2, 16).toPolygons() as [number, number][][];
+    const BUMP_CELL = 2; // halves the 4 mm cell so max-of-Gaussians bumps stay smooth along edges and flat tops
     const cellNeed = new Map<string, [number, number, number]>();
     const addSample = (x: number, y: number, zTop: number) => {
       if (!within(outerP, x, y) || within(pocketP, x, y)) return;
       const rollPad = within(rollInP, x, y) ? 0 : (within(rollMidP, x, y) ? roll * 0.45 : roll);
       const needZ = zTop + roofNeed + rollPad;
-      const k = `${Math.round(x / 4)},${Math.round(y / 4)}`;
+      const k = `${Math.round(x / BUMP_CELL)},${Math.round(y / BUMP_CELL)}`;
       const prev = cellNeed.get(k);
       if (!prev || needZ > prev[2]) cellNeed.set(k, [x, y, needZ]);
     };
@@ -1498,22 +1499,21 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
       if (bb.max[2] + roofNeed + roll + 0.5 < minT) return;
       const sm = s.getMesh(), vp = sm.vertProperties, np = sm.numProp;
       for (let i = 0; i < vp.length; i += np) addSample(vp[i], vp[i + 1], vp[i + 2]);
-      // also sample face centers for long port tunnels whose vertices are only at ends
+      // also sample across large triangles (flat tops and long port tunnels whose vertices sit only at corners/ends)
       const tv = sm.triVerts;
       for (let t = 0; t < tv.length; t += 3) {
         const a = tv[t] * np, b = tv[t + 1] * np, c = tv[t + 2] * np;
         const ax = vp[a], ay = vp[a + 1], az = vp[a + 2], bx = vp[b], by = vp[b + 1], bz = vp[b + 2], cx = vp[c], cy = vp[c + 1], cz = vp[c + 2];
         const l = Math.max(Math.hypot(bx - ax, by - ay), Math.hypot(cx - bx, cy - by), Math.hypot(ax - cx, ay - cy));
-        if (l > 6) {
-          const steps = Math.min(12, Math.ceil(l / 4));
-          for (let k = 1; k < steps; k++) {
-            const f = k / steps;
-            addSample(ax + (bx - ax) * f, ay + (by - ay) * f, az + (bz - az) * f);
-            addSample(bx + (cx - bx) * f, by + (cy - by) * f, bz + (cz - bz) * f);
-            addSample(cx + (ax - cx) * f, cy + (ay - cy) * f, cz + (az - cz) * f);
+        if (l > BUMP_CELL * 2) {
+          const steps = Math.min(24, Math.ceil(l / BUMP_CELL));
+          for (let ku = 0; ku <= steps; ku++) for (let kv = 0; ku + kv <= steps; kv++) {
+            const u = ku / steps, v = kv / steps, w = 1 - u - v;
+            addSample(ax * w + bx * u + cx * v, ay * w + by * u + cy * v, az * w + bz * u + cz * v);
           }
+        } else {
+          addSample((ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3);
         }
-        addSample((ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3);
       }
     };
     for (let i = 0; i < parts.length; i++) {

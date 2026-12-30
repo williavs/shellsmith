@@ -3267,4 +3267,76 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// soft pBumps use 2 mm cells and sample triangle interiors, eliminating flat-top display rim cusps, roof sag and slope ripple
+{ const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const parts: Part[] = [
+    { id: 1, name: '5302 KB2040', port: -3, points: new Float32Array([...cubeP(-8.9, 8.9, -15.5, 17.1, -2.4, 2.4), ...cubeP(-4.47, 4.47, -17.1, -15.5, -0.88, 2.38)]), matrix: [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, -0.9275, 73.9497, -6.4, 1] },
+    { id: 2, name: '3692 TRS Jack', port: -2, mount: [6.3, 4], points: new Float32Array([...ringP(4.6, -13.85), ...ringP(4.6, 9.85), ...ringP(3.15, 9.85), ...ringP(3.15, 13.85)]), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13.725, 82.1397, -14.4, 1] },
+    { id: 3, name: 'OLED', port: -1, points: new Float32Array(cubeP(-13.5, 13.5, -14, 14, -1.9, 1.9)), glass: new Float32Array([-12, -8, 12, -8, 12, 8, -12, -8, 12, 8, -12, 8]), matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 57.15, 105.2897, 9.1, 1] },
+  ];
+  const rayTopZ = (pos: Float32Array, idx: Uint32Array, x: number, y: number) => {
+    let best = -Infinity;
+    for (let t = 0; t < idx.length; t += 3) {
+      const ia = idx[t] * 3, ib = idx[t + 1] * 3, ic = idx[t + 2] * 3;
+      const ax = pos[ia], ay = pos[ia + 1], az = pos[ia + 2], bx = pos[ib], by = pos[ib + 1], bz = pos[ib + 2], cx = pos[ic], cy = pos[ic + 1], cz = pos[ic + 2];
+      if (x < Math.min(ax, bx, cx) - 1e-6 || x > Math.max(ax, bx, cx) + 1e-6 || y < Math.min(ay, by, cy) - 1e-6 || y > Math.max(ay, by, cy) + 1e-6) continue;
+      const d00 = bx - ax, d01 = cx - ax, d10 = by - ay, d11 = cy - ay, det = d00 * d11 - d01 * d10;
+      if (Math.abs(det) < 1e-12) continue;
+      const u = ((x - ax) * d11 - d01 * (y - ay)) / det, v = (d00 * (y - ay) - (x - ax) * d10) / det;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) {
+        const z = az + u * (bz - az) + v * (cz - az), e1z = bz - az, e2z = cz - az;
+        const nx = d10 * e2z - e1z * d11, ny = e1z * d01 - d00 * e2z, nl = Math.hypot(nx, ny, det);
+        if (nl > 1e-12 && det / nl > 0.3 && z > best) best = z;
+      }
+    }
+    return best > -Infinity ? best : null;
+  };
+  const p: Params = { ...DEFAULTS, preset: 'lily58/rev1', finish: 'organic', soft: 8, thumbX: 0, thumbY: 0, thumbRot: 0 };
+  const r = build(m, p, parts), roofNeed = Math.max(1.6, Math.min(p.wall, p.plate));
+  const oledW = hullOf(m, parts[2]).transform(parts[2].matrix as never).transform(r.plate as never);
+  const obb = oledW.boundingBox(), om = oledW.getMesh();
+  let minClr = Infinity, maxClr = -Infinity;
+  for (let x = obb.min[0] + 0.5; x <= obb.max[0] - 0.5; x += 1) for (let y = obb.min[1] + 0.5; y <= obb.max[1] - 0.5; y += 1) {
+    const oz = rayTopZ(om.vertProperties, om.triVerts, x, y);
+    if (oz === null) continue;
+    const bz = rayTopZ(r.body.pos, r.body.idx, x, y);
+    if (bz === null || bz <= oz) continue;
+    const c = bz - oz;
+    if (c < minClr) minClr = c;
+    if (c > maxClr) maxClr = c;
+  }
+  const slopeYs: number[] = [];
+  for (let y = obb.min[1] + 4; y <= obb.max[1] - 4; y += 0.5) { const z = rayTopZ(r.body.pos, r.body.idx, obb.max[0] + 9, y); if (z !== null) slopeYs.push(z); }
+  const peaks: number[] = [], troughs: number[] = [];
+  for (let i = 1; i < slopeYs.length - 1; i++) {
+    if (slopeYs[i] > slopeYs[i - 1] && slopeYs[i] >= slopeYs[i + 1]) peaks.push(slopeYs[i]);
+    if (slopeYs[i] < slopeYs[i - 1] && slopeYs[i] <= slopeYs[i + 1]) troughs.push(slopeYs[i]);
+  }
+  const ripple = peaks.length && troughs.length ? Math.max(...peaks) - Math.min(...troughs) : 0;
+  const { pos: vp, idx: tv } = r.body, nt = tv.length / 3, fnx = new Float64Array(nt), fny = new Float64Array(nt), fnz = new Float64Array(nt);
+  const edges = new Map<string, number[]>();
+  for (let t = 0; t < nt; t++) {
+    const ia = tv[3 * t], ib = tv[3 * t + 1], ic = tv[3 * t + 2], a = ia * 3, b = ib * 3, c = ic * 3;
+    const ux = vp[b] - vp[a], uy = vp[b + 1] - vp[a + 1], uz = vp[b + 2] - vp[a + 2], vx = vp[c] - vp[a], vy = vp[c + 1] - vp[a + 1], vz = vp[c + 2] - vp[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
+    if (l > 0) { fnx[t] = nx / l; fny[t] = ny / l; fnz[t] = nz / l; }
+    for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]]) { const k = u < v ? `${u}_${v}` : `${v}_${u}`, arr = edges.get(k); if (arr) arr.push(t); else edges.set(k, [t]); }
+  }
+  let maxRimDih = 0;
+  for (const [k, ts] of edges) {
+    if (ts.length !== 2) continue;
+    const [t1, t2] = ts;
+    if (!(fnz[t1] > 0.5 && fnz[t2] > 0.5)) continue;
+    const [u, v] = k.split('_').map(Number), mx = (vp[u * 3] + vp[v * 3]) / 2, my = (vp[u * 3 + 1] + vp[v * 3 + 1]) / 2, mz = (vp[u * 3 + 2] + vp[v * 3 + 2]) / 2;
+    if (mx < obb.min[0] - 2 || mx > obb.max[0] + 2 || my < obb.min[1] + 2 || my > obb.max[1] - 2 || mz < obb.min[2] + 2) continue;
+    const deg = Math.acos(Math.max(-1, Math.min(1, fnx[t1] * fnx[t2] + fny[t1] * fny[t2] + fnz[t1] * fnz[t2]))) * 180 / Math.PI;
+    if (deg > maxRimDih) maxRimDih = deg;
+  }
+  const dip = maxClr - minClr;
+  assert.ok(minClr >= roofNeed && dip < 0.25 && maxRimDih < 15 && ripple < 0.03,
+    `lily58 organic +12 display rim cusp/ripple: minClr=${minClr.toFixed(2)} (need>=${roofNeed}), dip=${dip.toFixed(2)} mm (<0.25), rimDih=${maxRimDih.toFixed(1)} deg (<15), ripple=${ripple.toFixed(3)} mm (<0.03)`);
+  release(from);
+  console.log('ok  organic 2 mm pBumps + interior triangle sampling eliminate raised-display rim cusp, roof sag and slope ripple'); }
 console.log('all checks passed');
