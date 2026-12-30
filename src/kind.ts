@@ -29,7 +29,7 @@ const WANTS: [RegExp, Spot][] = [
   [/^(?:lily|neo|nina)-|^sam_ap\d/i, { bare: true }],                                                             // bare u-blox SMD RF / GNSS modules
   [/^sw_wurth_(?!ws-(?:totv|pb|mitv|sl|tat[uv]|rotu|tasv_430152(?:07|08|09|13)))/i, { bare: true }],              // bare Würth switches whose 8c56745 sockets are body/leads only (actuators on +z or internal DIPs); actuator-opening families stay non-bare
   [/^ds04-254|^tact switch smd (?:4\.|6x6mm$)|^tact_switch_12mm$|^silde_switch_smd$|^sw_(?:06_smd|kailh_|mx6c-|ssss)|^navigation_smd_|^cmi-1275c|^microswitch-/i, { bare: true }],  // bare DIP / top-actuated / non-actuator-socket switches; switches whose only actuator opening was a wall socket stay non-bare
-  [/^t1_34$/i, { port: -2, bare: true }],                                                                         // 5 mm THT LED (FreeCAD T1_34): spherical lens sits on end A (+x)
+  [/^t1_34$/i, { port: -2, bare: true, snug: true }],                                                            // 5 mm THT LED (FreeCAD T1_34): spherical lens sits on end A (+x); nothing plugs into this from outside: no grip pocket, the hole is the nose plus CLEAR
   [/^led_pth_|^cbi_led_|^led-5mm$|^rgb-led-5mm$|light_pipe/i, { bare: true }],                                    // bare THT LEDs and light pipes
   [/^(?:atmega328_optiboot|attiny85$|dip-|smdip-|to-220|to-263|mosfet-|q5-dd_)/i, { bare: true }],                // bare ICs, transistors and semiconductor packages
   [/^(?:mlx90614|2831 photo transistor|component_ir$|dht22 \/ am2302|pmw3360$)/i, { bare: true }],               // bare IR, photo, humidity and optical sensors

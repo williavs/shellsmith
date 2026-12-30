@@ -3222,8 +3222,8 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   const ledGeo = mergeGeometries([new THREE.BoxGeometry(25, 1.5, 0.8).translate(-12.5, 0, 0), new THREE.BoxGeometry(1, 5.9, 5.9).translate(0.5, 0, 0), new THREE.CylinderGeometry(2.5, 2.5, 7.6, 24).rotateZ(Math.PI / 2).translate(4.8, 0, 0)]);
   ledGeo.center().computeBoundingBox();
   const wLed = wants('T1_34', ledGeo);
-  assert.deepEqual(wLed, { port: -2, bare: true }, 'T1_34 must open end A (-2) for its 5 mm lens');
-  assert.equal(openings(m, [{ id: 1, name: 'T1_34', points: ledGeo.attributes.position.array as Float32Array, port: wLed.port!, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5.0, 1] }], DEFAULTS).ports.length, 1);
+  assert.deepEqual(wLed, { port: -2, bare: true, snug: true }, 'T1_34 must open end A (-2) snugly for its 5 mm lens');
+  assert.equal(openings(m, [{ id: 1, name: 'T1_34', points: ledGeo.attributes.position.array as Float32Array, port: wLed.port!, snug: wLed.snug, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5.0, 1] }], DEFAULTS).ports.length, 1);
   release(from);
   console.log('ok  actuator openings for ROT_EC11*, SW_Wurth_WS-ENTV_* and T1_34'); }
 // soft-port hood routes the bottom lip round hoodKeepOut instead of notching it into a flat tab or breaking a closed run
@@ -3358,4 +3358,55 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// snug wall opening (T1_34 5 mm LED): set-back box, lens-in-wall box and styled keyboard all cut a 5.4 mm round hole with flange stop
+{ const from = mark();
+  const ledGeo = mergeGeometries([
+    new THREE.BoxGeometry(25, 1.5, 0.8).translate(-12.5, 0, 0),
+    new THREE.CylinderGeometry(2.95, 2.95, 1.0, 48).rotateZ(Math.PI / 2).translate(0.5, 0, 0),
+    new THREE.BoxGeometry(1.0, 6.45, 5.0).translate(0.5, 0, 0),
+    new THREE.CylinderGeometry(2.5, 2.5, 7.6, 48).rotateZ(Math.PI / 2).translate(4.8, 0, 0),
+  ])!;
+  ledGeo.center().computeBoundingBox();
+  const wLed = wants('T1_34', ledGeo);
+  assert.equal(wLed.snug, true, 'T1_34 must carry snug: true');
+  const gb = ledGeo.boundingBox!, sz = gb.getSize(new THREE.Vector3()), pts = ledGeo.attributes.position.array as Float32Array;
+  const ptsArr = Array.from({ length: pts.length / 3 }, (_, i) => [pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]] as [number, number, number]);
+  const xEnd = gb.max.x;
+  const lensLocal = m.Manifold.cylinder(7.6, 2.5, 2.5, 48).rotate([0, 90, 0]).translate([xEnd - 7.6, 0, 0]);
+  const flangeLocal = m.Manifold.hull(ptsArr.filter(v => v[0] >= xEnd - 8.65 && v[0] <= xEnd - 7.55));
+  const mkMat = (x: number, y: number, z: number) => [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  const mul4 = (A: number[], B: number[]) => { const C = new Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) C[c * 4 + r] += A[k * 4 + r] * B[c * 4 + k]; return C; };
+  const polyArea = (pg: [number, number][]) => pg.reduce((s, a, i) => s + a[0] * pg[(i + 1) % pg.length][1] - pg[(i + 1) % pg.length][0] * a[1], 0) / 2;
+  const kbP: Params = { ...DEFAULTS, cols: 3, rows: 2, thumbs: 0, tent: 0, splay: 0, soft: 4, finish: 'classic', clips: 0, screws: 4 };
+  const kbBare = build(m, kbP, []).solid.boundingBox(), kbMat = mkMat((kbBare.min[0] + kbBare.max[0]) / 2, kbBare.max[1] - 0.5 - sz.x / 2, -10 - gb.max.z);
+  const boxMat = mkMat(0, -sz.x / 2, 2 - gb.min.z);
+  const cases: [string, () => { solid: ReturnType<typeof m.Manifold.cube>; base: ReturnType<typeof m.Manifold.cube>; warn: string[]; mat: number[]; wall: number }][] = [
+    ['set-back box', () => { const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', screws: 4 }, [{ id: 1, name: 'T1_34', points: pts, port: wLed.port!, snug: wLed.snug, matrix: boxMat }]); return { solid: r.solid, base: r.base, warn: r.warn, mat: boxMat, wall: DEFAULTS.wall }; }],
+    ['lens-in-wall box', () => { const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', screws: 0 }, [{ id: 1, name: 'T1_34', points: pts, port: wLed.port!, snug: wLed.snug, matrix: boxMat }]); return { solid: r.solid, base: r.base, warn: r.warn, mat: boxMat, wall: DEFAULTS.wall }; }],
+    ['styled keyboard (soft=4 classic)', () => { const r = build(m, kbP, [{ id: 1, name: 'T1_34', points: pts, port: wLed.port!, snug: wLed.snug, matrix: kbMat }]); return { solid: r.solid, base: r.base, warn: r.warn, mat: mul4(r.plate, kbMat), wall: kbP.wall }; }],
+  ];
+  for (const [label, runCase] of cases) {
+    const { solid, base, warn, mat, wall } = runCase(), full = solid.add(base), yMid = solid.boundingBox().max[1] - wall / 2;
+    const holes = (full.rotate([90, 0, 0]).slice(yMid).toPolygons() as [number, number][][]).filter(pg => polyArea(pg) < 0);
+    assert.ok(holes.length >= 1, `${label}: no closed hole at wall mid y=${yMid.toFixed(2)}`);
+    const hpg = holes.sort((a, b) => Math.abs(polyArea(b)) - Math.abs(polyArea(a)))[0];
+    const holeCS = new m.CrossSection([[...hpg].reverse()], 'Positive'), hb = holeCS.bounds();
+    const hw = hb.max[0] - hb.min[0], hh = hb.max[1] - hb.min[1];
+    assert.ok(Math.abs(hw - 5.4) <= 0.02 && Math.abs(hh - 5.4) <= 0.02, `${label}: hole ${hw.toFixed(3)} x ${hh.toFixed(3)} mm != 5.40 +- 0.02`);
+    const flangeProj = flangeLocal.transform(mat as never).rotate([90, 0, 0]).project(), lensWorld = lensLocal.transform(mat as never), lpb = lensWorld.rotate([90, 0, 0]).project().bounds();
+    const cx = (lpb.min[0] + lpb.max[0]) / 2, cy = (lpb.min[1] + lpb.max[1]) / 2;
+    const rayR = (cs: ReturnType<typeof m.CrossSection.square>, ang: number) => {
+      let lo = 0, hi = 10;
+      for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; if (!cs.intersect(m.CrossSection.square([0.005, 0.005], true).translate([cx + mid * Math.cos(ang), cy + mid * Math.sin(ang)])).isEmpty()) lo = mid; else hi = mid; }
+      return lo;
+    };
+    let minOverlap = Infinity;
+    for (let k = 0; k < 72; k++) { const ang = k * 2 * Math.PI / 72; minOverlap = Math.min(minOverlap, rayR(flangeProj, ang) - rayR(holeCS, ang)); }
+    assert.ok(minOverlap > 0 && holeCS.subtract(flangeProj).area() < 1e-3, `${label}: flange does not overlap wall inside all round (minOverlap=${minOverlap.toFixed(3)} mm)`);
+    assert.ok(lensWorld.intersect(full).volume() < 1e-4, `${label}: plastic in lens (${lensWorld.intersect(full).volume().toFixed(4)} mm3)`);
+    assert.equal(solid.decompose().filter(c => c.volume() > 1e-2).length, 1, `${label}: body is not 1 piece`);
+    assert.deepEqual(warn, [], `${label}: unexpected warnings ${JSON.stringify(warn)}`);
+  }
+  release(from);
+  console.log('ok  snug wall opening (T1_34) gives 5.4 mm hole with flange stop in set-back box, lens-in-wall box and styled keyboard'); }
 console.log('all checks passed');

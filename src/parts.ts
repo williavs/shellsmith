@@ -125,7 +125,7 @@ export function setHeaders(q: Placed, on: boolean) {
   draw();
 }
 
-function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind, headers = false, off = 0, bare = false }: Spot = {}) {
+function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind, headers = false, off = 0, bare = false, snug = false }: Spot = {}) {
   const full = mesh.geometry, solids = full.userData.solids as Solid[] | undefined;
   full.computeBoundingBox();
   const hdr = !loose && stem === undefined && solids?.length ? headersOf(full, solids) : [];
@@ -138,7 +138,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind, side, mount: src ? MOUNTS[src] : undefined });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK), bare), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top, bare,
+  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK), bare), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top, bare, snug,
     drop: () => { select(); plate.remove(mesh); if (mesh.geometry !== full) mesh.geometry.dispose(); full.dispose(); forget(q.id); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys

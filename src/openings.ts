@@ -112,12 +112,15 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     }
     return Manifold.hull(pts);
   };
+  // nothing plugs into a snug part from outside: no grip pocket, the hole is the nose plus CLEAR
+  const snug = (q: Part) => !!q.snug && [-2, -3].includes(q.port ?? 0) && !threaded(q);
   // what the case is carved out for. A panel-mount part (a jack with a nut) is carved only as far as its shoulder: past that the wall gets
-  // a hole the size of its thread, not of the whole part, so there is wall for the nut to clamp
+  // a hole the size of its thread, not of the whole part, so there is wall for the nut to clamp. A snug part stops at the wall's inside
+  // so its hull does not widen the opening through the wall
   // grown piece by piece: minkowski of a union is the union of each piece's, and manifold takes ~0.8 s over a knob's non-convex
   // body + stem where it takes ~5 ms over each convex piece
   const grow = (q: Part, h: Manifold) => q.stem === undefined && !q.pieces?.length ? h.minkowskiSum(Manifold.cube(2 * CLEAR, true)) : Manifold.union(piecesOf(m, q).map(c => c.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true))));
-  const grown = hulls.map((h, i) => threaded(parts[i]) && back(parts[i], parts[i].mount![1]) || grow(parts[i], h));
+  const grown = hulls.map((h, i) => (threaded(parts[i]) && back(parts[i], parts[i].mount![1])) || (snug(parts[i]) && back(parts[i], wall + 2 * CLEAR)) || grow(parts[i], h));
   const upH = soft ? BIG : 60;
   const port = (q: Part) => {
     if (q.port! > 0) return Manifold.cylinder(upH, q.port! / 2, q.port! / 2, 48);
@@ -202,6 +205,7 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     // as a plug's grip: a USB-C plug's is 12.35 x 6.5 at most (USB-C spec), 1.7 and 1.6 round its 8.94 x 3.26 socket, so 2.2 with air, square
     // cornered as the grip is. A socket at the wall has its face outside it already: the pocket starts past the case and changes nothing
     const tip = nose(q).rotate(up), face = tip.project(), tb = tip.boundingBox(), z = tb.max[2];
+    if (q.snug) return face.offset(CLEAR / 2, 'Round').extrude(60).rotate(up.map(v => -v) as V3);
     if (!soft) return face.offset(1.5).extrude(60).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
     // soft: ensure a real USB-C (12.4 x 6.5) or TRS (10 round) plug passes cleanly from socket face out through the flared wall and roll
     const from = Math.min(0, tb.min[2]), fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1];
