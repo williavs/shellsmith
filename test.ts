@@ -3358,4 +3358,50 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.ok(polyOverhang < 1.8, `crkbd/rev1 poly z=0.5 foot overhang ${polyOverhang.toFixed(2)} mm >= 1.8 mm (pre-B 1.57 mm)`);
   release(from);
   console.log('ok  organic uniform flare span eliminates 63 deg vertical thumb-corner folds'); }
+// Würth WS-ROTU coded rotary switches: 4284 flips dial-up (UPSIDE) into a top window (-1), 4294 opens side B (-8)
+{ const from = mark();
+  const make4284 = () => {
+    const g = mergeGeometries([
+      new THREE.BoxGeometry(3.2, 3.0, 1.3).translate(0, -1.75, -4.25),   // dial on -z (index 0..23)
+      new THREE.BoxGeometry(10, 13.5, 8.5).translate(0, 0, 0.65),        // body: bigger flat +z back fools screenUp()
+    ]);
+    g.computeBoundingBox();
+    return g;
+  };
+  const make4294 = () => {
+    const g = mergeGeometries([
+      new THREE.BoxGeometry(3.0, 1.3, 3.2).translate(1.75, -5.5, 0),     // dial on side B (-y)
+      new THREE.BoxGeometry(13.5, 11.0, 10.0).translate(0, 0.65, 0),     // body (long=x 13.5, short=y 12.3, thin=z 10)
+    ]);
+    g.computeBoundingBox();
+    return g;
+  };
+  const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  for (const name of [
+    'SW_Wurth_WS-ROTU_42842732091X_10POS', 'SW_Wurth_WS-ROTU_42842732091X_16POS',
+    'SW_Wurth_WS-ROTU_42842752091X_10POS', 'SW_Wurth_WS-ROTU_42842752091X_16POS',
+  ]) {
+    const g = make4284(), w = wants(name, g);
+    g.computeBoundingBox();
+    assert.deepEqual(w, { port: -1, bare: true }, `${name} must want top window (-1, bare)`);
+    assert.ok(g.attributes.position.getZ(0) > 3.5, `${name} UPSIDE turn must move -z dial to +z, got z=${g.attributes.position.getZ(0)}`);
+    const op = openings(m, [{ id: 1, name, points: g.attributes.position.array as Float32Array, glass: glassOf(g), port: w.port!, matrix: I }], DEFAULTS);
+    assert.equal(op.opens.length, 1, `${name} must produce one opening`);
+    const dial = m.Manifold.cube([3.2, 3.0, 1.3], true).translate([0, 1.75, 4.25]);
+    assert.ok(Math.abs(dial.intersect(op.opens[0].solid).volume() - dial.volume()) < 1e-3, `${name} opening must cover full +z dial`);
+  }
+  for (const name of [
+    'SW_Wurth_WS-ROTU_42942732091X_10POS', 'SW_Wurth_WS-ROTU_42942732091X_16POS',
+    'SW_Wurth_WS-ROTU_42942752091X_10POS', 'SW_Wurth_WS-ROTU_42942752091X_16POS',
+  ]) {
+    const g = make4294(), w = wants(name, g);
+    g.computeBoundingBox();
+    assert.deepEqual(w, { port: -8, bare: true }, `${name} must want side B (-8, bare)`);
+    const op = openings(m, [{ id: 1, name, points: g.attributes.position.array as Float32Array, port: w.port!, matrix: I }], DEFAULTS);
+    assert.equal(op.ports.length, 1, `${name} must produce one wall port`);
+    const dial = m.Manifold.cube([3.0, 1.3, 3.2], true).translate([1.75, -5.5, 0]);
+    assert.ok(Math.abs(dial.intersect(op.opens[0].solid).volume() - dial.volume()) < 1e-3, `${name} opening must cover full side B dial`);
+  }
+  release(from);
+  console.log('ok  Würth WS-ROTU 4284 flips dial-up into -1 window and 4294 opens side B (-8)'); }
 console.log('all checks passed');

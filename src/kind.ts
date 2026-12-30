@@ -27,6 +27,8 @@ const WANTS: [RegExp, Spot][] = [
   [/^converter dcdc:|^cre1s$/i, { bare: true }],                                                                  // bare DC-DC converter bricks
   [/^fuse:|^fuse_\d/i, { bare: true }],                                                                           // bare fuses and fuseholders (KiCad Fuse:, SparkFun Fuse_<dim>)
   [/^(?:lily|neo|nina)-|^sam_ap\d/i, { bare: true }],                                                             // bare u-blox SMD RF / GNSS modules
+  [/^sw_wurth_ws-rotu_4284/i, { port: -1, bare: true }],   // Würth WS-ROTU right-angle coded rotary, 2.54 pitch: lies dial down, so turned over (UPSIDE) and opened through the top
+  [/^sw_wurth_ws-rotu_4294/i, { port: -8, bare: true }],   // Würth WS-ROTU right-angle coded rotary, 5.08 pitch: dial on side B
   [/^sw_wurth_(?!ws-(?:totv|pb|mitv|sl|tat[uv]|rotu|tasv_430152(?:07|08|09|13)))/i, { bare: true }],              // bare Würth switches whose 8c56745 sockets are body/leads only (actuators on +z or internal DIPs); actuator-opening families stay non-bare
   [/^ds04-254|^tact switch smd (?:4\.|6x6mm$)|^tact_switch_12mm$|^silde_switch_smd$|^sw_(?:06_smd|kailh_|mx6c-|ssss)|^navigation_smd_|^cmi-1275c|^microswitch-/i, { bare: true }],  // bare DIP / top-actuated / non-actuator-socket switches; switches whose only actuator opening was a wall socket stay non-bare
   [/^t1_34$/i, { port: -2, bare: true }],                                                                         // 5 mm THT LED (FreeCAD T1_34): spherical lens sits on end A (+x)
@@ -40,7 +42,10 @@ const ENDS: Record<string, number> = { '3692 TRS Jack': -2, '805 slide switch': 
 // whose shape test reads them upside down, looked at: the PyGamer's back carries more flat area than its screen; the PyBadge, CLUE, MagTag and
 // the TFT Bonnet came in PCB side up, their buttons or headers standing taller than the glass; the PiTFT 2.2 and the 7-segment backpack showed
 // their bare boards in the window, mounting holes and all (2026-12-17, shot from above)
-const UPSIDE = new Set(['Adafruit PyGamer', '4200 PyBadge', '4400 Adafruit EdgeBadge', '4500 CLUE nRF52840', '4800 MagTag', '4506 TFT Bonnet', '2315 PiTFT 2.2', '878 7-segment display backpack']);
+const UPSIDE = new Set([
+  'Adafruit PyGamer', '4200 PyBadge', '4400 Adafruit EdgeBadge', '4500 CLUE nRF52840', '4800 MagTag', '4506 TFT Bonnet', '2315 PiTFT 2.2', '878 7-segment display backpack',
+  'SW_Wurth_WS-ROTU_42842732091X_10POS', 'SW_Wurth_WS-ROTU_42842732091X_16POS', 'SW_Wurth_WS-ROTU_42842752091X_10POS', 'SW_Wurth_WS-ROTU_42842752091X_16POS',
+]);
 /** What a part wants by its kind: its opening, or that it stands up through the top. A socket's end and a knob's stem are read off its
  *  shape; a knob is also turned stem up, whichever way its file was drawn. */
 export function wants(name: string, geo: THREE.BufferGeometry): Spot {
