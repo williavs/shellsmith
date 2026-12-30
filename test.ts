@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'manifold-3d';
 import { applyHand, boxIn, broken, build, DEFAULTS, hasThumbs, keycaps, layout, meshGuardTrips, nearest, overlap, settle, stabsOf, SWITCHES, THUMB_CTRL, tipped, type Bit, type Params, type Part } from './src/geom.ts';
-import { encodeOff, fromLink, isBitOff, parseSaved } from './src/state.ts';
+import { encodeOff, fromLink, isBareBoardLink, isBitOff, parseSaved, presetBase } from './src/state.ts';
 import { box } from './src/box.ts';
 import { SCREWS, buy, into } from './src/screws.ts';
 import { PCBS } from './src/pcbs.ts';
@@ -3174,4 +3174,29 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   assert.equal(wants('fuse holder with a jack', edged.clone()).bare, undefined, 'fuse holder with a jack must not be bare');
   release(from);
   console.log('ok  multi-socket enclosure boss keep-out, bare WANTS flags on DIPs, trimmers, batteries, slides, buzzers, keycaps, relays, DCDC, fuses, displays, switches, sensors and hardware'); }
+// bare preset link uses the shared preset base (zeroed thumb nudge, board BODY overrides), builds warn-free, and keeps link overrides
+{ const from = mark();
+  const corne = fromLink({ preset: 'crkbd/rev1' });
+  assert.deepEqual(corne, { ...DEFAULTS, ...presetBase('crkbd/rev1'), preset: 'crkbd/rev1' }, 'bare crkbd link did not match presetBase');
+  assert.deepEqual(build(m, corne, []).warn, [], 'bare crkbd/rev1 link warned');
+  const kint = fromLink({ preset: 'kinesis/kint41' });
+  assert.equal(kint.bowl, 15); assert.equal(kint.dish, 5); assert.equal(kint.tent, 0);
+  assert.equal(fromLink({ preset: 'crkbd/rev1', tent: 20 }).tent, 20);
+  assert.equal(fromLink({}).thumbX, DEFAULTS.thumbX);
+  // style-default lock: bare board links unlock style default; pre-styled saved links (full JSON without soft/finish) and shaped links stay locked plain
+  assert.equal(isBareBoardLink({ preset: 'crkbd/rev1' }), true);
+  assert.equal(isBareBoardLink({ preset: 'kinesis/kint41' }), true);
+  assert.equal(isBareBoardLink({ preset: 'crkbd/rev1', tent: 20 }), false);
+  assert.equal(isBareBoardLink({}), false);
+  assert.equal(isBareBoardLink({ tent: 20 }), false);
+  for (const old of [
+    { ...DEFAULTS, ...presetBase('crkbd/rev1'), preset: 'crkbd/rev1', tent: 14 },
+    { ...DEFAULTS, ...presetBase('kinesis/kint41'), preset: 'kinesis/kint41' },
+  ]) {
+    const raw = JSON.parse(JSON.stringify(old)); delete raw.soft; delete raw.finish;
+    assert.equal(isBareBoardLink(raw), false, `old-style saved link for ${old.preset} should stay style-locked`);
+    assert.equal(fromLink(raw).soft, 0);
+  }
+  release(from);
+  console.log('ok  bare preset link matches presetBase and builds warn-free'); }
 console.log('all checks passed');
