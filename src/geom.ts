@@ -2771,10 +2771,13 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     const hits = capAll.intersect(softBody!);
     if (hits.isEmpty()) return { capRimHits: [] as Manifold[], capRimCuts: [] as Manifold[] };
     // split a lump per key (and protect clipKeep) when its vertical hull eats a switch-clip seat (e.g. curved-row convex hull)
+    const capClip = Manifold.union(edgeCaps.map(e => { const s = e.solid ??= W(e.box); return Manifold.hull([s, s.translate([0, 0, 25])]); }));
     const out: Manifold[] = [], cuts: Manifold[] = [], clipCuts: Manifold[] = [];
     for (const h of hits.decompose()) {
       if (h.volume() <= 0.01) continue;
-      const hu = Manifold.hull([h, h.translate([0, 0, 25])]);
+      const hu0 = Manifold.hull([h, h.translate([0, 0, 25])]);
+      const hu = hu0.subtract(capClip).volume() <= 1e-3 ? hu0 : hu0.intersect(capClip);
+      if (hu.isEmpty()) continue;
       const ck = clipKeepFor(hu.boundingBox());
       if (ck.isEmpty() || hu.intersect(ck).isEmpty()) { out.push(h); cuts.push(hu); continue; }
       out.push(h);

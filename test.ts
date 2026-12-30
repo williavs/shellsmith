@@ -25,7 +25,7 @@ import { stl } from './src/stl.ts';
 import { step as toStep } from './src/step.ts';
 import { bom, check as checkFile, csv, flat, threeMf } from './src/pack.ts';
 import { mark, release, track } from './src/gc.ts';
-import { CLEAR, hullOf, openings } from './src/openings.ts';
+import { CLEAR, SKIN, hullOf, openings } from './src/openings.ts';
 import { CAP_PIN, FLANGE_AIR, RIM, capClear, holders } from './src/mount.ts';
 import { fit } from './src/fit.ts';
 import { clipSpots } from './src/clips.ts';
@@ -3199,4 +3199,39 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  bare preset link matches presetBase and builds warn-free'); }
+// capRimCuts stays inside per-key vertical cap columns so merged thumb lumps do not thin a neighbouring finger's recess wall
+{ const from = mark();
+  // thumbY -3.5 puts the k26/k27 rim lump where the bowled push leaves it, without thumb-wall
+  const p = settle({ ...DEFAULTS, ...presetBase('lily58/rev1'), preset: 'lily58/rev1', bowl: 15, thumbY: -3.5, finish: 'organic', soft: 8, fit: 0.25 } as Params);
+  const r = build(m, p, []), sw = SWITCHES[p.sw], W = (s: any) => s.transform(r.plate as never);
+  assert.deepEqual(r.warn, [], 'lily58 b15 organic warned');
+  const k19 = r.keys[19], k26 = r.keys[26];
+  const lb = (k: typeof k19, w: number, h: number, x: number, y: number, lo: number, hi: number) =>
+    m.Manifold.cube([w, h, hi - lo], true).translate([x, y, (lo + hi) / 2]).transform(k.m as never);
+  const plugs = W(m.Manifold.union(r.keys.map(k => lb(k, sw.hole + 0.04, sw.hole + 0.04, 0, 0, -p.plate - 0.1, 0.2))));
+  const projPolys = (r.solid.project().toPolygons() as [number, number][][]).filter(ring => ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0) > 0);
+  const fl = new m.CrossSection(projPolys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
+  const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
+  const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 10, bb.max[1] - bb.min[1] + 10, bb.max[2] - bb.min[2] + 10]).translate([bb.min[0] - 5, bb.min[1] - 5, bb.min[2] - 5]);
+  const air = env.subtract(S), inner = air.decompose().filter(c => c.volume() > 1000 && c.boundingBox().min[0] > bb.min[0] - 4);
+  assert.ok(inner.length > 0, 'lily58 b15 organic cavity not sealed');
+  const cav = m.Manifold.union(inner), outV = air.subtract(cav);
+  const P = new THREE.Matrix4().fromArray(r.plate);
+  const p19 = new THREE.Vector3(0, -sw.hole / 2, -p.plate - sw.below / 2).applyMatrix4(new THREE.Matrix4().fromArray(k19.m)).applyMatrix4(P);
+  const p26 = new THREE.Vector3(0, (sw.keycap[1] + 1) / 2, 0).applyMatrix4(new THREE.Matrix4().fromArray(k26.m)).applyMatrix4(P);
+  const mid = p19.clone().add(p26).multiplyScalar(0.5);
+  const crop = m.Manifold.cube([16, 16, 16], true).translate([mid.x, mid.y, mid.z]);
+  const cavC = cav.intersect(crop), outC = outV.intersect(crop), bodyC = r.solid.intersect(crop);
+  assert.ok(Number.isFinite(bodyC.volume()) && bodyC.volume() > 10 && cavC.volume() > 10 && outC.volume() > 10, 'lily58 k19/k26 crop empty');
+  const s2 = Math.SQRT1_2, dirs = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[s2,s2,0],[s2,-s2,0],[-s2,s2,0],[-s2,-s2,0],[s2,0,s2],[s2,0,-s2],[-s2,0,s2],[-s2,0,-s2],[0,s2,s2],[0,s2,-s2],[0,-s2,s2],[0,-s2,-s2]];
+  const flTop = p.floor + p.lip + 0.3;
+  const thinAt = (d: number) => dirs.some(([dx, dy, dz]) => {
+    const h = cavC.translate([dx * d, dy * d, dz * d]).intersect(outC);
+    return !h.isEmpty() && h.volume() > 0.003 && h.decompose().some(c => c.volume() > 0.003 && c.boundingBox().max[2] >= flTop + 0.15);
+  });
+  let wall = SKIN;
+  if (thinAt(SKIN)) { let lo = 0, hi = SKIN; for (let it = 0; it < 7; it++) { const d = (lo + hi) / 2; if (thinAt(d)) hi = d; else lo = d; } wall = hi; }
+  assert.ok(Number.isFinite(wall) && wall >= SKIN, `lily58 b15 organic k19/k26 wall ${wall.toFixed(2)} mm < SKIN (${SKIN} mm)`);
+  release(from);
+  console.log(`ok  lily58 b15 organic k19/k26 rim-cut wall >= ${SKIN} mm (${wall.toFixed(2)} mm)`); }
 console.log('all checks passed');
