@@ -3231,36 +3231,18 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   checkFinish('organic', org, kOrg);
   release(from);
   console.log(`ok  kint41 thumb push-down keeps >= ${SKIN} mm cap-to-recess wall, identical in plain and organic`); }
-// thumb-wall cap (5 mm + warning) and knob exclusion: moonlander capped, sofle encoder ignored, all 32 page defaults warn-free
+// thumb-wall all-or-nothing 5 mm cap, finish-exact recess warning, and knob exclusion
 { const from = mark();
-  const s2 = Math.SQRT1_2, dirs18: [number, number, number][] = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[s2,s2,0],[s2,-s2,0],[-s2,s2,0],[-s2,-s2,0],[s2,0,s2],[s2,0,-s2],[-s2,0,s2],[-s2,0,-s2],[0,s2,s2],[0,s2,-s2],[0,-s2,s2],[0,-s2,-s2]];
-  const wall18Of = (r: ReturnType<typeof build>, p: Params) => {
-    const sw = SWITCHES[p.sw], W = (s: any) => s.transform(r.plate as never), flTop = p.floor + p.lip + 0.3;
-    const lb = (k: typeof r.keys[0], w: number, h: number, x: number, y: number, lo: number, hi: number) =>
-      m.Manifold.cube([w, h, hi - lo], true).translate([x, y, (lo + hi) / 2]).transform(k.m as never);
-    const plugs = W(m.Manifold.union(r.keys.flatMap(k => [lb(k, sw.hole + 0.04, sw.hole + 0.04, 0, 0, -p.plate - 0.1, 0.2), ...stabsOf(k, p.sw).map(x => lb(k, 6.79, 12.34, x, -0.62, -p.plate - 0.1, 0.2))])));
-    const polys = (r.solid.project().toPolygons() as [number, number][][]).filter(ring => ring.reduce((s, a, i) => s + a[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * a[1], 0) > 0);
-    const fl = new m.CrossSection(polys, 'Positive').offset(0.5, 'Round').extrude(p.floor + p.lip + 1.3).translate([0, 0, -1]);
-    const S = m.Manifold.union([r.solid, r.base, fl, plugs]), bb = S.boundingBox();
-    const env = m.Manifold.cube([bb.max[0] - bb.min[0] + 10, bb.max[1] - bb.min[1] + 10, bb.max[2] - bb.min[2] + 10]).translate([bb.min[0] - 5, bb.min[1] - 5, bb.min[2] - 5]);
-    const air = env.subtract(S), inner = air.decompose().filter(c => c.volume() > 1000 && c.boundingBox().min[0] > bb.min[0] - 4);
-    if (!inner.length) return 0;
-    const cav = m.Manifold.union(inner), outV = air.subtract(cav);
-    const hit = (d: number) => dirs18.some(([dx, dy, dz]) => { const h = cav.translate([dx * d, dy * d, dz * d]).intersect(outV); return !h.isEmpty() && h.volume() > 0.003 && h.decompose().some(c => c.volume() > 0.003 && c.boundingBox().max[2] >= flTop + 0.15); });
-    if (!hit(SKIN)) return SKIN;
-    let lo = 0, hi = SKIN; for (let it = 0; it < 6; it++) { const mid = (lo + hi) / 2; if (hit(mid)) hi = mid; else lo = mid; }
-    return hi;
-  };
-  // 1. Capped case: moonlander b15 d5 organic 8 — move <= 5 mm, warning present, wall >= unpushed (2eefaa6) value
+  // 1. Capped case: moonlander b15 d5 — cannot clear within 5 mm, so all-or-nothing applies zero recess push (thumbs deepEqual unpushed) and warns
   const mp = settle({ ...DEFAULTS, ...presetBase('zsa/moonlander'), preset: 'zsa/moonlander', bowl: 15, dish: 5, finish: 'organic', soft: 8, fit: 0.25 } as Params);
   const mFlat = layout(m, settle({ ...mp, bowl: 0, dish: 0 }));
   const mr = build(m, mp, []);
-  const mMove = mFlat.find(k => k.thumb)!.m[13] - mr.keys.find(k => k.thumb)!.m[13];
-  assert.ok(mMove > 0 && mMove <= 5 + 1e-6, `moonlander b15 d5 move ${mMove.toFixed(2)} mm exceeded 5 mm cap`);
-  assert.ok(mr.warn.some(w => /Thumb key K\d+ sits too close beside K\d+/.test(w)), `moonlander b15 d5 missing capped-wall warning: ${JSON.stringify(mr.warn)}`);
-  const mUnpushed = build(m, settle({ ...mp, edits: mr.keys.filter(k => k.thumb).map(k => [k.id, 0, mMove, 0]) } as Params), []);
-  const wCap = wall18Of(mr, mp), wBase = wall18Of(mUnpushed, mp);
-  assert.ok(wCap >= wBase - 0.03, `moonlander b15 d5 capped wall ${wCap.toFixed(2)} mm < unpushed ${wBase.toFixed(2)} mm`);
+  assert.deepEqual(mr.keys.filter(k => k.thumb).map(k => k.m), mFlat.filter(k => k.thumb).map(k => k.m), 'moonlander b15 d5 capped thumbs moved instead of staying at unpushed layout');
+  assert.ok(mr.warn.some(w => /Thumb key K27 sits too close beside K28/.test(w)), `moonlander b15 d5 missing capped-wall warning: ${JSON.stringify(mr.warn)}`);
+  // Finish-exact recess warning: moonlander b0 d5 fails SKIN on plain (hole+2) but clears on organic non-MX (hole+1.4)
+  const m0Base = { ...DEFAULTS, ...presetBase('zsa/moonlander'), preset: 'zsa/moonlander', bowl: 0, dish: 5, fit: 0.25 } as Params;
+  assert.ok(build(m, settle({ ...m0Base, soft: 0 }), []).warn.some(w => /Thumb key K27 sits too close beside K28/.test(w)), 'moonlander b0 d5 plain did not warn');
+  assert.ok(!build(m, settle({ ...m0Base, finish: 'organic', soft: 8 }), []).warn.some(w => /sits too close beside/.test(w)), 'moonlander b0 d5 organic warned despite hole+1.4 clearing SKIN');
   // 2. Sofle dish -5 organic — encoder k18 (knob) does not drive the recess push, move <= 2 mm
   const sp = settle({ ...DEFAULTS, ...presetBase('sofle/rev1'), preset: 'sofle/rev1', bowl: 0, dish: -5, finish: 'organic', soft: 8, fit: 0.25 } as Params);
   const sFlat = layout(m, settle({ ...sp, bowl: 0, dish: 0 }));
@@ -3280,5 +3262,5 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     release(f2);
   }
   release(from);
-  console.log(`ok  thumb-wall 5 mm cap (moonlander ${mMove.toFixed(2)} mm, wall ${wCap.toFixed(2)}>=${wBase.toFixed(2)} mm), sofle knob skip (${sMove.toFixed(2)} mm), 0/32 page-default warnings`); }
+  console.log(`ok  thumb-wall all-or-nothing 5 mm cap (moonlander unpushed + finish-exact warn), sofle knob skip (${sMove.toFixed(2)} mm), 0/32 page-default warnings`); }
 console.log('all checks passed');

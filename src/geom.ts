@@ -173,7 +173,7 @@ const move = (x: number, y: number, z: number): M4 => [1, 0, 0, 0, 0, 1, 0, 0, 0
 const pt = (m: M4, x: number, y: number, z: number): V3 => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 const framed = (m: M4, r: number, more: Partial<Key> = {}): Key => ({ id: 0, x: m[12], y: m[13], r, m, ...more });
 
-function laidAll(m: ManifoldToplevel | undefined, given: Params, capped?: [number, number][]): Key[] {
+function laidAll(m: ManifoldToplevel | undefined, given: Params, capped?: boolean[]): Key[] {
   const keys = laid(m, given, capped);
   keys.forEach((k, i) => { k.id = i; });
   if (onPcb(given)) return keys;                                     // on its own PCB the board puts every key; hand moves and removals wait for hand-wiring
@@ -299,13 +299,14 @@ function capsHit(as: Key[], bs: Key[], cw: number, ch: number, pitch: number, gr
   return false;
 }
 const RECESS_CAP = 5;
-function boxesOf(keys: Key[], p: Params) {
+const recessW = (p: Params) => SWITCHES[p.sw].hole + (p.soft > 0 && p.sw !== 'mx' ? 1.4 : 2);
+function boxesOf(keys: Key[], p: Params, rw = SWITCHES[p.sw].hole + 2) {
   const sw = SWITCHES[p.sw], size = (k: Key, one: number) => sizeOf(k, p, one), cap = (k: Key, grow: number) => capFoot(k, p, grow);
   return {
     caps: keys.map(k => capOf(k, p)),
     room: keys.map(k => boxIn(k.m, ...cap(k, 1) as [number, number], 0.01, 40)),
     ring: keys.map(k => boxIn(k.m, ...size(k, sw.hole + 2) as [number, number], -p.plate, 0)),
-    recess: keys.map(k => boxIn(k.m, sw.hole + 2, sw.hole + 2, -p.plate - sw.below, -sw.lip)),
+    recess: keys.map(k => boxIn(k.m, rw, rw, -p.plate - sw.below, -sw.lip)),
     knob: keys.map(k => !!k.knob),
     bodies: p.bowl < -0.5 || p.dish < -0.5 ? keys.map(k => bodyOf(k, p)) : undefined,
   };
@@ -323,14 +324,17 @@ function pairHit(a: ReturnType<typeof boxesOf>, b: ReturnType<typeof boxesOf>, w
   }
   return false;
 }
-function pushDown(fixed: ReturnType<typeof boxesOf>, mk: (d: number) => Key[], start: number, p: Params): { d: number; hit?: [number, number] } {
-  let d = start;
-  while (d < 30 && pairHit(fixed, boxesOf(mk(d), p), false)) d += 0.25;
-  const lim = Math.min(30, d + RECESS_CAP);
-  while (d < lim && pairHit(fixed, boxesOf(mk(d), p), true)) d += 0.25;
-  return { d, hit: d === lim ? recessPair(fixed, boxesOf(mk(d), p)) : undefined };
+function pushDown(fixed: ReturnType<typeof boxesOf>, mk: (d: number) => Key[], start: number, p: Params, capped?: boolean[]): number {
+  let d0 = start;
+  while (d0 < 30 && pairHit(fixed, boxesOf(mk(d0), p), false)) d0 += 0.25;
+  let d = d0;
+  const lim = Math.min(30, d0 + RECESS_CAP);
+  while (d <= lim && pairHit(fixed, boxesOf(mk(d), p), true)) d += 0.25;
+  if (d <= lim) return d;
+  if (capped) capped[0] = true;
+  return d0;
 }
-function laid(_m: ManifoldToplevel | undefined, given: Params, capped?: [number, number][]): Key[] {
+function laid(_m: ManifoldToplevel | undefined, given: Params, capped?: boolean[]): Key[] {
   const p = settle(given);
   const sw = SWITCHES[p.sw], capTop = sw.top;
   // concave (on > 0): centre above the caps so cap tops stay a pitch apart; convex (on < 0): centre below the keys, far enough that keys
@@ -404,12 +408,8 @@ function laid(_m: ManifoldToplevel | undefined, given: Params, capped?: [number,
     let down = 0;
     const own = (keys: Key[], t: boolean) => keys.filter((_, i) => isThumb[i] === t);
     if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) {
-      const k0 = put(out, 0), fKeys = own(k0, false), t0 = own(k0, true), fingerIds = ks.flatMap((_, i) => !isThumb[i] ? [i] : []), thumbIds = ks.flatMap((_, i) => isThumb[i] ? [i] : []);
-      if (t0.length && !broken(fKeys, p) && !broken(t0, p)) {
-        const res = pushDown(boxesOf(fKeys, p), d => thumbIds.map(i => putOne(i, out, d)), 0, p);
-        down = res.d;
-        if (res.hit && capped) capped.push([fingerIds[res.hit[0]], thumbIds[res.hit[1]]]);
-      }
+      const k0 = put(out, 0), fKeys = own(k0, false), t0 = own(k0, true), thumbIds = ks.flatMap((_, i) => isThumb[i] ? [i] : []);
+      if (t0.length && !broken(fKeys, p) && !broken(t0, p)) down = pushDown(boxesOf(fKeys, p), d => thumbIds.map(i => putOne(i, out, d)), 0, p, capped);
     }
     const base = put(out, down);
     if (!p.addThumbs) return base;
@@ -421,11 +421,7 @@ function laid(_m: ManifoldToplevel | undefined, given: Params, capped?: [number,
     let td = 0;
     while (capsHit(thumbs(td), base, cw, ch, p.pitch, 1)) td += 0.25;
     if (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) {
-      if (!broken(base, p) && !broken(thumbs(td), p)) {
-        const res = pushDown(boxesOf(base, p), thumbs, td, p);
-        td = res.d;
-        if (res.hit && capped) capped.push([res.hit[0], base.length + res.hit[1]]);
-      }
+      if (!broken(base, p) && !broken(thumbs(td), p)) td = pushDown(boxesOf(base, p), thumbs, td, p, capped);
     }
     return [...base, ...thumbs(td)];
   }
@@ -470,11 +466,8 @@ function laid(_m: ManifoldToplevel | undefined, given: Params, capped?: [number,
   const a = keys[0], thumbs = (down: number) => thumbArc(a, cols[Math.min(1, p.cols - 1)][home], p, down, p.thumbs, keys.length);
   let down = 0;
   while (p.thumbs && capsHit(thumbs(down), fingers, cw, ch, p.pitch, 1)) down += 0.25;
-  if (p.thumbs && (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) && !broken(fingers, p) && !broken(thumbs(down), p)) {
-    const res = pushDown(boxesOf(fingers, p), thumbs, down, p);
-    down = res.d;
-    if (res.hit && capped) capped.push([res.hit[0] < keys.length ? res.hit[0] : res.hit[0] + p.thumbs * Math.max(1, Math.round(p.thumbRows)), keys.length + res.hit[1]]);
-  }
+  if (p.thumbs && (Math.abs(p.bowl) > 0.5 || Math.abs(p.dish) > 0.5) && !broken(fingers, p) && !broken(thumbs(down), p))
+    down = pushDown(boxesOf(fingers, p), thumbs, down, p, capped);
   const ts = thumbs(down);
   if (!nIn) return [...keys, ...ts];
   const inBase = keys.length + ts.length;
@@ -994,7 +987,7 @@ export function build(m: ManifoldToplevel, given: Params, parts: Part[]) {
 let shell: { key: string; skin: Manifold; underTop: Manifold; underSkin: Manifold; overBot: Manifold } | undefined;
 function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, number][]) {
   const { Manifold, CrossSection } = m, sw = SWITCHES[p.sw], warn: string[] = [], TOP = p.plate;
-  const capped: [number, number][] = [];
+  const capped = [false];
   const all = laidAll(m, p, capped), { keys, tiles } = prune(m, all, p);
   const size = (k: Key, one: number): [number, number] => [((k.w ?? 1) - 1) * p.pitch + one, ((k.h ?? 1) - 1) * p.pitch + one];
   const cap = (k: Key, grow = 0): [number, number] => k.knob ? [KNOB + grow, KNOB + grow] : size(k, 0).map((v, i) => v + sw.keycap[i] + grow) as [number, number];   // the key's cap footprint
@@ -1009,8 +1002,11 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (p.sw !== 'mx' && keys.some(k => !k.thumb && (k.w ?? 1) >= 2)) warn.push('Keys 2u and wider need stabilizers: their cutouts are made for MX switches only.');
   const stuck = broken(keys, p);                                     // limits.ts: true 3D boxes, so a leaning cap is not taken for its square
   if (stuck) warn.push(`The keys do not work: ${stuck}. ${stuck.includes('upright') ? 'Use less tent, tilt or bowl.' : 'Move the thumb cluster, or the keys you moved, apart.'}`);
-  if (!stuck) for (const [fi, ti] of capped) if (keys.some(k => k.id === fi) && keys.some(k => k.id === ti))
-    warn.push(`Thumb key K${ti} sits too close beside K${fi} for a full wall between them. Move the thumb cluster sideways.`);
+  if (!stuck && capped[0]) {
+    const fs = keys.filter(k => !k.thumb), ts = keys.filter(k => k.thumb), rw = recessW(p);
+    const hit = recessPair(boxesOf(fs, p, rw), boxesOf(ts, p, rw));
+    if (hit) warn.push(`Thumb key K${ts[hit[1]].id} sits too close beside K${fs[hit[0]].id} for a full wall between them. Move the thumb cluster sideways.`);
+  }
 
   // ---- plate frame: the switches, and every part as its convex hull and its opening (openings.ts)
   const { hulls, grown, ports, shy, rod, threaded, none, tall } = openings(m, parts, p);
@@ -2820,7 +2816,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     ...fixings.flatMap(f => f.clear ? [f.tap, f.clear] : [f.tap]),
     W(Manifold.union(keys.flatMap(k => [
       box(k, [sw.hole, sw.hole], soft ? -TOP - sw.below : -TOP - 1, 1),
-      box(k, soft && p.sw !== 'mx' ? [sw.hole + 1.4, sw.hole + 1.4] : [sw.hole + 2, sw.hole + 2], -TOP - sw.below, -sw.lip),   // the hole, and the pocket under the lip the clips catch
+      box(k, [recessW(p), recessW(p)], -TOP - sw.below, -sw.lip),   // the hole, and the pocket under the lip the clips catch
       ...stabs(k).flatMap(x => [stab(k, x, 0, -TOP - 1, 1), stab(k, x, 2, -TOP - sw.below, -sw.lip)]),          // a stabilizer's hole and pocket, the same way
       box(k, cap(k, 1), 0.01, 40),                                                               // nothing stands where the cap travels
     ]))),
