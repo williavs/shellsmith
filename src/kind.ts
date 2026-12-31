@@ -292,11 +292,11 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
   const bx1 = B ? B.max[0] : b.max.x - run(geo, 0, 1, ([across]) => across < 0.8);
   const by0 = B ? B.min[1] : b.min.y + run(geo, 1, -1, ([across]) => across < 0.8);
   const by1 = B ? B.max[1] : b.max.y - run(geo, 1, 1, ([across]) => across < 0.8);
-  // outer envelope of the PCB and any overhanging non-socket panel (e.g. display glass, area >= 35% of footprint): past is measured past this, never trimming glass
+  // outer envelope of the PCB and any overhanging display/glass panel (larger than PCB, non-bit): past is measured past this so overhanging glass is never trimmed
   let hx0 = bx0, hx1 = bx1, hy0 = by0, hy1 = by1;
-  for (let i = 0; i < solids.length; i++) {
+  if (B && solids.length > 1) for (let i = 0; i < solids.length; i++) {
     const sb = sboxes[i];
-    if (sb && sb.area >= 0.35 * partDx * partDy && !BIT_RULES[0][1].test(solids[i].name) && !EXTRA_SOCKET_RE.test(solids[i].name)) {
+    if (sb && !boardSet.has(i) && (sb.area >= B.area && !isBitName(solids[i].name) || DISPLAY_RE.test(solids[i].name) && sb.area >= 0.35 * partDx * partDy)) {
       hx0 = Math.min(hx0, sb.min[0]); hx1 = Math.max(hx1, sb.max[0]); hy0 = Math.min(hy0, sb.min[1]); hy1 = Math.max(hy1, sb.max[1]);
     }
   }
