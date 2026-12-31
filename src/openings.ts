@@ -49,6 +49,17 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       for (let i = -Math.ceil((max[0] - min[0]) / 2 / pitch) - 1; i * pitch <= (max[0] - min[0]) / 2; i++) cells.push(cell.translate([mid[0] + (i + (j & 1) / 2) * pitch, mid[1] + j * rise]));
     return CrossSection.union(CrossSection.compose(cells).intersect(win).decompose().filter(c => c.area() > 0.98 * cell.area()));   // whole cells only: no slivers on the outline
   };
+  const poly = (plan: number[]) => {
+    const pts: [number, number][] = [];
+    for (let i = 0; i + 1 < plan.length; i += 2) pts.push([plan[i], plan[i + 1]]);
+    return pts.length >= 3 ? new CrossSection([pts], 'EvenOdd') : CrossSection.union([]);
+  };
+  const bitBox = (plan: number[]) => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i + 1 < plan.length; i += 2) { x0 = Math.min(x0, plan[i]); x1 = Math.max(x1, plan[i]); y0 = Math.min(y0, plan[i + 1]); y1 = Math.max(y1, plan[i + 1]); }
+    return [x0, x1, y0, y1] as const;
+  };
+  const bitSolid = (bit: Bit) => { const cs = poly(bit.plan); return cs.isEmpty() ? none : cs.extrude(Math.max(0.5, bit.hi - bit.lo)).translate([0, 0, bit.lo]); };
   const out = (q: Part) => WALL_PORTS.includes(q.port ?? 0);
   const wallSides = (q: Part) => [...new Set([...(out(q) ? [q.port!] : []), ...(q.bits ?? []).filter(b => b.on !== false && b.wall).map(b => b.wall!)])];
   /** The part less the last `by` mm of its open end, in the plate's frame, with its clearance: nothing if that is all of it. */
@@ -142,13 +153,46 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     }
     return socks;
   };
+  // When ownSockets(q) has protruding sockets, build grown/shy from the non-protruding board hull + each socket solid separately,
+  // so q.hull's 3D convex bridge between protruding sockets and board corners never carves extra wall beside a socket.
+  const splitOwn = (q: Part) => {
+    const os = ownSockets(q);
+    if (!os.length) return undefined;
+    const protruding = [...os, ...(q.bits ?? []).filter(b => b.on !== false && b.wall && b.wall !== q.port)].filter(b => (b.past ?? 0) > 1e-6);
+    if (!protruding.length) return undefined;
+    const boxes = protruding.map(b => {
+      const { onX, s } = facing(q, b.wall!), [x0, x1, y0, y1] = bitBox(b.plan), a = onX ? 0 : 1;
+      const tip = s > 0 ? (a === 0 ? x1 : y1) : (a === 0 ? x0 : y0);
+      return { b, onX, s, a, x0, x1, y0, y1, tip, base: tip - s * b.past! };
+    });
+    const P = q.points, kept: V3[] = [];
+    for (let i = 0; i + 2 < P.length; i += 3) {
+      const px = P[i], py = P[i + 1], pz = P[i + 2];
+      if (!boxes.some(k => px >= k.x0 - 0.1 && px <= k.x1 + 0.1 && py >= k.y0 - 0.1 && py <= k.y1 + 0.1 && pz >= k.b.lo - 0.1 && pz <= k.b.hi + 0.1 && k.s * ((k.a === 0 ? px : py) - k.base) > 0.05))
+        kept.push([px, py, pz]);
+    }
+    const bodyH = kept.length >= 4 ? Manifold.hull(kept) : q.hull!;
+    const bodyG = bodyH.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true));
+    const lim = wall + 2 * CLEAR, sockG: Manifold[] = [], shyParts: Manifold[] = [bodyG];
+    for (const k of boxes) {
+      const sld = bitSolid(k.b);
+      if (sld.isEmpty()) continue;
+      sockG.push(sld.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true)));
+      if (k.b.past! > lim + 1e-6) {
+        const trimmed = sld.trimByPlane(k.onX ? [-k.s, 0, 0] : [0, -k.s, 0], lim - k.s * k.tip);
+        if (!trimmed.isEmpty()) shyParts.push(trimmed.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true)));
+      }
+    }
+    return { grown: Manifold.union([bodyG, ...sockG]), shy: Manifold.union(shyParts) };
+  };
+  const splits = parts.map(splitOwn);
   // what the case is carved out for. A panel-mount part (a jack with a nut) is carved only as far as its shoulder: past that the wall gets
   // a hole the size of its thread, not of the whole part, so there is wall for the nut to clamp. A snug part stops at the wall's inside
   // so its hull does not widen the opening through the wall
   // grown piece by piece: minkowski of a union is the union of each piece's, and manifold takes ~0.8 s over a knob's non-convex
   // body + stem where it takes ~5 ms over each convex piece
   const grow = (q: Part, h: Manifold) => q.stem === undefined && !q.pieces?.length ? h.minkowskiSum(Manifold.cube(2 * CLEAR, true)) : Manifold.union(piecesOf(m, q).map(c => c.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true))));
-  const grown = hulls.map((h, i) => (threaded(parts[i]) && back(parts[i], parts[i].mount![1])) || (snug(parts[i]) && back(parts[i], wall + 2 * CLEAR)) || grow(parts[i], h));
+  const grown = hulls.map((h, i) => splits[i]?.grown || (threaded(parts[i]) && back(parts[i], parts[i].mount![1])) || (snug(parts[i]) && back(parts[i], wall + 2 * CLEAR)) || grow(parts[i], h));
   const upH = soft ? BIG : 60;
   const port = (q: Part) => {
     if (q.port! > 0) return Manifold.cylinder(upH, q.port! / 2, q.port! / 2, 48);
@@ -253,14 +297,8 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     const pStart = Math.max(from, z - 0.1);
     return face.offset(1.5).extrude(z - from + 60).translate([0, 0, from]).add(pocketCS.extrude(z - pStart + 60).translate([0, 0, pStart])).rotate(up.map(v => -v) as V3);
   };
-  const poly = (plan: number[]) => {
-    const pts: [number, number][] = [];
-    for (let i = 0; i + 1 < plan.length; i += 2) pts.push([plan[i], plan[i + 1]]);
-    return pts.length >= 3 ? new CrossSection([pts], 'EvenOdd') : CrossSection.union([]);
-  };
   const center = (plan: number[]): [number, number] => {
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (let i = 0; i + 1 < plan.length; i += 2) { x0 = Math.min(x0, plan[i]); x1 = Math.max(x1, plan[i]); y0 = Math.min(y0, plan[i + 1]); y1 = Math.max(y1, plan[i + 1]); }
+    const [x0, x1, y0, y1] = bitBox(plan);
     return [(x0 + x1) / 2, (y0 + y1) / 2];
   };
   const cutBit = (q: Part, bit: Bit, own = false) => {
@@ -310,6 +348,6 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
   // a socket, jack or lever wants to be level with the OUTSIDE of the wall. The wall is drawn round what the parts need, so for the outline
   // such a part counts as ending a wall's thickness short ("shy"); the end that then stands in the wall is its "nose"
   // (a panel-mount part stands SKIN of wall in front of its shoulder instead, its thread out past that for the nut)
-  const shy = parts.map((q, i) => backSides(q) || grown[i]);
+  const shy = parts.map((q, i) => splits[i]?.shy || backSides(q) || grown[i]);
   return { hulls, grown, ports, opens, shy, shafts, rod, threaded, none, tall };
 }

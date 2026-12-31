@@ -4374,6 +4374,35 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const reloaded = bitsOf(geo, solids, 0).bits;
     reloaded.forEach((b, i) => { if (isBitOff(savedOff, i)) b.on = false; });
     assert.deepEqual(reloaded.map(b => `${b.kind}:${b.on}`), ['socket:true', 'light:false']); }
+  // 7. Built Metro-style box (protruding barrel jack + USB-C): two separate holes on the BUILT wall (body + bottom), each no wider than its own cut
+  { const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(70, 54, 1.6)], ['DCJACK_2MM_PTH', new THREE.BoxGeometry(14, 9, 14.5).translate(-31.2, -18, 7.25)], ['USB_C_Receptacle', new THREE.BoxGeometry(8, 8.94, 4.2).translate(-31.8, 12, 2.9)]]);
+    const w = wants('6003 Metro RP2350', geo);
+    const f = bitsOf(geo, solids, w.port!, !!w.bare, !!w.own);
+    const q: Part = { id: 1, name: 'metro-built', points: geo.attributes.position.array as Float32Array, portBits: f.portBits, port: w.port!, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
+    const ow = openW({ ...q, matrix: I4 });
+    const params = { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4 };
+    const r = box(m, params, [q]);
+    const bbb = r.base.boundingBox(), xOut = bbb.min[0];
+    const slab = m.Manifold.cube([params.wall + 0.6, bbb.max[1] - bbb.min[1] - 2 * params.wall - 2, r.height - 0.15], false).translate([xOut - 0.2, bbb.min[1] + params.wall + 1, 0.05]);
+    const sP = r.solid.intersect(slab), bP = r.base.intersect(slab);
+    const builtProj = (sP.isEmpty() ? m.CrossSection.union([]) : sP.rotate([0, 90, 0]).project()).add(bP.isEmpty() ? m.CrossSection.union([]) : bP.rotate([0, 90, 0]).project());
+    const holes = slab.rotate([0, 90, 0]).project().subtract(builtProj).decompose().filter(l => l.area() > 0.2);
+    const builtWs = holes.map(l => { const lb = l.bounds(); return lb.max[1] - lb.min[1]; }).sort((a, c) => a - c);
+    const cutWs = [...ow.ws].sort((a, c) => a - c);
+    assert.equal(builtWs.length, 2, `built Metro wall has ${builtWs.length} holes (${builtWs.map(v => v.toFixed(2))}), expected 2`);
+    for (let i = 0; i < 2; i++) assert.ok(builtWs[i] <= cutWs[i] + 0.05, `built Metro hole ${i} width ${builtWs[i].toFixed(2)} > cut ${cutWs[i].toFixed(2)}`); }
+  // 8. Overhanging-glass touchscreen (Waveshare-style TYPE-C_16PIN inboard of glass): keeps a USB-C opening in the built box and real 12.35x6.5 plug reaches its face
+  { const { geo, solids } = mkNamed([['BOARD', new THREE.BoxGeometry(54.5, 78, 1.6)], ['3_5INCH-320X480-TOUCH', new THREE.BoxGeometry(61, 92.4, 2).translate(0, 0, 1.8)], ['TYPE-C_16PIN-9X3X7_3', new THREE.BoxGeometry(8.94, 7.6, 4.06).translate(0, -36.2, -2.03)]]);
+    const w = wants('Waveshare ESP32-S3-Touch-LCD-3.5B', geo);
+    assert.equal(w.port, -1);
+    const f = bitsOf(geo, solids, w.port!, !!w.bare, !!w.own);
+    const usb = f.bits.find(b => b.kind === 'socket' && b.what === 'USB-C' && b.wall === -3);
+    assert.ok(usb, 'overhanging-glass touchscreen lost TYPE-C_16PIN USB-C bit');
+    assert.equal(usb!.past, 0, `inboard touchscreen USB-C should have past=0 so glass is not trimmed, got ${usb!.past}`);
+    const q: Part = { id: 1, name: 'ws-touch', points: geo.attributes.position.array as Float32Array, glass: f.glass ?? glassOf(geo), bits: f.bits, port: w.port!, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
+    const r = box(m, { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4 }, [q]);
+    const plug = m.Manifold.cube([12.35, 60, 6.5], true).translate([0, -70.05, (usb!.lo + usb!.hi) / 2]).transform(r.parts[0].matrix as never);
+    assert.ok(plug.intersect(r.solid).volume() < 0.01 && plug.intersect(r.base).volume() < 0.01, 'USB-C plug hit built touchscreen case'); }
   release(from);
-  console.log('ok  box-ports: USB-only, two-socket, round board, touchscreen, slide switch unchanged, hole.onchange remeasure'); }
+  console.log('ok  box-ports: USB-only, two-socket, built Metro wall, round board, touchscreen + overhanging-glass USB, slide switch unchanged, hole.onchange remeasure'); }
 console.log('all checks passed');

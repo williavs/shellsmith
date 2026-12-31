@@ -23,7 +23,7 @@ const WANTS: [RegExp, Spot][] = [
   [/wing|bff|cowbell|bonnet|backpack/i, {}],                                                                     // rides on another board: no socket of its own
   [/^connector (?:audio|barreljack|rj|usb|video):/i, { port: -3, own: true }],                                   // standalone KiCad connectors: one mouth, so its body and lugs are not extra sockets
   [/^\d+ mag connector\b/i, { port: -3, own: true }],                                                            // standalone Adafruit magnetic pogo connectors: one mouth, no extra socket bits
-  [/^(?:usb_c_receptacle_gct_usb4505-03-0-a|usb_c_receptacle_gct_usb4510-03-1-a|usb-c-c168688|audio_jack_3\.5mm_trrs_smd_horizontal|power_jack_pth|power_jack_smd|usb-a_4|usb-c_16|usb-b-pth|rj45_slim_rjpsl-001ta1|usb4105|usb_micro_vertical|micro-usb-smd|hdmi_th|usb_b_th_horizontal_cui|usb_b_th_vertical|usb_c_usb4105-gf-a-060|usb_mini_b_horizontal|usb_c_hro_type-c-31-m-14|3-5mm-audio-jack|hdmi-connector|mini-usb-b-female-smd|usb-micro-b|usb-2_0-type-a-dual-stacked-jack-pcb|magjack_poe_rj45|rj45_ethernet_mid_mount_smd|microsd_card|microsd_friction_fit(?:-empty)?|microhdmi_connector|miniusb|usb-2_0-type-b-jack-pcb|jack_dc_2\.1mm_pcb|592 microusb b connector cable|6118 usb-c hdmi extension cable|usb_type_b_socket|ucb_c_usb4145-03-0070-c)$/i, { port: -3, own: true }],   // standalone connectors from more.json & Adafruit: exact names so a visitor's breakout file never matches
+  [/^(?:usb_c_receptacle_gct_usb4505-03-0-a|usb_c_receptacle_gct_usb4510-03-1-a|usb-c-c168688|audio_jack_3\.5mm_trrs_smd_horizontal|power_jack_pth|power_jack_smd|usb-a_4|usb-c_16|usb-b-pth|rj45_slim_rjpsl-001ta1|usb4105|usb_micro_vertical|micro-usb-smd|hdmi_th|usb_b_th_horizontal_cui|usb_b_th_vertical|usb_c_usb4105-gf-a-060|usb_mini_b_horizontal|usb_c_hro_type-c-31-m-14|3-5mm-audio-jack|hdmi-connector|mini-usb-b-female-smd|usb-micro-b|usb-2_0-type-a-dual-stacked-jack-pcb|magjack_poe_rj45|rj45_ethernet_mid_mount_smd|microsd_card|microsd_friction_fit(?:-empty)?|microhdmi_connector|miniusb|usb-2_0-type-b-jack-pcb|jack_dc_2\.1mm_pcb|6118 usb-c hdmi extension cable|ucb_c_usb4145-03-0070-c)$/i, { port: -3, own: true }],   // standalone connectors from more.json & Adafruit: exact names so a visitor's breakout file never matches
   [/slide switch|jack|usb|charger|micro ?sd|hdmi|mag connector|kb2040|pico|teensy|trinke|qt ?py|itsybitsy|feather|huzzah|metro|gemma|playground|grand central|matrix portal|esp32|rp2040|rp2350|nrf52|powerboost|pisugar|rj45|rj11|dvi|barrel/i, { port: -3 }],   // plugs in through a wall
   [/^display 7segment:|^display: (?:hdsp|hdsm|hlcp|ea_ediptft)|^7-segment|^segment_4x7$|^oled-128x32$/i, { port: -1, bare: true }],  // bare 7-segment, bar-graph, EA eDIPTFT, and pin-header-only OLED displays
   [/tft|oled|e-?ink|epaper|display|matrix|segment|lcd|neopixel|neoring|jewel/i, { port: -1 }],                    // seen through a window
@@ -125,13 +125,16 @@ const BIT_RULES: [Bit['kind'], RegExp][] = [
 
 // what a named socket is, for its label in the part's panel; first match wins (a barrel jack before an audio jack)
 export const SOCKET_NAMES: [string, RegExp][] = [['USB-C', /usb.?c(?![a-z])|type.?c/i], ['micro-USB', /uconn|micro.?usb|usb.?micro|micro.?b(?![a-z])/i], ['microSD', /micro ?sd|sd.?card|tf.?card/i],
-  ['HDMI', /hdmi/i], ['barrel jack', /barrel|dc.?jack/i], ['Ethernet', /rj45/i], ['audio jack', /jack|pj-?3|trrs/i]];
+  ['HDMI', /hdmi/i], ['barrel jack', /barrel|dc.?jack/i], ['Ethernet', /rj45|ethernet/i], ['audio jack', /jack|pj-?3|trrs/i]];
+const EXTRA_SOCKET_RE = /type.?c|ethernet/i;
+const isGenericSolid = (name: string) => isUnnamed(name) || /^SOLID(?:-\d+)?$/i.test(name.trim());
+const usb4105 = (across: number, depth: number, tall: number) => Math.abs(across - 9.58) <= 0.12 && Math.abs(depth - 7.53) <= 0.15 && Math.abs(tall - 4.16) <= 0.15;
 
 /** An unnamed socket's type from its face, only where nothing else on the shelf comes near: across the edge and tall, measured over 29 boards
  *  (names stripped, checked against their names): USB-C shells 8.94 x 3.18-3.21, micro-USB 7.97-8.07 x 2.74-2.99. JST PH 7.9-11.9 x 4.8,
  *  STEMMA 6.0 x 2.95, mini HDMI 11.2 x 3.2 and the rest fall outside both, so they stay Socket */
 export const socketByShape = (across: number, tall: number) =>
-  Math.abs(across - 8.94) <= 0.15 && tall >= 3 && tall <= 3.35 ? 'USB-C' : across >= 7.5 && across <= 8.15 && tall >= 2.6 && tall <= 3.05 ? 'micro-USB' : undefined;
+  Math.abs(across - 8.94) <= 0.15 && tall >= 3 && tall <= 3.35 ? 'USB-C' : across >= 7.5 && across <= 8.15 && tall >= 2.59 && tall <= 3.05 ? 'micro-USB' : undefined;
 
 const HEADER_RE = /header|pin_?hd|pinhd|\bpin\d|_pin\d|\b[12]x\d+\b|female|male|conn_?\d|housing/i;
 const isBitName = (name: string) => DISPLAY_RE.test(name) || BIT_RULES.some(([, re]) => re.test(name));
@@ -289,6 +292,15 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
   const bx1 = B ? B.max[0] : b.max.x - run(geo, 0, 1, ([across]) => across < 0.8);
   const by0 = B ? B.min[1] : b.min.y + run(geo, 1, -1, ([across]) => across < 0.8);
   const by1 = B ? B.max[1] : b.max.y - run(geo, 1, 1, ([across]) => across < 0.8);
+  // outer envelope of the PCB and any overhanging non-socket panel (e.g. display glass, area >= 35% of footprint): past is measured past this, never trimming glass
+  let hx0 = bx0, hx1 = bx1, hy0 = by0, hy1 = by1;
+  for (let i = 0; i < solids.length; i++) {
+    const sb = sboxes[i];
+    if (sb && sb.area >= 0.35 * partDx * partDy && !BIT_RULES[0][1].test(solids[i].name) && !EXTRA_SOCKET_RE.test(solids[i].name)) {
+      hx0 = Math.min(hx0, sb.min[0]); hx1 = Math.max(hx1, sb.max[0]); hy0 = Math.min(hy0, sb.min[1]); hy1 = Math.max(hy1, sb.max[1]);
+    }
+  }
+  const pastOf = (sb: Box, ax: 0 | 1, sg: 1 | -1) => Math.max(0, sg > 0 ? sb.max[ax] - (ax === 0 ? hx1 : hy1) : (ax === 0 ? hx0 : hy0) - sb.min[ax]);
   // without a separate board solid, find the board's top face from the widest horizontal slab (down face + up face 0.6 to 3.2 mm apart) below the top
   let boardTop = B?.max[2];
   if (boardTop === undefined && triCount >= 3) {
@@ -324,8 +336,18 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
 
   // ---- named solids pass (+ shape-only mic detection)
   if (solids.length) {
+    type Hit = { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number; down?: true; what?: string };
     const dispSolids: { s: Solid; top: number }[] = [];
-    const hits: { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number; down?: true; what?: string }[] = [];
+    const hits: Hit[] = [], extraHits: Hit[] = [];
+    const pushHit = (list: Hit[], h: Hit, anyWhat = false) => {
+      const same = list.find(e => e.kind === h.kind && e.wall === h.wall && (anyWhat || e.what === h.what) && boxesTouch(e.box, h.box));
+      if (same && !h.down) {
+        same.box = [Math.min(same.box[0], h.box[0]), Math.max(same.box[1], h.box[1]), Math.min(same.box[2], h.box[2]), Math.max(same.box[3], h.box[3])];
+        same.lo = Math.min(same.lo, h.lo); same.hi = Math.max(same.hi, h.hi); for (let k = 0; k < h.pts.length; k++) same.pts.push(h.pts[k]);
+        same.past = Math.max(same.past, h.past);
+        if (!same.what && h.what) same.what = h.what;
+      } else list.push(h);
+    };
     for (let i = 0; i < solids.length; i++) {
       if (boardSet.has(i)) continue;
       const s = solids[i], sb = sboxes[i];
@@ -336,8 +358,10 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
         continue;
       }
       const rule = named ? BIT_RULES.find(([, re]) => re.test(s.name)) : undefined;
-      const kind: Bit['kind'] | undefined = rule ? rule[0] : micShaped(sb, faceZ, B?.min[2]) ? 'mic' : undefined;
-      if (!kind || solids.length === 1 && kind === 'socket') continue;       // a single solid is the whole part, not a socket mounted on a board
+      const extraNamed = !rule && named && EXTRA_SOCKET_RE.test(s.name);
+      if (solids.length === 1 && (rule?.[0] === 'socket' || extraNamed)) { matched = true; continue; }   // a single solid is the whole part, not a socket mounted on a board
+      const kind: Bit['kind'] | undefined = rule ? rule[0] : extraNamed ? 'socket' : micShaped(sb, faceZ, B?.min[2]) ? 'mic' : undefined;
+      if (!kind) continue;
       const near = [
         { d: bx1 - sb.max[0], axis: 0 as const, sign: 1 as const },
         { d: sb.min[0] - bx0, axis: 0 as const, sign: -1 as const },
@@ -359,18 +383,40 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       // sensor there is not seen. A reverse-mount light sensor looks up through a hole in its board, its top just under the board's face
       const down = kind !== 'button' && kind !== 'switch' && kind !== 'socket' && sb.max[2] <= faceZ + (kind === 'sensor' ? -0.3 : 0.05) || undefined;
       if (down && kind !== 'sound' && kind !== 'mic') continue;
-      if (rule) matched = true;
+      if (rule || extraNamed) matched = true;
       const pts: [number, number][] = [];
       for (let v = s.start * 3, end = (s.start + s.count) * 3; v < end; v += 3) pts.push([pa[v], pa[v + 1]]);
       const box: [number, number, number, number] = [sb.min[0], sb.max[0], sb.min[1], sb.max[1]];
       // merge multi-body solids of the same component (e.g. switch body + plunger, USB shell + tongue) when their footprints overlap
       const what = kind === 'socket' ? SOCKET_NAMES.find(([, re]) => re.test(s.name))?.[0] : undefined;
-      const same = hits.find(h => h.kind === kind && h.wall === wall && h.what === what && boxesTouch(h.box, box));
-      if (same && !down) {
-        same.box = [Math.min(same.box[0], box[0]), Math.max(same.box[1], box[1]), Math.min(same.box[2], box[2]), Math.max(same.box[3], box[3])];
-        same.lo = Math.min(same.lo, sb.min[2]); same.hi = Math.max(same.hi, sb.max[2]); for (let k = 0; k < pts.length; k++) same.pts.push(pts[k]);
-        same.past = Math.max(same.past, wall ? -near.d : 0);
-      } else hits.push({ kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? Math.max(0, -near.d) : 0, down, what });
+      pushHit(extraNamed ? extraHits : hits, { kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? pastOf(sb, near.axis, near.sign) : 0, down, what });
+    }
+    // Unnamed / generic SOLID-* edge sockets on a multi-solid board (e.g. 5723 USB-A host, 4755 barrel jack, Waveshare USB4105).
+    // Appended after `hits` so existing bit indices (saved link `off` masks) never shift.
+    if (B && solids.length > 1 && !bare && !own) {
+      for (let i = 0; i < solids.length; i++) {
+        if (boardSet.has(i)) continue;
+        const s = solids[i], sb = sboxes[i];
+        if (!sb || !isGenericSolid(s.name) || sb.area >= 0.35 * B.area) continue;
+        const near = [
+          { d: bx1 - sb.max[0], axis: 0 as const, sign: 1 as const },
+          { d: sb.min[0] - bx0, axis: 0 as const, sign: -1 as const },
+          { d: by1 - sb.max[1], axis: 1 as const, sign: 1 as const },
+          { d: sb.min[1] - by0, axis: 1 as const, sign: -1 as const },
+        ].sort((x, y) => x.d - y.d)[0];
+        const across = near.axis === 0 ? sb.dy : sb.dx, depth = near.axis === 0 ? sb.dx : sb.dy, tall = sb.dz;
+        const is4105 = near.d <= 0.5 && usb4105(across, depth, tall);
+        const isProtruding = matched && near.d <= -0.3 && across >= 5 && across <= 18 && tall >= 2.5 && tall <= 14;
+        if (!is4105 && !isProtruding) continue;
+        const wall = wallCode(longX, near.axis, near.sign);
+        const box: [number, number, number, number] = [sb.min[0], sb.max[0], sb.min[1], sb.max[1]];
+        if (hits.some(h => h.wall === wall && boxesTouch(h.box, box))) continue;
+        const pts: [number, number][] = [];
+        for (let v = s.start * 3, end = (s.start + s.count) * 3; v < end; v += 3) pts.push([pa[v], pa[v + 1]]);
+        const what = is4105 ? 'USB-C' : socketByShape(across, tall);
+        pushHit(extraHits, { kind: 'socket', wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: pastOf(sb, near.axis, near.sign), what }, true);
+        if (is4105) matched = true;
+      }
     }
     if (dispSolids.length && triCount >= 3) {
       for (let i = 1; i < dispSolids.length; i++) if (dispSolids[i].s.start < dispSolids[i - 1].s.start) throw new Error('dispSolids must be sorted by start');
@@ -387,7 +433,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       }
       if (out.length) glass = new Float32Array(out);
     }
-    for (const h of hits) {
+    for (const h of [...hits, ...extraHits]) {
       const plan = hull2D(h.pts);
       bits.push({ kind: h.kind, plan: plan.length ? plan : rectPlan(h.box[0], h.box[1], h.box[2], h.box[3]), lo: h.lo, hi: h.hi, ...(h.wall ? { wall: h.wall, past: h.past } : {}), ...(h.down ? { down: h.down } : {}), ...(h.what ? { what: h.what } : {}), on: true });
     }

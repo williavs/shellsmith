@@ -276,9 +276,7 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const noses = grown.flatMap((g, i) => {
     if (shy[i] === g) return [];
     const q = parts[i], n = threaded(q) ? g.subtract(shy[i]).add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : g.subtract(shy[i]);
-    if (n.isEmpty()) return [];
-    const { min, max } = n.boundingBox();
-    return [{ plan: n.project(), lo: min[2], hi: max[2] }];
+    return n.isEmpty() ? [] : n.decompose().flatMap(l => { const plan = l.project(), { min, max } = l.boundingBox(); return plan.isEmpty() || l.volume() < 1e-3 ? [] : [{ plan, lo: min[2], hi: max[2] }]; });
   });
   const fixed: Manifold[] = [], rimOff: Manifold[] = [];                      // what a seat or pillar keeps off; what a ceiling rim keeps off
 
@@ -310,9 +308,8 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     const rooms = M.union([none, ...fixings.map(f => f.room)]);
     // the lip, with a snap's bead round its outside; it stands clear of the screw bosses, the parts and their openings
     const bead = p.lid === 'snap' ? M.union([band(mouth.offset(BEAD / 2, 'Round'), lipH - 2.6, lipH - 2.2), band(mouth.offset(BEAD, 'Round'), lipH - 2.2, lipH - 1.4), band(mouth.offset(BEAD / 2, 'Round'), lipH - 1.4, lipH - 1.0)]).subtract(band(mouth.offset(-LIP, 'Round'), lipH - 3, lipH)) : none;
-    const rawLip = lipH > 0 ? ring.extrude(lipH).add(bead).subtract(M.union([rooms, ...grown, ...ports])) : none;
-    const lip = p.lid === 'snap' && lipH > 0 && opens.some(o => o.own) ? (() => { const ls = rawLip.decompose(); return ls.some(l => l.boundingBox().min[2] >= 0.01) ? M.union(ls.filter(l => l.boundingBox().min[2] < 0.01)) : rawLip; })() : rawLip;
-    let plate = outer.extrude(p.floor).translate([0, 0, -p.floor]).add(lip);   // no lip asked: none (a ring 0 high once emptied the whole plate); drop floating snap-bead slivers cut off by a flush part
+    const lip = lipH > 0 ? ring.extrude(lipH).add(bead).subtract(M.union([rooms, ...grown, ...ports])) : none;
+    let plate = outer.extrude(p.floor).translate([0, 0, -p.floor]).add(p.lid === 'snap' && lipH > 0 && opens.some(o => o.own) ? M.union([none, ...lip.decompose().filter(l => l.boundingBox().min[2] < 0.01)]) : lip);   // no lip asked: none (a ring 0 high once emptied the whole plate); drop floating snap-bead slivers cut off by a flush part
     // the wall under a socket, less the socket and its opening: only what stands on the floor. aloft is found on the full plan, and a piece
     // held up there by its edge alone floats once the plan is drawn in by the fit (a 397 mm³ block over the RAK19003's end)
     if (noses.length) plate = plate.add(M.union(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([cut, aloft])).decompose().filter(l => l.boundingBox().min[2] < 0.01)));
