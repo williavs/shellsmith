@@ -31,10 +31,12 @@ export const SWITCHES: Record<'low' | 'mx' | 'choc', Switch> = {
  *  reach `under` it. Its screws go through its own mounting holes (screws.ts throughPcb). */
 export const PCB = { thick: 1.6, under: 2 };
 // CHOSEN: 10 mm — every table-seated page default is under 8.4 mm except ferris/sweep organic (17.75) and draculad organic (14.88), which are real findings and should warn
-const DEEP = 10;
+export const DEEP = 10;
 
 /** A part's name as people read it: no shop number in front ("5666 Iot Button NeoPixel BFF" is "Iot Button NeoPixel BFF"), a capital first. The name itself stays the key (kits, links, the BOM's product link) */
 export const label = (name: string) => { const s = name.replace(/^\d{3,5}[-\s]+/, ''); return s[0].toUpperCase() + s.slice(1); };
+/** The buried wall-port warning text, shared so callers can identify buried warnings from wallBores without regex matching. */
+export const buriedWarn = (name: string, bore: number) => `${label(name)} sits ${Math.round(bore)} mm inside the case: move it closer to a wall.`;
 
 export const DEFAULTS = {
   mode: 'kb' as 'kb' | 'box',                           // a keyboard, or an enclosure round parts (box.ts)
@@ -3285,8 +3287,9 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         if (cur[0] <= prev[1] + 1e-4) prev[1] = Math.max(prev[1], cur[1]); else merged.push(cur);
       }
       const chosen = merged.find(iv => iv[0] <= 0.05 && iv[1] >= -0.05) ?? merged.filter(iv => iv[1] <= 0.05).at(-1) ?? merged[0];
-      wallBores[q.id] = +chosen[1].toFixed(3);
-      if (chosen[1] > DEEP) warn.push(`${label(q.name)} sits ${Math.round(chosen[1])} mm inside the case: move it closer to a wall.`);
+      const bore = +chosen[1].toFixed(3);
+      wallBores[q.id] = bore;
+      if (bore > DEEP) warn.push(buriedWarn(q.name, bore));
     }
   }
   return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: bodyMesh, bottom: bottomMesh, plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),

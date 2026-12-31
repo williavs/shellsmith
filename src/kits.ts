@@ -1,7 +1,7 @@
 // Power setups: the parts a keyboard needs to run, picked off the shelf and put in place together, with what plugs into what.
 // Every part is Adafruit's own CAD file. The openings are which end of THAT file the socket is on (looked at, not guessed).
 import * as THREE from 'three';
-import { onBuilt, rebuild, settled } from './build';
+import { isDeferring, onBuilt, rebuild, settled } from './build';
 import { seat, seated } from './hardware';
 import { fromShelf, pcbJack, PCB_JACK, select, setHeaders, stock } from './parts';
 import { PRESETS } from './boards';
@@ -86,7 +86,7 @@ export const setup = (name: string) => {
   pending++; active = name; waiting.add(token);
   return (queue = queue.then(() => put(name)).then(() => select()).catch(            // a setup is put in whole: nothing left in hand
     e => { note.textContent = `Could not put in ${name}: ${e}`; console.error(e); })
-    .finally(() => { pending--; waiting.delete(token); if (!waiting.size) rebuild(); }));
+    .finally(() => { pending--; waiting.delete(token); if (!waiting.size) rebuild(isDeferring()); }));
 };
 async function put(name: string) {
   const kit = kits()[name], id = S.p.mode === 'box' ? '' : S.p.preset;

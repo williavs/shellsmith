@@ -1,36 +1,57 @@
 // Where a part goes when it is added: the cheapest place that gives it what it wants (kind.ts says what that is).
 import * as THREE from 'three';
-import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import { PRESETS } from './boards';
-import { SWITCHES, stabsOf, type Key, type Part } from './geom';
-import { CLEAR, PLUG_SPEC, SKIN } from './openings';
-import { S, parts, type Design, type Placed, type Spot } from './state';
+import { DEEP, SWITCHES, stabsOf, type Key } from './geom';
+import { CLEAR, SKIN } from './openings';
+import { S, parts, type Spot } from './state';
 
 export const OUT = [-2, -3, -7, -8];                              // openings out through a wall: past the long side's two ends, past the short side's two
-const RAISE = 1000, STEP = 3, WIRE = 5, DEEP = 10, BURIED_RE = /sits \d+ mm inside the case: move it closer to a wall\./;
+const RAISE = 1000;                                               // one mm of extra case height costs as much as this many mm2 of extra outline: a flat board stays flat
+const STEP = 3, WIRE = 5;                                         // WIRE: a mm further from the first part (the controller, in a setup) costs this many mm2: everything wires back to it
 
 type P = [number, number];
+/** Furthest positive intersection distance of ray (ox, oy) + t*(dx, dy) with a 2D polygon outline (0 when outside or grazing). */
 function rayExit(polys: P[][], ox: number, oy: number, dx: number, dy: number) {
   let far = -Infinity, hits = 0;
-  for (const ring of polys) for (let i = 0, n = ring.length; i < n; i++) {
-    const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % n], ex = bx - ax, ey = by - ay, det = dx * ey - dy * ex, rx = ax - ox, ry = ay - oy, u = Math.abs(det) < 1e-10 ? -1 : (rx * dy - ry * dx) / det;
-    if (u >= -1e-7 && u <= 1 + 1e-7) { far = Math.max(far, (rx * ey - ry * ex) / det); hits++; }
+  for (const ring of polys) {
+    for (let i = 0, n = ring.length; i < n; i++) {
+      const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % n];
+      const ex = bx - ax, ey = by - ay, det = dx * ey - dy * ex;
+      if (Math.abs(det) < 1e-10) continue;
+      const rx = ax - ox, ry = ay - oy;
+      const u = (rx * dy - ry * dx) / det;
+      if (u >= -1e-7 && u <= 1 + 1e-7) {
+        far = Math.max(far, (rx * ey - ry * ex) / det);
+        hits++;
+      }
+    }
   }
   return hits >= 2 && far > 0 ? far : 0;
 }
 const cross = (o: P, a: P, b: P) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-/** Convex hull of 2D points, and its area. */
+/** Convex hull of 2D points (CCW ring). */
 function hull(pts: P[]) {
   const s = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]), h: P[] = [];
   for (const half of [s, [...s].reverse()]) { const from = h.length; for (const q of half) { while (h.length - from >= 2 && cross(h[h.length - 2], h[h.length - 1], q) <= 0) h.pop(); h.push(q); } h.pop(); }
   return h;
 }
-const hullArea = (pts: P[]) => { const h = hull(pts); return h.reduce((a, q, i) => a + cross([0, 0], q, h[(i + 1) % h.length]), 0) / 2; };
-const setbackOf = (mount?: number[]) => {
-  const cl = S.p.finish === 'classic', roll = cl ? 2 : Math.min(S.p.soft * 0.6, 5), tuck = S.p.hinge && !PRESETS[S.p.preset]?.one || cl ? 0 : S.p.soft * 0.6;
-  return S.p.soft <= 0 ? 0 : Math.max(0, (S.p.finish !== 'poly' && !tuck && roll <= S.p.plate ? Math.max(S.p.wall, roll + 0.15) : (tuck || roll) + S.p.wall) + CLEAR - (mount ? S.p.wall + mount[1] - SKIN : 0));
-};
-const boxOf = (mesh: THREE.Mesh) => (mesh.updateMatrix(), new THREE.Box3().copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrix));
+/** The area of the convex hull of some points. */
+function hullArea(pts: P[]) {
+  const h = hull(pts);
+  return h.reduce((a, q, i) => a + cross([0, 0], q, h[(i + 1) % h.length]), 0) / 2;
+}
+/** How far inside the outer wall a socket sits on a styled case (mirrors geom.ts innerReach + CLEAR, less a threaded mount's reach). */
+export function setbackOf(mount?: number[]) {
+  if (S.p.soft <= 0) return 0;
+  const classic = S.p.finish === 'classic';
+  const roll = classic ? 2 : Math.min(S.p.soft * 0.6, 5);
+  const tuck = S.p.hinge && !PRESETS[S.p.preset]?.one || classic ? 0 : S.p.soft * 0.6;
+  const reach = S.p.finish !== 'poly' && !tuck && roll <= S.p.plate
+    ? Math.max(S.p.wall, roll + 0.15)
+    : (tuck || roll) + S.p.wall;
+  return Math.max(0, reach + CLEAR - (mount ? S.p.wall + mount[1] - SKIN : 0));
+}
+export const boxOf = (mesh: THREE.Mesh) => (mesh.updateMatrix(), new THREE.Box3().copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrix));
 const corners = (x: number, y: number, w: number, h: number): P[] => [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2]];
 /** Does the rectangle w x h at (x, y) reach within (hx, hy) of the key's centre, measured in the key's own turned frame? */
 function over(k: Key, x: number, y: number, w: number, h: number, hx: number, hy: number) {
@@ -282,26 +303,55 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, side, 
       return over(k, x + tm * dx, y + tm * dy, 3.6 + Math.abs(dx) * (t2 - t1), 3.6 + Math.abs(dy) * (t2 - t1), body, body);
     });
   });
-  const hs = halves(side), useOut = !!outward && wall && hs.every(h => !!h.outline?.length), setback = useOut ? setbackOf(mount) : 0, baseHulls = useOut && S.p.soft > 0 ? hs.map(h => hull(h.outline!.flat())) : [];
+  // When settling a buried wall part (outward: true), price candidates against the real measured outline and try side walls only if the back wall cannot reach <= DEEP
+  const hs = halves(side);
+  const useOut = !!outward && wall && hs.every(h => !!h.outline?.length);
+  const setback = useOut ? setbackOf(mount) : 0;
+  const baseHulls = useOut && S.p.soft > 0 ? hs.map(h => hull(h.outline!.flat())) : [];
   const wallGap = (mx: number, my: number, mz: number, dx: number, dy: number, cand?: P[]) => hs.reduce((d, h, i) => {
-    const m = h.plate, ux = m[0] * dx + m[4] * dy, uy = m[1] * dx + m[5] * dy, ul = Math.hypot(ux, uy, m[2] * dx + m[6] * dy) || 1, hz = Math.hypot(ux / ul, uy / ul);
+    const m = h.plate;
+    const ux = m[0] * dx + m[4] * dy, uy = m[1] * dx + m[5] * dy, uz = m[2] * dx + m[6] * dy;
+    const ul = Math.hypot(ux, uy, uz) || 1, hz = Math.hypot(ux / ul, uy / ul);
     if (hz < 1e-4) return d;
-    const w = v.set(mx, my, mz).applyMatrix4(Ms[i]), wx = w.x, wy = w.y, rx = ux / ul / hz, ry = uy / ul / hz, out = rayExit(h.outline!, wx, wy, rx, ry) / hz;
-    return Math.max(d, out === 0 && S.p.soft > 0 && cand ? rayExit([hull([...baseHulls[i], ...cand.map(([a, b]): P => { const q = v.set(a, b, mz).applyMatrix4(Ms[i]); return [q.x, q.y]; })])], wx, wy, rx, ry) / hz : out);
+    const w = v.set(mx, my, mz).applyMatrix4(Ms[i]), wx = w.x, wy = w.y;
+    const rx = ux / ul / hz, ry = uy / ul / hz;
+    const out = rayExit(h.outline!, wx, wy, rx, ry) / hz;
+    if (out > 0 || S.p.soft <= 0 || !cand) return Math.max(d, out);
+    // outside the current outline on a styled case: estimate how far a convex soft wrap around this candidate would extend
+    const grown = hull([...baseHulls[i], ...cand.map(([a, b]): P => { const q = v.set(a, b, mz).applyMatrix4(Ms[i]); return [q.x, q.y]; })]);
+    return Math.max(d, rayExit([grown], wx, wy, rx, ry) / hz);
   }, 0);
+
   let best: number[] | undefined, bestWallD = Infinity;
-  for (const [turn, dx, dy] of (wall ? (useOut ? [[0, 0, 1], [1, -1, 0], [3, 1, 0]] : [[0, 0, 1]]) : [[0, 0, 1], [1, 0, 1]]) as [number, number, number][]) {
-    if (wall && turn && bestWallD <= DEEP) break;
-    const w = wall ? (turn ? long : wide) : turn ? size.y : size.x, h = wall ? (turn ? wide : long) : turn ? size.x : size.y, cands: [number, number, Key[]][] = [];
-    if (wall && turn) { const xm = (Math.min(...xs) + Math.max(...xs)) / 2; for (let y = Math.min(...ys) - pitch - h; y <= Math.max(...ys) + pitch + h; y += STEP) { const d = wallGap(xm, y, beside, dx, 0); if (d > 0) cands.push([xm + dx * (d - setback - w / 2), y, []]); } }
-    else for (let x = Math.min(...xs) - pitch - w; x <= Math.max(...xs) + pitch + w; x += STEP) {
-      const lane = keys.filter(k => over(k, x, 0, w, 1e4, body, 0)), back = Math.max(...lane.map(k => k.y));
-      const rows = wall && lane.length ? [back + edge - h / 2, back + body + h / 2 + 0.5] : Array.from({ length: Math.ceil((Math.max(...ys) - Math.min(...ys) + 2 * (pitch + h)) / STEP) }, (_, i) => Math.min(...ys) - pitch - h + i * STEP);
-      if (useOut) { const y0 = lane.length ? back + edge - h / 2 : (Math.min(...ys) + Math.max(...ys)) / 2, d0 = wallGap(x, y0 + h / 2, beside, 0, 1); if (d0 > DEEP) rows.push(y0 + d0 - setback); }
-      for (const y of rows) cands.push([x, y, lane]);
+  const dirs: [number, number, number][] = wall ? (useOut ? [[0, 0, 1], [1, -1, 0], [3, 1, 0]] : [[0, 0, 1]]) : [[0, 0, 1], [1, 0, 1]];
+  for (const [turn, dx, dy] of dirs) {
+    if (wall && turn && bestWallD <= DEEP) break;                                 // side walls only if the back wall could not clear DEEP
+    const w = wall ? (turn ? long : wide) : turn ? size.y : size.x;
+    const h = wall ? (turn ? wide : long) : turn ? size.x : size.y;
+    const cands: [number, number, Key[]][] = [];
+    if (wall && turn) {
+      const xm = (Math.min(...xs) + Math.max(...xs)) / 2;
+      for (let y = Math.min(...ys) - pitch - h; y <= Math.max(...ys) + pitch + h; y += STEP) {
+        const d = wallGap(xm, y, beside, dx, 0);
+        if (d > 0) cands.push([xm + dx * (d - setback - w / 2), y, []]);
+      }
+    } else {
+      for (let x = Math.min(...xs) - pitch - w; x <= Math.max(...xs) + pitch + w; x += STEP) {
+        const lane = keys.filter(k => over(k, x, 0, w, 1e4, body, 0)), back = Math.max(...lane.map(k => k.y));     // the keys it is level with, across
+        // through a wall: under the keys with its end level with the wall's outside, or wholly behind them; beside them, anywhere
+        const rows = wall && lane.length
+          ? [back + edge - h / 2, back + body + h / 2 + 0.5]
+          : Array.from({ length: Math.ceil((Math.max(...ys) - Math.min(...ys) + 2 * (pitch + h)) / STEP) }, (_, i) => Math.min(...ys) - pitch - h + i * STEP);
+        if (useOut) {
+          const y0 = lane.length ? back + edge - h / 2 : (Math.min(...ys) + Math.max(...ys)) / 2;
+          const d0 = wallGap(x, y0 + h / 2, beside, 0, 1);
+          if (d0 > DEEP) rows.push(y0 + d0 - setback);                            // push directly out to the measured wall exit in this lane
+        }
+        for (const y of rows) cands.push([x, y, lane]);
+      }
     }
     for (const [x, y, lane] of cands) {
-      if (taken(x, y, w, h) || wall && taken(x + dx * 500, y + dy * 500, dx ? 1000 - w : w, dy ? 1000 - h : h)) continue;
+      if (taken(x, y, w, h) || wall && taken(x + dx * 500, y + dy * 500, dx ? 1000 - w : w, dy ? 1000 - h : h)) continue;   // on another part, or one stands between it and its wall
       const lean = S.p.soft > 0 ? deepOf() : 0;
       const under = tiles.filter(k => {
         const hx = S.p.soft > 0 ? body + ((k.w ?? 1) - 1) * pitch / 2 : body, hy = S.p.soft > 0 ? body + ((k.h ?? 1) - 1) * pitch / 2 : body;
@@ -309,82 +359,17 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, side, 
         const d = 2 * Math.sqrt(Math.max(0, 1 - k.m[10] * k.m[10]));
         return over(k, x, y, w, h, hx + d, hy + d) || over({ ...k, x: k.x - lean * k.m[8], y: k.y - lean * k.m[9] }, x, y, w, h, hx + d, hy + d);
       });
-      if (shows && (under.length || lane.some(k => k.y > y) || tiles.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1)))) continue;
+      if (shows && (under.length || lane.some(k => k.y > y) || tiles.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1)))) continue;   // clear of the caps too, and never in front of a key: that is where the hand rests
       const z = under.length ? hang(tiles.filter(k => over(k, x, y, w, h, (S.p.soft > 0 ? (k.w ?? 1) : 1) * pitch * 0.7, (S.p.soft > 0 ? (k.h ?? 1) : 1) * pitch * 0.7))) : beside, off = room(corners(x, y, w, h), z);
-      const postPen = S.p.soft > 0 && stem !== undefined && postBlocked(x, y, z) ? RAISE * 10 : 0, half = (Math.abs(dx) * w + Math.abs(dy) * h) / 2;
+      const postPen = S.p.soft > 0 && stem !== undefined && postBlocked(x, y, z) ? RAISE * 10 : 0;
+      const half = (Math.abs(dx) * w + Math.abs(dy) * h) / 2;
       const dWall = useOut ? wallGap(x + dx * half, y + dy * half, z, dx, dy, corners(x, y, w, h)) : 0;
-      const cost = RAISE * Math.max(0, 1 - off) + postPen + (useOut && dWall > DEEP ? RAISE * (dWall - DEEP) : 0) + hullArea([...have, ...corners(x, y, w, h)]) - area - 0.01 * y + (hub ? WIRE * Math.hypot(x - hub.x, y - hub.y) : 0);
+      const depthPen = useOut && dWall > DEEP ? RAISE * (dWall - DEEP) : 0;
+      const cost = RAISE * Math.max(0, 1 - off) + postPen + depthPen + hullArea([...have, ...corners(x, y, w, h)]) - area - 0.01 * y + (hub ? WIRE * Math.hypot(x - hub.x, y - hub.y) : 0);
       if (cost < (best?.[4] ?? Infinity)) { best = [x, y, z, turn, cost]; bestWallD = dWall; }
     }
   }
   if (!best) return;                                                // ponytail: nowhere at all cannot happen while the search runs past the keys on every side
   mesh.rotation.set(0, 0, face + best[3] * Math.PI / 2);
   mesh.position.set(best[0], best[1], best[2]);
-}
-
-type BuiltHalf = { keys: Key[]; all?: Key[]; size: number[]; screws: number[][]; plate: number[]; warn: string[]; outline?: P[][]; wallBores?: Record<number, number>; solid: Manifold; base: Manifold };
-function plugFits(m: ManifoldToplevel, h: BuiltHalf, q: Part, box: THREE.Box3) {
-  const onX = (q.port! > -4) === (box.max.x - box.min.x > box.max.y - box.min.y), s = q.port === -2 || q.port === -7 ? 1 : -1, pa = q.points;
-  const sk = (q.portBits ?? []).find(b => b.wall === q.port) ?? (q.bits ?? []).find(b => b.wall === q.port), round = !!q.mount || /TRS|MJ-4PP|DC Jack/i.test(q.name), sw = /slide switch/i.test(q.name), useSk = !!sk && !round && !sw;
-  const [pw, ph] = /DC Jack/i.test(q.name) ? [11.4, 11.4] : round ? [10, 10] : sw ? [5, 4] : /JST-PH/i.test(q.name) ? [8, 4.5] : (sk?.what && PLUG_SPEC[sk.what]) || (/usbc|usb.?c|kb2040|yd2040|c6|c5|xiao|5723|4410/i.test(q.name) ? PLUG_SPEC['USB-C'] : PLUG_SPEC['micro-USB']);
-  let x0 = useSk ? Infinity : box.min.x, x1 = useSk ? -Infinity : box.max.x, y0 = useSk ? Infinity : box.min.y, y1 = useSk ? -Infinity : box.max.y, lo = useSk ? sk.lo : box.min.z, hi = useSk ? sk.hi : box.max.z, c0 = Infinity, c1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-  if (useSk) for (let i = 0; i + 1 < sk.plan.length; i += 2) { x0 = Math.min(x0, sk.plan[i]); x1 = Math.max(x1, sk.plan[i]); y0 = Math.min(y0, sk.plan[i + 1]); y1 = Math.max(y1, sk.plan[i + 1]); }
-  const f = onX ? (s > 0 ? x1 : x0) : (s > 0 ? y1 : y0), w = useSk ? (onX ? y1 - y0 : x1 - x0) : 0, off = round ? 0.05 : 20.05;
-  if (useSk || q.port === -2 || q.port === -3) for (let v = 0; v < pa.length; v += 3) { const x = pa[v], y = pa[v + 1], z = pa[v + 2], ax = onX ? x : y, c = onX ? y : x; if (useSk ? x >= x0 - 0.05 && x <= x1 + 0.05 && y >= y0 - 0.05 && y <= y1 + 0.05 && z >= lo - 0.05 && z <= hi + 0.05 && s * (f - ax) <= 0.5 : Math.abs(ax - f) <= 0.5) { c0 = Math.min(c0, c); c1 = Math.max(c1, c); z0 = Math.min(z0, z); z1 = Math.max(z1, z); } }
-  const cr = Number.isFinite(c0) && c1 - c0 >= 0.7 * w ? (c0 + c1) / 2 : onX ? (y0 + y1) / 2 : (x0 + x1) / 2, cz = Number.isFinite(z0) ? (z0 + z1) / 2 : (lo + hi) / 2;
-  const plug = (round ? m.Manifold.cylinder(40, pw / 2, pw / 2, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]) : m.Manifold.cube([onX ? 40 : pw, onX ? pw : 40, ph], true)).translate([onX ? f + s * off : cr, onX ? cr : f + s * off, cz]).transform(new THREE.Matrix4().fromArray(h.plate).multiply(new THREE.Matrix4().fromArray(q.matrix)).toArray() as never);
-  return plug.intersect(h.solid).volume() + plug.intersect(h.base).volume() <= 0.05;
-}
-/** Measured post-build wall-port adjustment: moves auto-placed wall parts with bore > DEEP outward against the real outline, keeping a move only if every bore, plug, warning, screw and size check passes (<= 3 extra builds). */
-export function settleWall<H extends BuiltHalf>(m: ManifoldToplevel, p: Design, ps: Part[], r: H, left: H | undefined, rebuild: () => { r: H; left: H | undefined }) {
-  type Pair = { r: H; left: H | undefined };
-  const hsOf = (pr: Pair, side = 0) => side === 1 ? [pr.r] : side === 2 ? (pr.left ? [pr.left] : []) : pr.left ? [pr.r, pr.left] : [pr.r];
-  const bore = (pr: Pair, q: Part) => Math.max(...hsOf(pr, q.side ?? 0).map(h => h.wallBores?.[q.id] ?? -Infinity)), walls = ps.filter(q => OUT.includes(q.port ?? 0));
-  const buried = (pr: Pair) => walls.filter(q => q.auto && bore(pr, q) > DEEP).sort((a, b) => bore(pr, b) - bore(pr, a)), base: Pair = { r, left };
-  if (!buried(base).length) return { r, left, moves: undefined as [number, ...number[]][] | undefined };
-  const prevP = S.p, prevLast = S.last, prevParts = parts.splice(0), sc = new THREE.Vector3(); let extra = 0, best = base;
-  try {
-    S.p = { ...p };
-    ps.forEach(q => { const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(q.points, 3)); geo.computeBoundingBox(); const mesh = new THREE.Mesh(geo); mesh.rotation.order = 'ZYX'; parts.push({ id: q.id, name: q.name, mesh, port: q.port ?? 0, side: q.side ?? 0, mount: q.mount, stem: q.stem, top: q.top } as Placed); });
-    const snap = () => ps.map(q => [...q.matrix]), meshOf = (q: Part) => parts[ps.indexOf(q)].mesh, restore = (mats: number[][]) => ps.forEach((q, i) => { q.matrix = [...mats[i]]; new THREE.Matrix4().fromArray(q.matrix).decompose(parts[i].mesh.position, parts[i].mesh.quaternion, sc); parts[i].mesh.updateMatrix(); });
-    const baseMats = snap(); let bestMats = snap(), basePlugs: Map<string, boolean> | undefined; restore(baseMats);
-    const ensurePlugs = () => basePlugs ??= (() => { const mp = new Map<string, boolean>(), cur = snap(); restore(baseMats); hsOf(base).forEach((h, hi) => walls.forEach(q => { if ((q.side ?? 0) === 0 || (q.side ?? 0) === hi + 1) mp.set(`${hi}:${q.id}`, plugFits(m, h, q, meshOf(q).geometry.boundingBox!)); })); restore(cur); return mp; })();
-    const moveOne = (q: Part, b: number, grid: boolean): boolean => {
-      const msh = meshOf(q), op = msh.position.clone(), oq = msh.quaternion.clone();
-      if (grid) { spot(msh, { top: q.top, port: q.port, stem: q.stem, side: q.side ?? 0, mount: q.mount, outward: true }); msh.updateMatrix(); if ((op.distanceTo(msh.position) > 0.2 || Math.abs(oq.angleTo(msh.quaternion)) > 0.05) && !inKeys(msh, q.side ?? 0)) return q.matrix = msh.matrix.toArray(), true; }
-      else { const g = msh.geometry.boundingBox!.getSize(new THREE.Vector3()), onX = (q.port! > -4) === (g.x > g.y), s = q.port === -2 || q.port === -7 ? 1 : -1, dir = new THREE.Vector3(onX ? s : 0, onX ? 0 : s, 0).applyQuaternion(oq), others = parts.filter(o => o.id !== q.id).map(o => boxOf(o.mesh));
-        for (let d = Math.max(0, b - (S.p.soft > 0 ? Math.min(setbackOf(q.mount), DEEP - 1) : 0.5)); d >= 1; d -= 1) { msh.position.set(op.x + dir.x * d, op.y + dir.y * d, op.z); msh.updateMatrix(); const bb = boxOf(msh); if (!others.some(o => o.min.x < bb.max.x + 1 && o.max.x > bb.min.x - 1 && o.min.y < bb.max.y + 1 && o.max.y > bb.min.y - 1) && !inKeys(msh, q.side ?? 0)) return q.matrix = msh.matrix.toArray(), true; } }
-      return msh.position.copy(op), msh.quaternion.copy(oq), msh.updateMatrix(), false;
-    };
-    const checkKeep = (cand: Pair) => {
-      if (walls.filter(q => bore(cand, q) > DEEP).length >= walls.filter(q => bore(best, q) > DEEP).length) return 'n';
-      const bHs = hsOf(base), cHs = hsOf(cand);
-      for (let hi = 0; hi < bHs.length; hi++) {
-        const bH = bHs[hi], cH = cHs[hi]; let maxRem = 0;
-        if (cH.solid.decompose().length > bH.solid.decompose().length || cH.screws.length !== bH.screws.length || cH.warn.some(w => !BURIED_RE.test(w) && !bH.warn.includes(w))) return 'x';
-        for (const [id, b0] of Object.entries(bH.wallBores ?? {})) { const b1 = cH.wallBores?.[+id] ?? b0; if (b0 <= DEEP && b1 > DEEP || b0 > DEEP && b1 > b0 + 0.5) return 'b'; if (b0 > DEEP) maxRem = Math.max(maxRem, Math.max(0, b0) - Math.max(0, b1)); }
-        if (Math.max(0, ...[0, 1, 2].map(i => cH.size[i] - bH.size[i])) > maxRem + 0.05) return 'g';
-      }
-      return cHs.some((h, hi) => walls.some(q => ensurePlugs().get(`${hi}:${q.id}`) && !plugFits(m, h, q, meshOf(q).geometry.boundingBox!))) ? 'x' : '';
-    };
-    const step = (pair: Pair, qs: Part[], mode: 'auto' | 'grid') => {
-      S.last = { ...pair.r, left: pair.left } as unknown as typeof S.last;
-      if (!qs.reduce((ok, q) => { const b = bore(pair, q); return b <= DEEP ? ok : (mode === 'auto' && q.seated ? (moveOne(q, b, false) || moveOne(q, b, true)) : (moveOne(q, b, true) || moveOne(q, b, false))) || ok; }, false)) return;
-      extra++; const cand = rebuild(), why = checkKeep(cand); if (!why) { best = cand; bestMats = snap(); } return { cand, why };
-    };
-    let work = base, jointFailed = false; const initial = buried(base), sum = (pr: Pair) => walls.reduce((s, q) => s + Math.max(0, bore(pr, q) - DEEP), 0);
-    while (extra < 3) {
-      const res = buried(work).length ? step(work, buried(work), 'auto') : undefined;
-      if (!res) { if (work !== base) restore(bestMats); break; }
-      if (!res.why) { work = res.cand; continue; }
-      if (extra < 3 && res.why !== 'x' && res.why !== 'g' && buried(res.cand).length && (walls.some(q => q.auto && bore(work, q) <= DEEP && bore(res.cand, q) > DEEP) || sum(res.cand) < sum(work) - 1)) { work = res.cand; continue; }
-      restore(bestMats); if (initial.length > 1 && best === base) jointFailed = true; break;
-    }
-    if (extra < 3 && buried(best).length) for (const q of jointFailed ? initial : buried(best)) for (const mode of jointFailed ? (q.seated ? ['auto', 'grid'] as const : ['auto'] as const) : (q.seated ? ['grid'] as const : [] as const)) {
-      if (extra < 3 && bore(best, q) > DEEP) { const res = step(best, [q], mode); if (res && !res.why) break; if (res) restore(bestMats); }
-    }
-    restore(bestMats);
-    const moves = ps.flatMap((q, i) => q.matrix.some((v, k) => Math.abs(v - baseMats[i][k]) > 1e-4) ? [[q.id, ...parts[i].mesh.position.toArray(), ...parts[i].mesh.quaternion.toArray()] as [number, ...number[]]] : []);
-    return { r: best.r, left: best.left, moves: moves.length ? moves : undefined };
-  } finally { S.p = prevP; S.last = prevLast; parts.splice(0, parts.length, ...prevParts); }
 }

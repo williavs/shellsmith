@@ -110,7 +110,9 @@ async function wallplaceTests() {
   const { existsSync } = await import('node:fs');
   const { fileURLToPath } = await import('node:url');
   registerHooks({ resolve(spec, ctx, next) { try { return next(spec, ctx); } catch (e) { if (ctx.parentURL && spec.startsWith('.')) { const u = new URL(spec + '.ts', ctx.parentURL); if (existsSync(fileURLToPath(u))) return { url: u.href, shortCircuit: true }; } throw e; } } });
-  const { spot, settleWall } = await import('./src/spot.ts');
+  const { spot } = await import('./src/spot.ts');
+  const { settleWall, settleWallAsync, SettleGate, settleKey, hasBuriedAuto, visibleWarnings } = await import('./src/settle.ts');
+  const { DEEP, buriedWarn } = await import('./src/geom.ts');
   const { S, parts: placedParts } = await import('./src/state.ts');
   const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
   const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
@@ -132,7 +134,6 @@ async function wallplaceTests() {
       return q;
     });
   };
-  const buriedRe = /sits \d+ mm inside the case: move it closer to a wall\./;
   // 1. GEMMA 3501 + TRS Jack on plain charybdis: baseline TRS buried > 20 mm, settleWall moves it <= 10 mm with plug clear and 1-piece body
   { const p: Params = settle({ ...DEFAULTS, ...presetBase('bastardkb/charybdis/3x5/elitec'), preset: 'bastardkb/charybdis/3x5/elitec', soft: 0, finish: 'organic' });
     const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '3501 GEMMA M0', pts: gemmaPts, port: -7 }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4] }]);
@@ -141,8 +142,9 @@ async function wallplaceTests() {
     let extras = 0;
     const res = settleWall(m, p, ps, r1, undefined, () => (extras++, { r: build(m, p, ps), left: undefined }));
     assert.ok(extras >= 1 && extras <= 3 && !!res.moves?.length, `expected settleWall to move GEMMA+TRS (extras=${extras})`);
-    assert.ok(res.r.wallBores[1] <= 10 && res.r.wallBores[2] <= 10, `GEMMA+TRS still buried: ${JSON.stringify(res.r.wallBores)}`);
-    assert.ok(!res.r.warn.some(w => buriedRe.test(w)), `GEMMA+TRS still warned: ${res.r.warn}`);
+    assert.ok(res.r.wallBores[1] <= DEEP && res.r.wallBores[2] <= DEEP, `GEMMA+TRS still buried: ${JSON.stringify(res.r.wallBores)}`);
+    assert.ok(!hasBuriedAuto(res.r, ps), `GEMMA+TRS still hasBuriedAuto: ${JSON.stringify(res.r.wallBores)}`);
+    assert.ok(!res.r.warn.some(w => w === buriedWarn('3692 TRS Jack', res.r.wallBores[2] ?? 0)), `GEMMA+TRS still warned: ${res.r.warn}`);
     assert.equal(res.r.solid.decompose().length, 1, 'GEMMA+TRS body split');
     assert.equal(res.r.screws.length, r1.screws.length, 'GEMMA+TRS screw count changed');
     const wm = new THREE.Matrix4().fromArray(res.r.plate).multiply(new THREE.Matrix4().fromArray(ps[1].matrix)).toArray();
@@ -190,6 +192,7 @@ async function wallplaceTests() {
     assert.ok(/dragging-changed[^\n]*\n[^\n]*\n[^\n]*S\.picked\.auto\s*=\s*false/.test(partsSrc), 'gizmo drag must set S.picked.auto=false in parts.ts');
     assert.ok(/const nudge =[\s\S]{0,220}S\.picked\.auto\s*=\s*false/.test(partsSrc), 'nudge (arrows/PageUp/PageDown/turn R/flip F) must set S.picked.auto=false in parts.ts');
     assert.ok(/const fresh = !stale && r\.n === n/.test(buildSrc) && /if \(fresh && !loading\.size && r\.moves\?\.length\)[\s\S]*?syncLink\(\)/.test(buildSrc), 'build.ts must guard r.moves on fresh && !loading.size and call syncLink()');
+    assert.ok(/if \(inFlightSettle\) worker\.postMessage\(\{ cancel: n \}\)/.test(buildSrc), 'build.ts must cancel in-flight settle on newer edit');
     // Unburied design: 0 extra builds, byte-identical
     const pOk: Params = settle({ ...DEFAULTS, ...presetBase('lily58/rev1'), preset: 'lily58/rev1', soft: 2, finish: 'classic' });
     const bareOk = build(m, pOk, []), psOk = mkPlaced(pOk, bareOk, [{ id: 1, name: '5302 KB2040', pts: kbPts, port: -3, role: 'mcu' }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4], role: 'jack' }]);
@@ -199,9 +202,53 @@ async function wallplaceTests() {
     assert.equal(okExtras, 0, 'unburied design ran an extra build');
     assert.equal(resOk.moves, undefined, 'unburied design moved a part');
     assert.deepEqual(psOk.map(q => q.matrix), origOk, 'unburied design changed a matrix'); }
+  // 5. Point 3 & page state logic: SettleGate defers during drag, caches failed designs across non-wall edits, re-enables on wall-relevant edits; visibleWarnings hides auto buried warning only while pending; settleWallAsync cancels before running extra builds; losing candidate solids are freed
+  { const p: Params = settle({ ...DEFAULTS, ...presetBase('bastardkb/charybdis/3x5/elitec'), preset: 'bastardkb/charybdis/3x5/elitec', soft: 0, finish: 'organic' });
+    const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '3501 GEMMA M0', pts: gemmaPts, port: -7 }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4] }]);
+    const r1 = build(m, p, ps), origMats = ps.map(q => [...q.matrix]);
+    const gate = new SettleGate();
+    // 5a: dragging (defer=true) never runs settle; loading never runs settle; idle enables settle; flush runs once
+    assert.equal(gate.shouldSettle(p, ps, true, false), false, 'drag step must defer settle');
+    assert.equal(gate.shouldSettle(p, ps, false, true), false, 'loading must defer settle');
+    assert.equal(gate.shouldSettle(p, ps, false, false), true, 'discrete idle edit must allow settle');
+    assert.equal(gate.needsFlush(p, ps, r1, false), true, 'buried auto design must need flush once drag ends');
+    // 5b: failed settle caches key: same design and non-wall param changes (screw, insert, lip, fit) do not retry; wall-affecting edit (soft, wall) retries
+    const k0 = settleKey(p, ps);
+    gate.noteResult(p, ps, { wallBores: r1.wallBores, settled: true }, k0);
+    assert.equal(gate.shouldSettle(p, ps, false, false), false, 'failed design must not retry on identical rebuild');
+    assert.equal(gate.needsFlush(p, ps, r1, false), false, 'failed design must not flush again');
+    const pUnrelated: Params = { ...p, screw: 'm3', insert: 1, lip: 3, fit: 0.4 };
+    assert.equal(settleKey(pUnrelated, ps), k0, 'non-wall params must not change settleKey');
+    assert.equal(gate.shouldSettle(pUnrelated, ps, false, false), false, 'non-wall param edit must not retry failed settle');
+    const pWall: Params = { ...p, soft: 4, finish: 'classic' };
+    assert.notEqual(settleKey(pWall, ps), k0, 'soft/finish change must change settleKey');
+    assert.equal(gate.shouldSettle(pWall, ps, false, false), true, 'wall-relevant edit must re-enable settle');
+    // 5c: visibleWarnings suppresses buried warning for auto parts only while pendingSettle=true; keeps non-buried & manual warnings
+    const bw = buriedWarn('3692 TRS Jack', r1.wallBores[2]);
+    const otherWarn = 'Only 4 of 7 screws found room.';
+    const fakeR = { warn: [otherWarn, bw], wallBores: r1.wallBores };
+    assert.deepEqual(visibleWarnings(fakeR, ps, true), [otherWarn], 'pending settle must suppress auto buried warning but keep other warnings');
+    assert.deepEqual(visibleWarnings(fakeR, ps, false), [otherWarn, bw], 'settled result must show buried warning if still buried');
+    const psManual = ps.map(q => ({ ...q, auto: false }));
+    assert.deepEqual(visibleWarnings(fakeR, psManual, true), [otherWarn, bw], 'hand-placed buried warning must not be suppressed');
+    // 5d: settleWallAsync stops immediately when cancelled before candidate build (0 extra builds) and restores exact matrices
+    let cancelCalls = 0;
+    const cancelledRes = await settleWallAsync(m, p, ps, r1, undefined, () => (cancelCalls++, { r: build(m, p, ps), left: undefined }), () => true);
+    assert.equal(cancelledRes.cancelled, true, 'cancelled settle must mark cancelled=true');
+    assert.equal(cancelCalls, 0, 'cancelled settle ran a candidate build after cancellation');
+    assert.deepEqual(ps.map(q => q.matrix), origMats, 'cancelled settle did not restore baseline matrices');
+    // 5e: losing candidate WASM solids are freed before next build (Point 4)
+    const lostSolids: { isDeleted(): boolean }[] = [];
+    const resLost = settleWall(m, p, ps, r1, undefined, () => {
+      const c = build(m, p, ps);
+      lostSolids.push(c.solid as unknown as { isDeleted(): boolean }, c.base as unknown as { isDeleted(): boolean });
+      return { r: { ...c, size: [r1.size[0] + 50, r1.size[1], r1.size[2]] }, left: undefined };
+    });
+    assert.equal(resLost.moves, undefined, 'excess growth candidate should lose');
+    assert.ok(lostSolids.length >= 2 && lostSolids.every(s => s.isDeleted()), 'losing candidate solids were not freed by gc.release'); }
   placedParts.length = 0; S.last = undefined;
   release(from);
-  console.log('ok  wall-place: GEMMA+TRS plain, ferris organic styled, bad-move undo, saved/dragged/nudged invariance, unburied 0 extra builds');
+  console.log('ok  wall-place: GEMMA+TRS plain, ferris organic styled, bad-move undo, saved/dragged/nudged invariance, SettleGate/cancel/GC');
 }
 if (process.argv.includes('--wallplace')) { await wallplaceTests(); console.log('all wallplace checks passed'); process.exit(0); }
 // what a build makes is freed after it: a static, a method and a constructor are each seen (gc.ts once saw only the statics, and leaked 7 MB a build)

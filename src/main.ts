@@ -6,7 +6,7 @@ import { PCBS } from './pcbs';
 import { LIDS, SHAPES as OUTLINES } from './box';
 import { SCREWS, buy } from './screws';
 import { PRESETS } from './boards';
-import { ask, onBuilt, onCoupon, rebuild, syncLink, undo } from './build';
+import { ask, flushSettle, onBuilt, onCoupon, rebuild, syncLink, undo } from './build';
 import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
@@ -110,13 +110,14 @@ caseStyle.onchange = () => {
   sync.forEach(f => f());
   if (hasSetup()) reseat(); else rebuild();
 };
-const setFlow = (v: number) => {
+const setFlow = (v: number, defer = false) => {
   styleLocked = true;
   const clamped = Math.min(12, Math.max(2, Math.round(v) || 2));
   flowNum.value = flowRange.value = String(clamped);
-  if (clamped !== S.p.soft) { S.p.soft = clamped; sync.forEach(f => f()); rebuild(); }
+  if (clamped !== S.p.soft) { S.p.soft = clamped; sync.forEach(f => f()); rebuild(defer); }
 };
-flowRange.oninput = () => setFlow(+flowRange.value);
+flowRange.oninput = () => setFlow(+flowRange.value, true);
+flowRange.onchange = () => flushSettle();
 flowNum.onchange = () => setFlow(+flowNum.value);
 sync.push(() => {
   const on = S.p.soft > 0;
@@ -224,8 +225,8 @@ onBuilt.push(r => {
 const ONLY: Record<string, string> = { 'Your hand (mm)': 'kb', Keys: 'kb', 'Shape (degrees)': 'kb', 'Thumb cluster': 'kb', 'Key plate': 'kb', 'Wrist rest': 'kb', 'Hinged tenting base': 'kb', Enclosure: 'box' };
 /** Set one number of the shape and redraw everything that shows it. The hinge's stand grooves are cut into the bottom plate: it takes 3 mm of plate */
 const COUNTS = new Set<keyof Params>(['cols', 'rows', 'inner', 'thumbs', 'addThumbs', 'thumbRows']);
-const set = (k: keyof Params, v: number) => { styleLocked = true; if (willUnlock(S.p, k)) unlock(); if (COUNTS.has(k)) { Object.assign(S.p, UNKEYED); delete S.p.goneL; }   // the keys are counted anew: a hand move or removal would land on another key
-  (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); if (REFIT.has(k)) refitLift(); sync.forEach(f => f()); rebuild(); };
+const set = (k: keyof Params, v: number, defer = false) => { styleLocked = true; if (willUnlock(S.p, k)) unlock(); if (COUNTS.has(k)) { Object.assign(S.p, UNKEYED); delete S.p.goneL; }   // the keys are counted anew: a hand move or removal would land on another key
+  (S.p[k] as number) = v; if (k === 'hinge' && v) S.p.floor = Math.max(S.p.floor, 3); if (REFIT.has(k)) refitLift(); sync.forEach(f => f()); rebuild(defer); };
 // which step each group lives in (index.html's sections); the rest are the case's. Open on arrival: the one group a step is about
 const STEP: Record<string, string> = { 'Your hand (mm)': 'hand', Keys: 'layout', 'Shape (degrees)': 'layout', 'Thumb cluster': 'layout' };
 const OPEN = new Set(['Your hand (mm)', 'Keys', 'Case and bottom', 'Enclosure']);
@@ -293,8 +294,9 @@ for (const s of SLIDERS) {
     } else {
       const range = Object.assign(document.createElement('input'), { type: 'range', min, max, step });
       Object.assign(input, { type: 'number', min, max, step }); input.setAttribute('aria-label', `${text}, typed`);
-      const go = (v: number) => { v = hold(v); input.value = range.value = String(v); if (v !== S.p[k]) set(k, v); };
-      range.oninput = () => go(+range.value);
+      const go = (v: number, defer = false) => { v = hold(v); input.value = range.value = String(v); if (v !== S.p[k]) set(k, v, defer); };
+      range.oninput = () => go(+range.value, true);
+      range.onchange = () => flushSettle();
       input.onchange = () => go(Math.min(max, Math.max(min, +input.value || 0)));
       held.push(() => {
         const l = LIM[k], at = (v: number) => `${(v - min) / (max - min) * 100}%`;
