@@ -48,7 +48,7 @@ export function rebuild() {
   if (busy) { stale = true; return; }
   busy = true; stale = false;
   document.body.classList.add('building');
-  worker.postMessage({ n: ++n, p: S.p, parts: parts.map(q => (q.mesh.updateMatrix(), { id: q.id, name: q.name, port: q.port, bits: q.bits, portBits: q.portBits, loose: q.loose, side: q.side, mount: q.mount, stem: q.stem, under: q.under, low: q.low, snug: q.snug, bare: q.bare, own: q.own, matrix: q.mesh.matrix.toArray(), ...(sent.has(q.id) ? { points: new Float32Array() } : { points: q.points, glass: q.glass, holes: q.holes }) })) });
+  worker.postMessage({ n: ++n, p: S.p, parts: parts.map(q => (q.mesh.updateMatrix(), { id: q.id, name: q.name, port: q.port, bits: q.bits, portBits: q.portBits, loose: q.loose, side: q.side, mount: q.mount, stem: q.stem, under: q.under, low: q.low, snug: q.snug, bare: q.bare, own: q.own, auto: !loading.size && !!q.auto, seated: !!q.seated, top: q.top, matrix: q.mesh.matrix.toArray(), ...(sent.has(q.id) ? { points: new Float32Array() } : { points: q.points, glass: q.glass, holes: q.holes }) })) });
   parts.forEach(q => sent.add(q.id));
 }
 
@@ -57,8 +57,10 @@ function built(r: Built) {
   // the worker never frees its solids, so a long session can run its memory out mid-build: start a fresh one and build again, once
   if (r.error && !retried) { retried = true; worker.terminate(); worker = spawn(); sent.clear(); n = 0; rebuild(); return; }
   if (!r.error) retried = false;
+  const fresh = !stale && r.n === n;
   if (stale) rebuild(); else { waiting.splice(0).forEach(f => f()); document.body.classList.remove('building'); }
   if (r.error) { warn.textContent = r.error; return; }
+  if (fresh && !loading.size && r.moves?.length) { r.moves.forEach(([id, x, y, z, qx, qy, qz, qw]) => { const q = parts.find(p => p.id === id); if (q?.auto) { q.mesh.position.set(x, y, z); q.mesh.quaternion.set(qx, qy, qz, qw); q.mesh.updateMatrix(); } }); syncLink(); }
   S.last = r; ready(); document.body.classList.add('ready');
   onBuilt.forEach(f => f(r));
   warn.textContent = [...r.warn, ...(r.left?.warn ?? []).filter(w => !r.warn.includes(w)).map(w => `Left half: ${w}`)].join(' ');

@@ -141,7 +141,7 @@ export const HAND: string[] = ['index', 'middle', 'ring', 'pinky', 'cols', 'rows
  *  plan: its outline seen from above (x, y pairs, part frame). lo / hi: its z range (part frame). wall: opens through that wall (same codes as port; omitted = straight out the top). */
 /** kind 'button' is for something a finger presses: on a part with pieces, a deep one gets a printed cap and a guide tube. A display or a lens is 'window', a pot or encoder stem is 'shaft'; calling those 'button' puts a tube in their opening. */
 export type Bit = { kind: 'button' | 'socket' | 'switch' | 'light' | 'mic' | 'sensor' | 'sound' | 'card' | 'window' | 'shaft'; plan: number[]; lo: number; hi: number; wall?: -2 | -3 | -7 | -8; past?: number; down?: true; what?: string; on: boolean };   // what: a socket's type when its STEP name says (USB-C, microSD ...). past: how far a wall bit stands past its board's edge. down: on the board's back, it opens through the floor
-export type Part = { id: number; name: string; points: Float32Array; pieces?: Float32Array[]; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; portBits?: Bit[]; matrix: number[]; port?: number; loose?: boolean; side?: number; mount?: number[]; stem?: number; under?: number; low?: Float32Array; snug?: boolean; bare?: boolean; own?: boolean; hull?: Manifold };
+export type Part = { id: number; name: string; points: Float32Array; pieces?: Float32Array[]; glass?: Float32Array; holes?: Float32Array; bits?: Bit[]; portBits?: Bit[]; matrix: number[]; port?: number; loose?: boolean; side?: number; mount?: number[]; stem?: number; under?: number; low?: Float32Array; snug?: boolean; bare?: boolean; own?: boolean; auto?: boolean; seated?: boolean; top?: number; hull?: Manifold };
 export type Mesh = { pos: Float32Array; idx: Uint32Array };
 
 /** Which finger works each column of the fitted layout, inner column first. */
@@ -3255,7 +3255,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   }
   const bodyMesh = mesh(body), bottomMesh = mesh(bottom);
   // buried-part warning (keyboards only, wall ports only): built bore through the outer wall > DEEP mm (after body/bottom are meshed so lazy CSG order never shifts)
-  const wallCheck = parts.filter(q => WALL_PORTS.includes(q.port ?? 0));
+  const wallCheck = parts.filter(q => WALL_PORTS.includes(q.port ?? 0)), wallBores: Record<number, number> = {};
   if (wallCheck.length) {
     const outer = soft ? [nutClip ?? softOuterRef!] : [plainUnder!, underTop, ...covers.map(c => c.shell)];
     for (const q of wallCheck) {
@@ -3285,11 +3285,12 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
         if (cur[0] <= prev[1] + 1e-4) prev[1] = Math.max(prev[1], cur[1]); else merged.push(cur);
       }
       const chosen = merged.find(iv => iv[0] <= 0.05 && iv[1] >= -0.05) ?? merged.filter(iv => iv[1] <= 0.05).at(-1) ?? merged[0];
+      wallBores[q.id] = +chosen[1].toFixed(3);
       if (chosen[1] > DEEP) warn.push(`${label(q.name)} sits ${Math.round(chosen[1])} mm inside the case: move it closer to a wall.`);
     }
   }
   return { lost: fixings.filter(f => !screws.includes(f)).map(f => f.at), body: bodyMesh, bottom: bottomMesh, plate, need: needLift, ...(needBy ? { needBy } : {}), keys, ...(keys.length < all.length ? { all } : {}), warn, ...(pcb && { pcb: mesh(W(pcb)), board: W(pcb) }), reach: Math.min(...screws.map(f => f.reach)),
-    ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom };
+    ...(hinged && { tentBase: mesh(hinged.base), stand: mesh(hinged.stand), flap: mesh(hinged.flap), hinge: { axis: hinged.axis, pivot: hinged.pivot, poses: hinged.poses } }), hinged, screws: screws.map(f => f.at), size: bb.max.map((v, i) => v - bb.min[i]), solid: body, base: bottom, wallBores, outline: outerW.toPolygons() as [number, number][][] };
 }
 
 /** The printable keycap set: each blank with its legends cut 0.6 into the top (following a dished top), and the legends as their own body (the second colour).

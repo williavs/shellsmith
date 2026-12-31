@@ -4,6 +4,7 @@ import wasm from 'manifold-3d/manifold.wasm?url';
 import { build, keycaps, type Part } from './geom';
 import { leftShape, type Design } from './state';
 import { box } from './box';
+import { settleWall } from './spot';
 import { coupon } from './coupon';
 import { mark, release, track } from './gc';
 
@@ -25,12 +26,13 @@ async function answer(d: Ask) {
     const live = new Set(parts.map(q => q.id));
     for (const id of [...hulls.keys()]) if (!live.has(id)) { dropHull(id); points.delete(id); }
     for (const q of parts) { if (q.points.length) dropHull(q.id); q.hull = hulls.get(q.id); if (q.points.length) points.set(q.id, { points: q.points, pieces: q.pieces, glass: q.glass, holes: q.holes, bits: q.bits, portBits: q.portBits }); else { const c = points.get(q.id); if (c) Object.assign(q, c, 'bits' in q ? { bits: q.bits } : {}, 'portBits' in q ? { portBits: q.portBits } : {}); } }
-    const m = await ready, half = (not: number, of = p) => { const { solid, base, hinged, board, ...r } = build(m, of, parts.filter(q => q.side !== not)); return r; };
-    const r = p.mode === 'box' ? (({ solid, base, parts: placed, ...r }) => r)(box(m, p, parts)) : half(2), own = p.mode === 'box' ? undefined : leftShape(m, p, r.keys);   // an enclosure is one piece, no halves
-    const left = p.mode !== 'box' && (own || parts.some(q => q.side)) ? half(1, own ?? p) : undefined;   // the left half is the right one mirrored, unless a part sits in one half only or its keys differ
+    const m = await ready, half = (not: number, of = p) => build(m, of, parts.filter(q => q.side !== not)), strip = ({ solid, base, hinged, board, ...r }: ReturnType<typeof half>) => r;
+    let r0 = p.mode === 'box' ? undefined : half(2), own = r0 && leftShape(m, p, r0.keys), l0 = r0 && (own || parts.some(q => q.side)) ? half(1, own ?? p) : undefined, moves: [number, ...number[]][] | undefined;
+    if (r0) ({ r: r0, left: l0, moves } = settleWall(m, p, parts, r0, l0, () => ({ r: half(2), left: l0 ? half(1, own ?? p) : undefined })));
+    const r = r0 ? strip(r0) : (({ solid, base, parts: placed, ...r }) => r)(box(m, p, parts)), left = l0 && strip(l0);
     for (const q of parts) hulls.set(q.id, q.hull);
     const smooth = p.mode !== 'box' && p.soft > 0 && p.finish !== 'poly';
-    postMessage({ n, ...r, left, smooth, ms: performance.now() - t }, { transfer: [r, left].flatMap(h => h ? [h.body.pos.buffer, h.body.idx.buffer, h.bottom.pos.buffer, h.bottom.idx.buffer, ...('caps' in h && h.caps ? [h.caps.pos.buffer, h.caps.idx.buffer] : [])] : []) });
+    postMessage({ n, ...r, left, smooth, moves, ms: performance.now() - t }, { transfer: [r, left].flatMap(h => h ? [h.body.pos.buffer, h.body.idx.buffer, h.bottom.pos.buffer, h.bottom.idx.buffer, ...('caps' in h && h.caps ? [h.caps.pos.buffer, h.caps.idx.buffer] : [])] : []) });
   } catch (err) {
     postMessage({ n, error: String(err) });
   }

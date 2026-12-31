@@ -11,7 +11,7 @@ type V3 = [number, number, number];
 export type Opening = { part: Part; solid: Manifold; code?: number; bit?: Bit; up: boolean; own?: true };
 export const CLEAR = 0.4, BIG = 400, SKIN = 1.2;      // air round a part; a far distance; the wall left between a panel-mount part's shoulder and its nut
 // real plug overmold max specs (USB-C 12.35 x 6.5; USB Micro-B 10.6 x 8.5, USB-IF Rev 1.01; HDMI-A 20.0 x 10.0, HDMI 1.4b)
-const PLUG_SPEC: Record<string, [number, number]> = { 'USB-C': [12.35, 6.5], 'micro-USB': [10.6, 8.5], HDMI: [20, 10] };
+export const PLUG_SPEC: Record<string, [number, number]> = { 'USB-C': [12.35, 6.5], 'micro-USB': [10.6, 8.5], HDMI: [20, 10] };
 /** Openings over a display: a window; a window with a recess round it for a 1 mm clear pane; a window with a 45 degree bevel (the enclosure dresses the last two). */
 export const WINDOWS = [-1, -9, -10];
 /** Wall-port codes: end A (-2), end B (-3), side A (-7), side B (-8). */

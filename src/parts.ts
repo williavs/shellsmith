@@ -32,7 +32,7 @@ const refuse = (q: Placed, [p, r]: ReturnType<typeof before>) => {
 let lifted: ReturnType<typeof before> | undefined;
 gizmo.addEventListener('dragging-changed', e => {
   if (e.value) { lifted = S.picked && before(S.picked.mesh); return; }
-  if (!(S.picked && lifted && refuse(S.picked, lifted))) rebuild();
+  if (!(S.picked && lifted && refuse(S.picked, lifted))) { if (S.picked) S.picked.auto = false; rebuild(); }
 });
 // an enclosure hangs a display (any part opening upward) against its ceiling: the part on screen goes where the case put it
 onBuilt.push(r => { for (const [id, z] of r.lifts ?? []) { const q = parts.find(q => q.id === id); if (q) q.mesh.position.z = z; } draw(); });
@@ -129,7 +129,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind, side, mount: src ? MOUNTS[src] : undefined });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK) || own, bare), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top, bare, snug, own,
+  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK) || own, bare), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top, bare, snug, own, auto: !at && !(to && to[3] !== undefined), seated: !!to && to[3] === undefined,
     drop: () => { select(); plate.remove(mesh); if (mesh.geometry !== full) mesh.geometry.dispose(); full.dispose(); forget(q.id); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
@@ -167,7 +167,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   };
   // a new kind of opening is a new place: out through a wall it turns to face one, up through the top it comes out from under the keys
   // (a light with no opening hides under the keys, under its clear switch)
-  hole.onchange = () => { const was = q.port; q.port = +hole.value; remeasure(q, q.mesh.geometry, q.mesh.geometry.userData.solids as Solid[] | undefined); showBits(); if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem, side: q.side, mount: q.mount }); rebuild(); draw(); };
+  hole.onchange = () => { const was = q.port; q.port = +hole.value; remeasure(q, q.mesh.geometry, q.mesh.geometry.userData.solids as Solid[] | undefined); showBits(); if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) { spot(mesh, { top: q.port ? top : undefined, port: q.port, stem, side: q.side, mount: q.mount }); q.auto = true; q.seated = false; } rebuild(); draw(); };
   // the name gets a line to itself (minus the shelf's product number), the controls the line under it
   const sizeOf = (g: THREE.BufferGeometry) => g.boundingBox!.getSize(new THREE.Vector3()).toArray().map(v => v.toFixed(0)).join(' × ');
   const nameEl = Object.assign(document.createElement('span'), { textContent: label(name), title: `${name}, ${sizeOf(geo)} mm` });
@@ -329,7 +329,7 @@ const nudge = (key: string, by = 1) => {
   if (!S.picked || !moves[key]) return false;
   const was = before(S.picked.mesh);
   moves[key](S.picked.mesh, by);
-  if (!refuse(S.picked, was)) { rebuild(); draw(); }
+  if (!refuse(S.picked, was)) { S.picked.auto = false; rebuild(); draw(); }
   return true;
 };
 $('#quarter').onclick = () => nudge('r');
