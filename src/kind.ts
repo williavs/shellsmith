@@ -45,6 +45,7 @@ const WANTS: [RegExp, Spot][] = [
 // bare connectors, whose solder lugs and pins fool the shape test: the end looked at in the file (also pins -3 for switches whose knob sits on end B, since wants() re-picks w.port === -3 via nose())
 const ENDS: Record<string, number> = {
   '3692 TRS Jack': -2, '805 slide switch': -8,
+  '1304 MicroLipo Charger V2': -3,                                                                                // its board end is the USB plug; the socket on -2 is the battery's
   'Button Switch THT: SW_Slide_SPDT_Straight_CK_OS102011MS2Q': -3,                                                 // knob on end B (-y, pins make y longest)
   'Slide_SPDT_PTH_11.6x4.0mm': -3,                                                                                 // knob on end B (-y, pins make y longest)
 };
