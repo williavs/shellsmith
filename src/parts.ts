@@ -105,6 +105,11 @@ function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: n
 }
 /** Rebuild a placed part's geometry with or without its pin-header solids, keeping its position and frame intact. */
 const bitKey = (b: Bit) => `${b.kind}:${b.wall ?? ''}:${b.plan.map(v => v.toFixed(0)).join()}`;
+function remeasure(q: Placed, geo: THREE.BufferGeometry, solids: Solid[] | undefined) {
+  const off = new Set(q.bits?.filter(b => !b.on).map(bitKey));
+  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, !!q.mount || !!q.own || q.src === PCB_JACK, q.bare));
+  for (const b of q.bits ?? []) if (off.has(bitKey(b))) b.on = false;        // the openings turned off stay off
+}
 export function setHeaders(q: Placed, on: boolean) {
   const entry = headerUI.get(q);
   if (!entry || !q.solids || q.headers === on) return;
@@ -115,9 +120,7 @@ export function setHeaders(q: Placed, on: boolean) {
   if (prev !== q.full) prev.dispose();
   geo.computeBoundingBox();
   q.mesh.position.z += was - low();                                              // its lowest point stays put: with headers it stands on its pins, without them it sits down where they were
-  const off = new Set(q.bits?.filter(b => !b.on).map(bitKey));
-  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, !!q.mount || !!q.own, q.bare));
-  for (const b of q.bits ?? []) if (off.has(bitKey(b))) b.on = false;        // the openings turned off stay off: the headers are not one of them
+  remeasure(q, geo, solids);
   forget(q.id);                                                                  // its new points go to the worker, which then remakes its hull
   entry.sync();
   rebuild();
@@ -175,7 +178,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   };
   // a new kind of opening is a new place: out through a wall it turns to face one, up through the top it comes out from under the keys
   // (a light with no opening hides under the keys, under its clear switch)
-  hole.onchange = () => { const was = q.port; q.port = +hole.value; showBits(); if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem, side: q.side, mount: q.mount }); rebuild(); draw(); };
+  hole.onchange = () => { const was = q.port; q.port = +hole.value; remeasure(q, q.mesh.geometry, q.mesh.geometry.userData.solids as Solid[] | undefined); showBits(); if (OUT.includes(q.port) || OUT.includes(was) || !was !== !q.port) spot(mesh, { top: q.port ? top : undefined, port: q.port, stem, side: q.side, mount: q.mount }); rebuild(); draw(); };
   // the name gets a line to itself (minus the shelf's product number), the controls the line under it
   const sizeOf = (g: THREE.BufferGeometry) => g.boundingBox!.getSize(new THREE.Vector3()).toArray().map(v => v.toFixed(0)).join(' × ');
   const nameEl = Object.assign(document.createElement('span'), { textContent: label(name), title: `${name}, ${sizeOf(geo)} mm` });
