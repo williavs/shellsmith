@@ -276,7 +276,9 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
   const noses = grown.flatMap((g, i) => {
     if (shy[i] === g) return [];
     const q = parts[i], n = threaded(q) ? g.subtract(shy[i]).add(rod(q, q.mount![1] + 0.5).transform(q.matrix as never)) : g.subtract(shy[i]);
-    return n.isEmpty() ? [] : n.decompose().flatMap(l => { const plan = l.project(), { min, max } = l.boundingBox(); return plan.isEmpty() || l.volume() < 1e-3 ? [] : [{ plan, lo: min[2], hi: max[2] }]; });
+    if (n.isEmpty()) return [];
+    if (!opens.some(o => o.own && o.part === q)) { const { min, max } = n.boundingBox(); return [{ plan: n.project(), lo: min[2], hi: max[2] }]; }
+    return n.decompose().flatMap(l => { const plan = l.project(), { min, max } = l.boundingBox(); return plan.isEmpty() || l.volume() < 1e-3 ? [] : [{ plan, lo: min[2], hi: max[2] }]; });
   });
   const fixed: Manifold[] = [], rimOff: Manifold[] = [];                      // what a seat or pillar keeps off; what a ceiling rim keeps off
 
