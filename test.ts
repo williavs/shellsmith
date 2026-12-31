@@ -4291,4 +4291,89 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   }
   release(from);
   console.log('ok  next10: buried-part warning (charybdis warns, lily58 clean), whole-word mic rule, own connector drops button bits'); }
+// box-ports: socket-sized wall openings, socket-wall priority, touchscreen windows, slide switches kept full-side, and hole.onchange remeasure
+{ const from = mark();
+  const mkNamed = (items: [string, THREE.BufferGeometry][]) => {
+    const solids: Solid[] = [];
+    let at = 0;
+    for (const [name, g] of items) { const n = g.attributes.position.count; solids.push({ name, start: at, count: n }); at += n; }
+    const geo = mergeGeometries(items.map(([, g]) => g))!;
+    geo.userData.solids = solids; geo.computeBoundingBox();
+    return { geo, solids };
+  };
+  const openW = (q: Part) => {
+    const op = openings(m, [q], { grill: 2, wall: 2.4, soft: 0 });
+    const bb = q.hull!.boundingBox(), onX = (q.port! > -4) === (bb.max[0] - bb.min[0] > bb.max[1] - bb.min[1]), s = q.port === -2 || q.port === -7 ? 1 : -1;
+    const up: [number, number, number] = onX ? [0, -90 * s, 0] : [90 * s, 0, 0];
+    const proj = op.opens.find(o => o.code === q.port)!.solid.rotate(up).project();
+    const lumps = proj.decompose(), b = proj.bounds();
+    return { n: lumps.length, w: onX ? b.max[1] - b.min[1] : b.max[0] - b.min[0], ws: lumps.map(l => { const lb = l.bounds(); return onX ? lb.max[1] - lb.min[1] : lb.max[0] - lb.min[0]; }) };
+  };
+  const I4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  // 1. USB-only board (flush USB-C on -3): narrows from 27.4 mm full board to ~13.34 mm socket hole, plug goes in
+  { const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(50, 23, 1.6)], ['USB_C_Receptacle', new THREE.BoxGeometry(7.5, 8.94, 3.2).translate(-21.25, 0, 2.4)]]);
+    const w = wants('3857 Adafruit Feather M4 Express', geo);
+    assert.equal(w.port, -3);
+    const f = bitsOf(geo, solids, w.port!, !!w.bare, !!w.own);
+    assert.equal(f.portBits.length, 1, 'USB-only board missing portBits');
+    const q: Part = { id: 1, name: 'usb-only', points: geo.attributes.position.array as Float32Array, portBits: f.portBits, port: w.port!, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
+    const ow = openW({ ...q, matrix: I4 });
+    assert.ok(ow.n === 1 && ow.w > 12.5 && ow.w < 14.5, `USB-only hole width ${ow.w.toFixed(2)} not socket-sized`);
+    const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', lid: 'screws', screws: 4 }, [q]);
+    const plug = m.Manifold.cube([60, 12.35, 6.5], true).translate([-55.05, 0, 2 - geo.boundingBox!.min.z + 2.4]);
+    assert.ok(plug.intersect(r.solid.add(r.base)).volume() < 0.01, 'USB-C plug hit case on USB-only board'); }
+  // 2. Two-socket board (barrel jack + USB-C on -3): two separate holes with solid wall between them
+  { const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(70, 54, 1.6)], ['DCJACK_2MM_PTH', new THREE.BoxGeometry(14, 9, 11).translate(-31, -18, 6.3)], ['USB_C_Receptacle', new THREE.BoxGeometry(8, 8.94, 3.2).translate(-31.8, 12, 2.4)]]);
+    const w = wants('6003 Metro RP2350', geo);
+    const f = bitsOf(geo, solids, w.port!, !!w.bare, !!w.own);
+    const q: Part = { id: 1, name: 'two-sock', points: geo.attributes.position.array as Float32Array, portBits: f.portBits, port: w.port!, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
+    const ow = openW({ ...q, matrix: I4 });
+    assert.equal(ow.n, 2, `two-socket board made ${ow.n} holes, expected 2`);
+    const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', lid: 'screws', screws: 4 }, [q]);
+    const wallBetween = r.solid.intersect(m.Manifold.cube([10, 6, 8], true).translate([-36.5, -3, 6]));
+    assert.ok(wallBetween.volume() > 5, `expected solid wall between two sockets, got ${wallBetween.volume().toFixed(2)} mm3`); }
+  // 3. Round board (micro-USB on -8, JST on -7): USB wall wins over nose(), micro-B 10.6 x 8.5 plug clears
+  { const { geo, solids } = mkNamed([['Board', new THREE.CylinderGeometry(25.4, 25.4, 1.6, 32).rotateX(Math.PI / 2).scale(1.02, 1, 1)], ['JST', new THREE.BoxGeometry(8, 6, 5).translate(0, 22.9, 3.3)], ['4UCONN_20329_V2', new THREE.BoxGeometry(8.8, 5.6, 3.0).translate(0, -22.6, 2.3)]]);
+    const w = wants('3000 Circuit Playground Classic', geo);
+    assert.equal(w.port, -8, `round board picked wall ${w.port}, expected -8 (micro-USB)`);
+    const f = bitsOf(geo, solids, w.port!, !!w.bare, !!w.own);
+    const q: Part = { id: 1, name: 'round', points: geo.attributes.position.array as Float32Array, portBits: f.portBits, port: w.port!, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
+    const ow = openW({ ...q, matrix: I4 });
+    assert.ok(ow.n === 1 && ow.w < 15, `round board hole width ${ow.w.toFixed(2)} >= 15 mm`);
+    const r = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', lid: 'screws', screws: 4 }, [q]);
+    const plug = m.Manifold.cube([10.6, 60, 8.5], true).translate([0, -55.45, 2 - geo.boundingBox!.min.z + 2.3]);
+    assert.ok(plug.intersect(r.solid.add(r.base)).volume() < 0.01, 'micro-B 10.6x8.5 plug hit case on round board'); }
+  // 4. Touchscreen board: opens up through a window (-1), USB stays a tickable wall bit
+  { const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(61, 92, 1.6)], ['LCD_Glass', new THREE.BoxGeometry(60, 90, 2).translate(0, 0, 1.8)], ['USB_C_Receptacle', new THREE.BoxGeometry(7.5, 8.94, 3.2).translate(-26.75, 0, -2.4)]]);
+    const w = wants('Waveshare ESP32-S3-Touch-LCD-3.5B', geo);
+    assert.equal(w.port, -1, `touchscreen got port ${w.port}, expected -1`);
+    const f = bitsOf(geo, solids, w.port!, !!w.bare, !!w.own);
+    assert.ok(f.bits.some(b => b.kind === 'socket' && b.what === 'USB-C' && b.wall === -8), 'touchscreen lost USB-C wall bit'); }
+  // 5. Slide switch unchanged on -8 (bare keeps full side), while non-bare -8 part shrinks to its protruding nose
+  { const { geo } = mkNamed([['Body', new THREE.BoxGeometry(11.7, 6, 4)], ['Lever', new THREE.BoxGeometry(2, 2, 2).translate(0, -4, 0)]]);
+    const wSw = wants('805 slide switch', geo.clone());
+    assert.equal(wSw.port, -8); assert.equal(wSw.bare, true);
+    const swW = openW({ id: 1, name: '805 slide switch', points: geo.attributes.position.array as Float32Array, port: -8, bare: true, matrix: I4 }).w;
+    const nbW = openW({ id: 2, name: 'panel-plug', points: geo.attributes.position.array as Float32Array, port: -8, bare: false, matrix: I4 }).w;
+    assert.ok(Math.abs(swW - 14.7) < 0.1, `slide switch full-side width ${swW.toFixed(2)} != 14.7`);
+    assert.ok(nbW < 9, `non-bare side port did not shrink to nose: ${nbW.toFixed(2)} mm`); }
+  // 6. Link / port-change bug: hole.onchange reruns measure() preserving off ticks by bitKey, old links decode identically
+  { const partsSrc = readFileSync(new URL('./src/parts.ts', import.meta.url), 'utf8');
+    const onchangeLine = partsSrc.split('\n').find(l => /hole\.onchange\s*=/.test(l)) ?? '';
+    assert.ok(/remeasure\(q,/.test(onchangeLine), `hole.onchange does not rerun measure() via remeasure: ${onchangeLine}`);
+    const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(40, 20, 1.6)], ['USB_C_Receptacle', new THREE.BoxGeometry(7.5, 8.94, 3.2).translate(-16.25, 0, 2.4)], ['LED_1', new THREE.BoxGeometry(2, 2, 1).translate(5, 0, 1.3)]]);
+    const bitKey = (b: Bit) => `${b.kind}:${b.wall ?? ''}:${b.plan.map(v => v.toFixed(0)).join()}`;
+    const bAt3 = bitsOf(geo, solids, -3).bits;
+    bAt3[0].on = false;                                                    // LED turned off at port=-3 (off=1)
+    assert.equal(encodeOff(bAt3), 1);
+    const offKeys = new Set(bAt3.filter(b => !b.on).map(bitKey));
+    const bAt0 = bitsOf(geo, solids, 0).bits;                              // port changed -3 -> 0: [USB-C@-3, LED]
+    for (const b of bAt0) if (offKeys.has(bitKey(b))) b.on = false;
+    const savedOff = encodeOff(bAt0);
+    assert.equal(savedOff, 2, `expected off=2 (LED at idx 1), got ${savedOff}`);
+    const reloaded = bitsOf(geo, solids, 0).bits;
+    reloaded.forEach((b, i) => { if (isBitOff(savedOff, i)) b.on = false; });
+    assert.deepEqual(reloaded.map(b => `${b.kind}:${b.on}`), ['socket:true', 'light:false']); }
+  release(from);
+  console.log('ok  box-ports: USB-only, two-socket, round board, touchscreen, slide switch unchanged, hole.onchange remeasure'); }
 console.log('all checks passed');
