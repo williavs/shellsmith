@@ -10,8 +10,8 @@ import { TWO_PERIM } from './screws.ts';
 type V3 = [number, number, number];
 export type Opening = { part: Part; solid: Manifold; code?: number; bit?: Bit; up: boolean; own?: true };
 export const CLEAR = 0.4, BIG = 400, SKIN = 1.2;      // air round a part; a far distance; the wall left between a panel-mount part's shoulder and its nut
-// real plug overmold max specs (USB Micro-B 10.6 x 8.5, USB-IF Rev 1.01; HDMI-A 20.0 x 10.0, HDMI 1.4b)
-const PLUG_SPEC: Record<string, [number, number]> = { 'micro-USB': [10.6, 8.5], HDMI: [20, 10] };
+// real plug overmold max specs (USB-C 12.35 x 6.5; USB Micro-B 10.6 x 8.5, USB-IF Rev 1.01; HDMI-A 20.0 x 10.0, HDMI 1.4b)
+const PLUG_SPEC: Record<string, [number, number]> = { 'USB-C': [12.35, 6.5], 'micro-USB': [10.6, 8.5], HDMI: [20, 10] };
 /** Openings over a display: a window; a window with a recess round it for a 1 mm clear pane; a window with a 45 degree bevel (the enclosure dresses the last two). */
 export const WINDOWS = [-1, -9, -10];
 /** Wall-port codes: end A (-2), end B (-3), side A (-7), side B (-8). */
@@ -206,11 +206,12 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
   const grow = (q: Part, h: Manifold) => q.stem === undefined && !q.pieces?.length ? h.minkowskiSum(Manifold.cube(2 * CLEAR, true)) : Manifold.union(piecesOf(m, q).map(c => c.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true))));
   const grown = hulls.map((h, i) => splits[i]?.grown || (threaded(parts[i]) && back(parts[i], parts[i].mount![1])) || (snug(parts[i]) && back(parts[i], wall + 2 * CLEAR)) || grow(parts[i], h));
   const upH = soft ? BIG : 60;
-  const gripOf = (face: CrossSection, onX: boolean, what?: string) => {
+  const gripOf = (face: CrossSection, onX: boolean, what?: string, zMid?: number) => {
     const base = face.offset(2.2, 'Miter', 2.2), spec = what ? PLUG_SPEC[what] : undefined;
     if (!spec) return base;
     const fb = face.bounds();
-    return base.add(CrossSection.square(onX ? [spec[1] + CLEAR, spec[0] + CLEAR] : [spec[0] + CLEAR, spec[1] + CLEAR], true).translate([(fb.min[0] + fb.max[0]) / 2, (fb.min[1] + fb.max[1]) / 2]));
+    return base.add(CrossSection.square(onX ? [spec[1] + CLEAR, spec[0] + CLEAR] : [spec[0] + CLEAR, spec[1] + CLEAR], true)
+      .translate([onX ? (zMid ?? (fb.min[0] + fb.max[0]) / 2) : (fb.min[0] + fb.max[0]) / 2, onX ? (fb.min[1] + fb.max[1]) / 2 : (zMid ?? (fb.min[1] + fb.max[1]) / 2)]));
   };
   const port = (q: Part, idx: number) => {
     if (q.port! > 0) return Manifold.cylinder(upH, q.port! / 2, q.port! / 2, 48);
@@ -323,7 +324,20 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     const cs = poly(bit.plan);
     if (cs.isEmpty()) return [];
     const tip = cs.extrude(Math.max(0.5, bit.hi - bit.lo)).translate([0, 0, bit.lo]).rotate(up), face = tip.project(), tb = tip.boundingBox();
-    const from = Math.min(tb.min[2], tb.max[2] - wall - 2), grip = gripOf(face, onX, bit.what);
+    // centre PLUG_SPEC on the socket's metal shell mouth (excluding THT solder legs behind the face)
+    let zMid: number | undefined;
+    if (bit.what && PLUG_SPEC[bit.what]) {
+      const [x0, x1, y0, y1] = bitBox(bit.plan), s = bit.wall === -2 || bit.wall === -7 ? 1 : -1, end = onX ? (s > 0 ? x1 : x0) : (s > 0 ? y1 : y0), P = q.points;
+      let z0 = Infinity, z1 = -Infinity;
+      for (let i = 0; i + 2 < P.length; i += 3) {
+        const x = P[i], y = P[i + 1], z = P[i + 2];
+        if (x >= x0 - 0.05 && x <= x1 + 0.05 && y >= y0 - 0.05 && y <= y1 + 0.05 && z >= bit.lo - 0.05 && z <= bit.hi + 0.05 && s * (end - (onX ? x : y)) <= 0.5) {
+          if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+      }
+      if (z0 <= z1) zMid = -s * (z0 + z1) / 2;
+    }
+    const from = Math.min(tb.min[2], tb.max[2] - wall - 2), grip = gripOf(face, onX, bit.what, zMid);
     if (!soft) return [[face.offset(1.5), from, 60], [grip, tb.max[2], 60]];
     const fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1], fcx = (fb.min[0] + fb.max[0]) / 2, fcy = (fb.min[1] + fb.max[1]) / 2;
     const plugCS = Math.max(fw, fh) >= 1.5 * Math.min(fw, fh)

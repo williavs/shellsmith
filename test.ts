@@ -4487,6 +4487,31 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const pmC = new THREE.Matrix4().fromArray(rClear.plate), jwC = pmC.clone().multiply(new THREE.Matrix4().makeTranslation(15, 34, -6));
     const ring = m.Manifold.cylinder(1.5, 5, 5, 48).rotate([-90, 0, 0]).translate([0, 4.5, 0]).transform(jwC.toArray() as never);
     assert.ok(ring.intersect(rClear.solid.add(rClear.base)).volume() > 5, 'plain keyboard threaded jack cut counterbore even though wall did not stand past tip'); }
+  // 14. USB-C plug room on nose path: rounded stadium metal shell (8.94 x 3.20, R=1.6) protruding on -3, wall pushed past socket by neighbor -> square 12.35 x 6.5 plug centred on metal shell hits 0 of built body
+  { const shell = mergeGeometries([
+      new THREE.BoxGeometry(7.5, 5.74, 3.2).translate(-19.75, 0, 2.4),
+      new THREE.CylinderGeometry(1.6, 1.6, 7.5, 24).rotateZ(Math.PI / 2).translate(-19.75, -2.87, 2.4),
+      new THREE.CylinderGeometry(1.6, 1.6, 7.5, 24).rotateZ(Math.PI / 2).translate(-19.75, 2.87, 2.4),
+    ])!;
+    const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(44, 18, 1.6)], ['USB_C_Receptacle', shell]]);
+    const f = bitsOf(geo, solids, -3);
+    const qUsb: Part = { id: 1, name: 'usbc-nose', points: geo.attributes.position.array as Float32Array, portBits: f.portBits, port: -3, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
+    assert.equal(openings(m, [{ ...qUsb, hull: undefined }], { grill: 2, wall: 2.4, soft: 0 }).opens.find(o => o.code === -3)!.own, undefined, 'USB-C board did not take the nose path');
+    const deepGeo = new THREE.BoxGeometry(54, 18, 6); deepGeo.computeBoundingBox();
+    const qDeep: Part = { id: 2, name: 'deeper', points: deepGeo.attributes.position.array as Float32Array, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,25,2 - deepGeo.boundingBox!.min.z,1] };
+    const r = box(m, { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4, wall: 2.4 }, [qUsb, qDeep]);
+    const plug = m.Manifold.cube([40, 12.35, 6.5], true).translate([-43.55, 0, r.parts[0].matrix[14] + 2.4]);
+    const hit = plug.intersect(r.solid.add(r.base)).volume();
+    assert.ok(hit < 1e-3, `USB-C 12.35x6.5 plug hit built body on nose path: ${hit.toFixed(2)} mm³`);
+    // THT-pin HDMI socket on wallCuts: pins extend 2.8 mm below PCB while metal shell is z=[0.8, 6.4] -> 20x10 plug centred on metal shell (z=3.6) hits 0
+    const hdmiTht = mergeGeometries([new THREE.BoxGeometry(12, 15, 5.6).translate(-19, 0, 3.6), new THREE.BoxGeometry(6, 14, 2.8).translate(-16, 0, -0.6)])!;
+    const hm = mkNamed([['Board', new THREE.BoxGeometry(50, 44, 1.6)], ['HDMI_MOLEX_47151-0001', hdmiTht]]);
+    const fh = bitsOf(hm.geo, hm.solids, -3);
+    const qHm: Part = { id: 3, name: 'hdmi-tht', points: hm.geo.attributes.position.array as Float32Array, portBits: fh.portBits, port: -3, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - hm.geo.boundingBox!.min.z,1] };
+    assert.equal(openings(m, [{ ...qHm, hull: undefined }], { grill: 2, wall: 2.4, soft: 0 }).opens.find(o => o.code === -3)!.own, true, 'THT HDMI did not take wallCuts path');
+    const rHm = box(m, { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4, wall: 2.4 }, [qHm]);
+    const hmHit = m.Manifold.cube([40, 20, 10], true).translate([-45.05, 0, rHm.parts[0].matrix[14] + 3.6]).intersect(rHm.solid.add(rHm.base)).volume();
+    assert.ok(hmHit < 1e-3, `THT HDMI 20x10 plug centred on metal shell hit built body: ${hmHit.toFixed(2)} mm³`); }
   release(from);
-  console.log('ok  box-ports: USB-only, two-socket, built Metro wall, round board, touchscreen + overhanging-glass USB, slide switch, remeasureBits, rulings A-E'); }
+  console.log('ok  box-ports: USB-only, two-socket, built Metro wall, round board, touchscreen + overhanging-glass USB, slide switch, remeasureBits, rulings A-E, USB-C nose'); }
 console.log('all checks passed');
