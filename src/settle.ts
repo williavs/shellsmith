@@ -145,7 +145,7 @@ function slideOutward(q: Part, mesh: THREE.Mesh, bore: number): boolean {
   const sign = q.port === -2 || q.port === -7 ? 1 : -1;
   const dir = new THREE.Vector3(onX ? sign : 0, onX ? 0 : sign, 0).applyQuaternion(oq);
   const others = parts.filter(o => o.id !== q.id).map(o => boxOf(o.mesh));
-  const target = S.p.soft > 0 ? Math.min(setbackOf(q.mount), DEEP - 1) : 0.5;
+  const target = S.p.soft > 0 ? Math.max(Math.min(setbackOf(q.mount), DEEP - 1), DEEP - 2) : 0.5;
   for (let d = Math.max(0, bore - target); d >= 1; d -= 1) {
     mesh.position.set(op.x + dir.x * d, op.y + dir.y * d, op.z);
     mesh.updateMatrix();
@@ -161,10 +161,20 @@ function slideOutward(q: Part, mesh: THREE.Mesh, bore: number): boolean {
   return false;
 }
 
+/** Which case wall a part's port faces in plate frame: 0 = back (+Y), 1 = left (-X), 2 = front (-Y), 3 = right (+X). */
+function wallTurnOf(mesh: THREE.Mesh, port: number): number {
+  const size = mesh.geometry.boundingBox!.getSize(new THREE.Vector3());
+  const onX = (port > -4) === (size.x > size.y);
+  const sign = port === -2 || port === -7 ? 1 : -1;
+  const dir = new THREE.Vector3(onX ? sign : 0, onX ? 0 : sign, 0).applyQuaternion(mesh.quaternion);
+  if (Math.abs(dir.y) >= Math.abs(dir.x)) return dir.y >= 0 ? 0 : 2;
+  return dir.x < 0 ? 1 : 3;
+}
+
 /** Re-place a wall part via spot()'s outline-aware search, keeping the move only if it actually moved and clears keys. */
-function gridOutward(q: Part, mesh: THREE.Mesh): boolean {
+function gridOutward(q: Part, mesh: THREE.Mesh, allowedWalls?: readonly number[]): boolean {
   const op = mesh.position.clone(), oq = mesh.quaternion.clone();
-  spot(mesh, { top: q.top, port: q.port, stem: q.stem, side: q.side ?? 0, mount: q.mount, outward: true });
+  spot(mesh, { top: q.top, port: q.port, stem: q.stem, side: q.side ?? 0, mount: q.mount, outward: true, walls: allowedWalls });
   mesh.updateMatrix();
   const moved = op.distanceTo(mesh.position) > 0.2 || Math.abs(oq.angleTo(mesh.quaternion)) > 0.05;
   if (moved && !inKeys(mesh, q.side ?? 0)) {
@@ -176,10 +186,10 @@ function gridOutward(q: Part, mesh: THREE.Mesh): boolean {
 }
 
 /** Move one buried part: seated parts prefer a straight slide along their seat's port ray; unseated parts prefer the outline grid. */
-function movePart(q: Part, mesh: THREE.Mesh, bore: number, mode: 'auto' | 'grid'): boolean {
-  if (mode === 'grid') return gridOutward(q, mesh);
-  if (q.seated) return slideOutward(q, mesh, bore) || gridOutward(q, mesh);
-  return gridOutward(q, mesh) || slideOutward(q, mesh, bore);
+function movePart(q: Part, mesh: THREE.Mesh, bore: number, mode: 'auto' | 'grid', allowedWalls?: readonly number[]): boolean {
+  if (mode === 'grid') return gridOutward(q, mesh, allowedWalls);
+  if (q.seated) return slideOutward(q, mesh, bore) || gridOutward(q, mesh, allowedWalls);
+  return gridOutward(q, mesh, allowedWalls) || slideOutward(q, mesh, bore);
 }
 
 /** Core settle state machine as a generator yielding right before each candidate rebuild (so worker.ts can cancel between builds). */
@@ -253,8 +263,23 @@ function* settleLoop<H extends BuiltHalf>(
       return mp;
     })();
 
+    const buriedCount = (pr: Pair) => walls.filter(q => boreOf(pr, q) > DEEP).length;
+    const maxGrowthOf = (pr: Pair) => {
+      const bHs = hsOf(base), cHs = hsOf(pr);
+      let g = 0;
+      for (let hi = 0; hi < bHs.length; hi++) {
+        const bH = bHs[hi], cH = cHs[hi];
+        g = Math.max(g, cH.size[0] - bH.size[0], cH.size[1] - bH.size[1], cH.size[2] - bH.size[2]);
+      }
+      return g;
+    };
+    const isBetter = (cand: Pair, cur: Pair) => {
+      const cb = buriedCount(cand), bb = buriedCount(cur);
+      return cb < bb || (cb === bb && maxGrowthOf(cand) < maxGrowthOf(cur) - 0.05);
+    };
+
     const checkKeep = (cand: Pair): KeepReject | '' => {
-      if (walls.filter(q => boreOf(cand, q) > DEEP).length >= walls.filter(q => boreOf(best, q) > DEEP).length) return 'not_fewer';
+      if (buriedCount(cand) >= buriedCount(base)) return 'not_fewer';
       const bHs = hsOf(base), cHs = hsOf(cand);
       for (let hi = 0; hi < bHs.length; hi++) {
         const bH = bHs[hi], cH = cHs[hi];
@@ -275,14 +300,63 @@ function* settleLoop<H extends BuiltHalf>(
       return plugBlocked ? 'plug' : '';
     };
 
-    const tryMove = (pair: Pair, qs: Part[], mode: 'auto' | 'grid'): boolean => {
+    const triedByPart = new Map<number, Set<number>>(), failedByPart = new Map<number, Set<number>>();
+    const setOf = (mp: Map<number, Set<number>>, id: number) => {
+      let s = mp.get(id);
+      if (!s) mp.set(id, s = new Set());
+      return s;
+    };
+    const triedOf = (id: number) => setOf(triedByPart, id);
+    const failedOf = (id: number) => setOf(failedByPart, id);
+    const untriedOf = (id: number) => [0, 1, 3].filter(w => !triedOf(id).has(w));
+    const baseWallOf = new Map(walls.map(q => [q.id, wallTurnOf(meshOf(q), q.port!)]));
+
+    const areaOf = (q: Part) => {
+      const sz = meshOf(q).geometry.boundingBox!.getSize(new THREE.Vector3());
+      return sz.x * sz.y;
+    };
+
+    const tryMove = (pair: Pair, qs: Part[], mode: 'auto' | 'grid', untriedIds?: ReadonlySet<number>): boolean => {
       S.last = { ...pair.r, left: pair.left } as unknown as typeof S.last;
+      // Place larger parts first so a small jack does not steal a large controller's bay; hide the other moving parts so stale poses/ways do not block.
+      const moving = qs.filter(q => boreOf(pair, q) > DEEP).sort((a, b) => areaOf(b) - areaOf(a) || boreOf(pair, b) - boreOf(pair, a));
+      if (!moving.length) return false;
+      const savedParts = [...parts];
+      const movingIds = new Set(moving.map(q => q.id));
+      const hidden = parts.filter(o => movingIds.has(o.id));
+      parts.splice(0, parts.length, ...parts.filter(o => !movingIds.has(o.id)));
       let moved = false;
-      for (const q of qs) {
-        const b = boreOf(pair, q);
-        if (b > DEEP && movePart(q, meshOf(q), b, mode)) moved = true;
+      try {
+        for (const q of moving) {
+          const b = boreOf(pair, q);
+          const placedObj = hidden.find(o => o.id === q.id)!;
+          const bad = failedOf(q.id);
+          const rem = untriedIds?.has(q.id)
+            ? untriedOf(q.id).filter(w => !bad.has(w))
+            : bad.size ? [0, 1, 3].filter(w => !bad.has(w)) : undefined;
+          const allowed = rem && rem.length ? rem : undefined;
+          if (movePart(q, placedObj.mesh, b, mode, allowed)) moved = true;
+          parts.push(placedObj);
+        }
+      } finally {
+        parts.splice(0, parts.length, ...savedParts);
       }
       return moved;
+    };
+
+    const noteWalls = (qs: Part[], mode: 'auto' | 'grid', prev?: Pair, next?: Pair, why?: KeepReject | '') => {
+      for (const q of qs) {
+        const w = wallTurnOf(meshOf(q), q.port!);
+        const usedGrid = mode === 'grid' || !q.seated || w !== baseWallOf.get(q.id);
+        if (!usedGrid) continue;
+        // Keep a wall open for at most one chain step (after extra #1) if it meaningfully reduced this part's bore without breaking invariants.
+        const stillProgressing = extra === 1 && prev && next && (why === 'not_fewer' || why === 'buried' || !why)
+          && boreOf(next, q) > DEEP && boreOf(next, q) < boreOf(prev, q) - 1;
+        if (!stillProgressing) {
+          triedOf(q.id).add(w);
+          if (next && (boreOf(next, q) > DEEP || why === 'plug' || why === 'split' || why === 'screws' || why === 'warn')) failedOf(q.id).add(w);
+        }
+      }
     };
 
     const initial = buriedIn(base);
@@ -291,7 +365,7 @@ function* settleLoop<H extends BuiltHalf>(
     // Pass 1: joint moves on all currently buried auto parts, chaining from the measured outline while progress is being made
     while (extra < 3) {
       const targets = buriedIn(work);
-      if (!targets.length || !tryMove(work, targets, 'auto')) {
+      if (!targets.length || !tryMove(work, targets, 'auto', work !== base ? new Set(targets.map(q => q.id)) : undefined)) {
         if (work !== base) restore(bestMats);
         break;
       }
@@ -299,17 +373,22 @@ function* settleLoop<H extends BuiltHalf>(
       extra++;
       const cand = rebuild();
       const why = checkKeep(cand);
+      noteWalls(targets, 'auto', work, cand, why);
       if (!why) {
-        best = cand;
-        bestMats = snap();
+        if (isBetter(cand, best)) {
+          best = cand;
+          bestMats = snap();
+        }
         work = cand;
         freeUnused([best, work]);
+        if (!buriedIn(work).length) break;
         continue;
       }
-      // If a move pushed another auto part into a wall or meaningfully reduced total buried excess without breaking invariants, chain once more
+      // If a move pushed another auto part into a wall or meaningfully reduced total buried excess without making a seated slide worse, chain once more
       const chainable = why === 'not_fewer' || why === 'buried';
       const pushedAuto = walls.some(q => q.auto && boreOf(work, q) <= DEEP && boreOf(cand, q) > DEEP);
-      const madeProgress = excessSum(cand) < excessSum(work) - 1;
+      const slideWorsened = targets.some(q => q.seated && boreOf(cand, q) > boreOf(work, q) + 0.5);
+      const madeProgress = !slideWorsened && excessSum(cand) < excessSum(work) - 1;
       if (extra < 3 && chainable && buriedIn(cand).length && (pushedAuto || madeProgress)) {
         work = cand;
         freeUnused([best, work]);
@@ -322,18 +401,40 @@ function* settleLoop<H extends BuiltHalf>(
       break;
     }
 
-    // Pass 2: if a joint move failed, retry each initially buried part individually; otherwise if a seated part is still buried, try the outline grid
-    if (extra < 3 && buriedIn(best).length) {
-      const retryTargets = jointFailed ? initial : buriedIn(best).filter(q => q.seated);
-      const retryMode: 'auto' | 'grid' = jointFailed ? 'auto' : 'grid';
-      for (const q of retryTargets) {
+    // Pass 2: if buried parts remain, try untried allowed walls via grid search (e.g. after a slide or a wall that failed plug/split/screws)
+    while (extra < 3 && buriedIn(best).length) {
+      const targetQs = buriedIn(best);
+      if (!targetQs.some(q => untriedOf(q.id).length > 0)) break;
+      restore(bestMats);
+      if (!tryMove(best, targetQs, 'grid', new Set(targetQs.map(q => q.id)))) {
+        restore(bestMats);
+        break;
+      }
+      const candMats = snap();
+      if (yield) { cancelled = true; restore(baseMats); return { r: base.r, left: base.left, settled: false, cancelled: true }; }
+      extra++;
+      const cand = rebuild();
+      const why = checkKeep(cand);
+      noteWalls(targetQs, 'grid', best, cand, why);
+      if (!why && isBetter(cand, best)) {
+        best = cand;
+        bestMats = candMats;
+        work = best;
+      }
+      freeUnused([best]);
+      restore(bestMats);
+    }
+
+    // Pass 2b: if a joint move failed and buried parts still remain, retry each initially buried part individually
+    if (extra < 3 && buriedIn(best).length && jointFailed) {
+      for (const q of initial) {
         if (extra >= 3 || boreOf(best, q) <= DEEP) continue;
-        if (!tryMove(best, [q], retryMode)) continue;
+        if (!tryMove(best, [q], 'auto')) continue;
         if (yield) { cancelled = true; restore(baseMats); return { r: base.r, left: base.left, settled: false, cancelled: true }; }
         extra++;
         const cand = rebuild();
         const why = checkKeep(cand);
-        if (!why) {
+        if (!why && isBetter(cand, best)) {
           best = cand;
           bestMats = snap();
           work = best;
@@ -343,6 +444,64 @@ function* settleLoop<H extends BuiltHalf>(
         freeUnused([best]);
         restore(bestMats);
       }
+    }
+
+    // Pass 3: when a passing build still grows the case by >= 1 mm and budget remains, try an alternate allowed wall for the moved part
+    // protruding furthest outside the baseline outline while letting other parts keep their best wall; stop early once growth < 1 mm.
+    const baseOutlineBoxes = hsOf(base).map(h => {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const ring of h.outline ?? []) for (const [px, py] of ring) {
+        if (px < x0) x0 = px; if (px > x1) x1 = px;
+        if (py < y0) y0 = py; if (py > y1) y1 = py;
+      }
+      return { x0, x1, y0, y1, z1: h.size[2], M: new THREE.Matrix4().fromArray(h.plate) };
+    });
+    const partProtrusion = (q: Part) => {
+      const idx = ps.indexOf(q);
+      const pad = S.p.soft > 0 ? setbackOf() + (S.p.finish === 'poly' ? 2 : 0) : S.p.wall + 0.4;
+      const bb = new THREE.Box3().copy(parts[idx].mesh.geometry.boundingBox!).applyMatrix4(new THREE.Matrix4().fromArray(bestMats[idx])).expandByScalar(pad);
+      const tmp = new THREE.Vector3();
+      let g = 0;
+      for (const b of baseOutlineBoxes) {
+        if (!Number.isFinite(b.x0)) continue;
+        for (let ci = 0; ci < 8; ci++) {
+          tmp.set(ci & 1 ? bb.max.x : bb.min.x, ci & 2 ? bb.max.y : bb.min.y, ci & 4 ? bb.max.z : bb.min.z).applyMatrix4(b.M);
+          g = Math.max(g, b.x0 - tmp.x, tmp.x - b.x1, b.y0 - tmp.y, tmp.y - b.y1, tmp.z - b.z1);
+        }
+      }
+      return g;
+    };
+    while (extra < 3 && best !== base && maxGrowthOf(best) >= 1) {
+      const pick = [...initial].filter(q => untriedOf(q.id).length > 0).sort((a, b) => triedOf(a.id).size - triedOf(b.id).size || partProtrusion(b) - partProtrusion(a))[0];
+      if (!pick) break;
+      restore(bestMats);
+      // Keep the other parts at their proven working positions in `best` and re-place only the most protruding part against the baseline outline.
+      S.last = { ...base.r, left: base.left } as unknown as typeof S.last;
+      const bad = failedOf(pick.id);
+      const allowed = untriedOf(pick.id).filter(w => !bad.has(w));
+      if (!allowed.length || !gridOutward(pick, meshOf(pick), allowed)) {
+        triedOf(pick.id).add(wallTurnOf(meshOf(pick), pick.port!));
+        restore(bestMats);
+        continue;
+      }
+      const candMats = snap();
+      const sameAsBest = candMats.every((row, i) => row.every((v, k) => Math.abs(v - bestMats[i][k]) <= 1e-4));
+      if (sameAsBest) {
+        noteWalls([pick], 'grid');
+        restore(bestMats);
+        continue;
+      }
+      if (yield) { cancelled = true; restore(baseMats); return { r: base.r, left: base.left, settled: false, cancelled: true }; }
+      extra++;
+      const cand = rebuild();
+      const why = checkKeep(cand);
+      noteWalls([pick], 'grid', best, cand, why);
+      if (!why && isBetter(cand, best)) {
+        best = cand;
+        bestMats = candMats;
+      }
+      freeUnused([best]);
+      restore(bestMats);
     }
 
     restore(bestMats);

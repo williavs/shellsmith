@@ -10,9 +10,9 @@ const RAISE = 1000;                                               // one mm of e
 const STEP = 3, WIRE = 5;                                         // WIRE: a mm further from the first part (the controller, in a setup) costs this many mm2: everything wires back to it
 
 type P = [number, number];
-/** Furthest positive intersection distance of ray (ox, oy) + t*(dx, dy) with a 2D polygon outline (0 when outside or grazing). */
-function rayExit(polys: P[][], ox: number, oy: number, dx: number, dy: number) {
-  let far = -Infinity, hits = 0;
+/** Positive/negative line-polygon crossing intervals along (ox, oy) + t*(dx, dy); each [a, b] is a segment inside `polys`. */
+function rayIntervals(polys: P[][], ox: number, oy: number, dx: number, dy: number): [number, number][] {
+  const ts: number[] = [];
   for (const ring of polys) {
     for (let i = 0, n = ring.length; i < n; i++) {
       const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % n];
@@ -20,13 +20,19 @@ function rayExit(polys: P[][], ox: number, oy: number, dx: number, dy: number) {
       if (Math.abs(det) < 1e-10) continue;
       const rx = ax - ox, ry = ay - oy;
       const u = (rx * dy - ry * dx) / det;
-      if (u >= -1e-7 && u <= 1 + 1e-7) {
-        far = Math.max(far, (rx * ey - ry * ex) / det);
-        hits++;
-      }
+      if (u >= 0 && u < 1) ts.push((rx * ey - ry * ex) / det);
     }
   }
-  return hits >= 2 && far > 0 ? far : 0;
+  ts.sort((a, b) => a - b);
+  const ivs: [number, number][] = [];
+  for (let i = 0; i + 1 < ts.length; i += 2) ivs.push([ts[i], ts[i + 1]]);
+  return ivs;
+}
+/** Furthest positive intersection distance of ray (ox, oy) + t*(dx, dy) with a 2D polygon outline (0 when outside or grazing). */
+function rayExit(polys: P[][], ox: number, oy: number, dx: number, dy: number) {
+  const ivs = rayIntervals(polys, ox, oy, dx, dy);
+  const far = ivs.length ? ivs[ivs.length - 1][1] : 0;
+  return far > 0 ? far : 0;
 }
 const cross = (o: P, a: P, b: P) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
 /** Convex hull of 2D points (CCW ring). */
@@ -190,7 +196,7 @@ export function inKeys(mesh: THREE.Mesh, side = 0) {
   return allKeys(side).some(k => b.max.z > floorOf(k) - 0.5 && !apart(k));
 }
 
-export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, side, mount, outward }: Spot & { outward?: boolean }) {
+export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, side, mount, outward, walls }: Spot & { outward?: boolean; walls?: readonly number[] }) {
   const box = mesh.geometry.boundingBox!, size = box.getSize(new THREE.Vector3()), pitch = S.p.pitch;
   const keys = allKeys(side), tiles = S.p.soft > 0 ? uniqKeys(halves(side).flatMap(h => h.all ?? h.keys)) : keys;
   const Ms = halves(side).map(h => new THREE.Matrix4().fromArray(h.plate)), v = new THREE.Vector3();   // each half's own plate lift
@@ -303,55 +309,158 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, side, 
       return over(k, x + tm * dx, y + tm * dy, 3.6 + Math.abs(dx) * (t2 - t1), 3.6 + Math.abs(dy) * (t2 - t1), body, body);
     });
   });
-  // When settling a buried wall part (outward: true), price candidates against the real measured outline and try side walls only if the back wall cannot reach <= DEEP
+  // First placement (not outward) stays byte-identical to the baseline grid search.
   const hs = halves(side);
   const useOut = !!outward && wall && hs.every(h => !!h.outline?.length);
-  const setback = useOut ? setbackOf(mount) : 0;
-  const baseHulls = useOut && S.p.soft > 0 ? hs.map(h => hull(h.outline!.flat())) : [];
-  const wallGap = (mx: number, my: number, mz: number, dx: number, dy: number, cand?: P[]) => hs.reduce((d, h, i) => {
-    const m = h.plate;
-    const ux = m[0] * dx + m[4] * dy, uy = m[1] * dx + m[5] * dy, uz = m[2] * dx + m[6] * dy;
-    const ul = Math.hypot(ux, uy, uz) || 1, hz = Math.hypot(ux / ul, uy / ul);
-    if (hz < 1e-4) return d;
-    const w = v.set(mx, my, mz).applyMatrix4(Ms[i]), wx = w.x, wy = w.y;
-    const rx = ux / ul / hz, ry = uy / ul / hz;
-    const out = rayExit(h.outline!, wx, wy, rx, ry) / hz;
-    if (out > 0 || S.p.soft <= 0 || !cand) return Math.max(d, out);
-    // outside the current outline on a styled case: estimate how far a convex soft wrap around this candidate would extend
-    const grown = hull([...baseHulls[i], ...cand.map(([a, b]): P => { const q = v.set(a, b, mz).applyMatrix4(Ms[i]); return [q.x, q.y]; })]);
-    return Math.max(d, rayExit([grown], wx, wy, rx, ry) / hz);
-  }, 0);
-
-  let best: number[] | undefined, bestWallD = Infinity;
-  const dirs: [number, number, number][] = wall ? (useOut ? [[0, 0, 1], [1, -1, 0], [3, 1, 0]] : [[0, 0, 1]]) : [[0, 0, 1], [1, 0, 1]];
-  for (const [turn, dx, dy] of dirs) {
-    if (wall && turn && bestWallD <= DEEP) break;                                 // side walls only if the back wall could not clear DEEP
-    const w = wall ? (turn ? long : wide) : turn ? size.y : size.x;
-    const h = wall ? (turn ? wide : long) : turn ? size.x : size.y;
-    const cands: [number, number, Key[]][] = [];
-    if (wall && turn) {
-      const xm = (Math.min(...xs) + Math.max(...xs)) / 2;
-      for (let y = Math.min(...ys) - pitch - h; y <= Math.max(...ys) + pitch + h; y += STEP) {
-        const d = wallGap(xm, y, beside, dx, 0);
-        if (d > 0) cands.push([xm + dx * (d - setback - w / 2), y, []]);
-      }
-    } else {
+  if (!useOut) {
+    let best: number[] | undefined;
+    for (const turn of wall ? [0] : [0, 1]) {
+      const w = wall ? wide : turn ? size.y : size.x, h = wall ? long : turn ? size.x : size.y;
       for (let x = Math.min(...xs) - pitch - w; x <= Math.max(...xs) + pitch + w; x += STEP) {
         const lane = keys.filter(k => over(k, x, 0, w, 1e4, body, 0)), back = Math.max(...lane.map(k => k.y));     // the keys it is level with, across
         // through a wall: under the keys with its end level with the wall's outside, or wholly behind them; beside them, anywhere
-        const rows = wall && lane.length
-          ? [back + edge - h / 2, back + body + h / 2 + 0.5]
-          : Array.from({ length: Math.ceil((Math.max(...ys) - Math.min(...ys) + 2 * (pitch + h)) / STEP) }, (_, i) => Math.min(...ys) - pitch - h + i * STEP);
-        if (useOut) {
-          const y0 = lane.length ? back + edge - h / 2 : (Math.min(...ys) + Math.max(...ys)) / 2;
-          const d0 = wallGap(x, y0 + h / 2, beside, 0, 1);
-          if (d0 > DEEP) rows.push(y0 + d0 - setback);                            // push directly out to the measured wall exit in this lane
+        const rows = wall && lane.length ? [back + edge - h / 2, back + body + h / 2 + 0.5] : Array.from({ length: Math.ceil((Math.max(...ys) - Math.min(...ys) + 2 * (pitch + h)) / STEP) }, (_, i) => Math.min(...ys) - pitch - h + i * STEP);
+        for (const y of rows) {
+          if (taken(x, y, w, h) || wall && taken(x, y + 500, w, 1000 - h)) continue;                              // on another part, or one stands between it and the back wall
+          const lean = S.p.soft > 0 ? deepOf() : 0;
+          const under = tiles.filter(k => {
+            const hx = S.p.soft > 0 ? body + ((k.w ?? 1) - 1) * pitch / 2 : body, hy = S.p.soft > 0 ? body + ((k.h ?? 1) - 1) * pitch / 2 : body;
+            if (!lean || k.m[10] > 0.999) return over(k, x, y, w, h, hx, hy);
+            const d = 2 * Math.sqrt(Math.max(0, 1 - k.m[10] * k.m[10]));
+            return over(k, x, y, w, h, hx + d, hy + d) || over({ ...k, x: k.x - lean * k.m[8], y: k.y - lean * k.m[9] }, x, y, w, h, hx + d, hy + d);
+          });
+          if (shows && (under.length || lane.some(k => k.y > y) || tiles.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1)))) continue;   // clear of the caps too, and never in front of a key: that is where the hand rests
+          const z = under.length ? hang(tiles.filter(k => over(k, x, y, w, h, (S.p.soft > 0 ? (k.w ?? 1) : 1) * pitch * 0.7, (S.p.soft > 0 ? (k.h ?? 1) : 1) * pitch * 0.7))) : beside, off = room(corners(x, y, w, h), z);
+          const postPen = S.p.soft > 0 && stem !== undefined && postBlocked(x, y, z) ? RAISE * 10 : 0;
+          const cost = RAISE * Math.max(0, 1 - off) + postPen + hullArea([...have, ...corners(x, y, w, h)]) - area - 0.01 * y + (hub ? WIRE * Math.hypot(x - hub.x, y - hub.y) : 0);
+          if (cost < (best?.[4] ?? Infinity)) best = [x, y, z, turn, cost];
         }
-        for (const y of rows) cands.push([x, y, lane]);
       }
     }
-    for (const [x, y, lane] of cands) {
-      if (taken(x, y, w, h) || wall && taken(x + dx * 500, y + dy * 500, dx ? 1000 - w : w, dy ? 1000 - h : h)) continue;   // on another part, or one stands between it and its wall
+    if (!best) return;                                                // ponytail: nowhere at all cannot happen while the search runs past the keys on every side
+    mesh.rotation.set(0, 0, face + best[3] * Math.PI / 2);
+    mesh.position.set(best[0], best[1], best[2]);
+    return;
+  }
+
+  // Outward mode (after a measured build): search back, inner side and outer side (NEVER front), pricing every place by how much
+  // it grows the BUILT outline; wire distance to the controller only breaks ties.
+  const setback = setbackOf(mount);
+  // Matches geom.ts outerW padding around parts: innerReach + CLEAR (+ 2 + 0.15*tuck poly miter pad), or wall + CLEAR on plain.
+  const polyTuck = S.p.soft > 0 && S.p.finish === 'poly' && !(S.p.hinge && !PRESETS[S.p.preset]?.one) ? S.p.soft * 0.6 : 0;
+  const polyPad = S.p.soft > 0 && S.p.finish === 'poly' ? 2 + 0.15 * polyTuck : 0;
+  const flushSet = Math.max(0, Math.min(setback, DEEP - 1) - polyPad);
+  const padSide = S.p.soft > 0 ? setbackOf() + polyPad : S.p.wall + CLEAR;
+  const padPort = S.p.soft > 0 ? Math.max(setback + polyPad, mount ? padSide - mount[1] : 0) : 0;
+  const halfInfo = hs.map(h => {
+    const bh = hull(h.outline!.flat());
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [px, py] of bh) {
+      if (px < x0) x0 = px; if (px > x1) x1 = px;
+      if (py < y0) y0 = py; if (py > y1) y1 = py;
+    }
+    return { bh, bhArea: hullArea(bh), x0, x1, y0, y1, z1: h.size[2] };
+  });
+  const worldRay = (mx: number, my: number, mz: number, dx: number, dy: number, i: number) => {
+    const m = hs[i].plate;
+    const ux = m[0] * dx + m[4] * dy, uy = m[1] * dx + m[5] * dy, uz = m[2] * dx + m[6] * dy;
+    const ul = Math.hypot(ux, uy, uz) || 1, hz = Math.hypot(ux / ul, uy / ul);
+    if (hz < 1e-4) return undefined;
+    const w = v.set(mx, my, mz).applyMatrix4(Ms[i]);
+    return { wx: w.x, wy: w.y, rx: ux / ul / hz, ry: uy / ul / hz, hz };
+  };
+  const wallGap = (mx: number, my: number, mz: number, dx: number, dy: number, cand?: P[]) => hs.reduce((d, h, i) => {
+    const ray = worldRay(mx, my, mz, dx, dy, i);
+    if (!ray) return d;
+    const out = rayExit(h.outline!, ray.wx, ray.wy, ray.rx, ray.ry) / ray.hz;
+    if (out > 0 || S.p.soft <= 0 || !cand) return Math.max(d, out);
+    // Outside the current outline on a styled case: estimate how far a convex soft wrap around this candidate would extend.
+    const grown = hull([...halfInfo[i].bh, ...cand.map(([a, b]): P => { const q = v.set(a, b, mz).applyMatrix4(Ms[i]); return [q.x, q.y]; })]);
+    return Math.max(d, rayExit([grown], ray.wx, ray.wy, ray.rx, ray.ry) / ray.hz);
+  }, 0);
+  const plugClearInOutline = (mx: number, my: number, mz: number, dx: number, dy: number, halfSpan: number) => {
+    // Check centerline and both edges of the plug width (10 mm TRS / 12.35 mm USB-C) for re-entry into another lobe within 40 mm,
+    // or an edge ray deeply buried inside a perpendicular step/corner (e.g. a thumb-cluster notch wall).
+    const px = -dy, py = dx;
+    for (let i = 0; i < hs.length; i++) {
+      for (const s of [-halfSpan, 0, halfSpan]) {
+        const ray = worldRay(mx + px * s, my + py * s, mz, dx, dy, i);
+        if (!ray) continue;
+        const ivs = rayIntervals(hs[i].outline!, ray.wx, ray.wy, ray.rx, ray.ry);
+        if (ivs.some(([a, b]) => (a > 0.05 && a < 40 * ray.hz && b - a > 0.1) || (s !== 0 && a <= 0.05 && b > (DEEP + halfSpan) * ray.hz))) return false;
+      }
+    }
+    return true;
+  };
+  const builtGrowth = (x: number, y: number, z: number, w: number, h: number, dx: number, dy: number) => {
+    // Footprint expanded to the case outer wall: port face adds padPort, non-port sides add padSide.
+    const x0 = x - w / 2 - (dx < 0 ? padPort : padSide), x1 = x + w / 2 + (dx > 0 ? padPort : padSide);
+    const y0 = y - h / 2 - (dy < 0 ? padPort : padSide), y1 = y + h / 2 + (dy > 0 ? padPort : padSide);
+    const ext: P[] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let bboxGrow = 0, areaGrow = 0;
+    for (let i = 0; i < hs.length; i++) {
+      const info = halfInfo[i];
+      const wPts: P[] = [];
+      for (const [a, b] of ext) {
+        const lo = v.set(a, b, z + box.min.z).applyMatrix4(Ms[i]);
+        const hi = v.set(a, b, z + box.max.z + S.p.wall + CLEAR).applyMatrix4(Ms[i]);
+        wPts.push([lo.x, lo.y], [hi.x, hi.y]);
+        bboxGrow = Math.max(
+          bboxGrow,
+          info.x0 - lo.x, lo.x - info.x1, info.y0 - lo.y, lo.y - info.y1,
+          info.x0 - hi.x, hi.x - info.x1, info.y0 - hi.y, hi.y - info.y1,
+          hi.z - info.z1,
+        );
+      }
+      const dA = hullArea([...info.bh, ...wPts]) - info.bhArea;
+      if (dA > areaGrow) areaGrow = dA;
+    }
+    return { bboxGrow: bboxGrow > 1e-6 ? bboxGrow : 0, areaGrow: areaGrow > 1e-6 ? areaGrow : 0 };
+  };
+
+  type Cand = { x: number; y: number; z: number; turn: number; infeas: number; bboxGrow: number; areaGrow: number; wire: number };
+  const better = (a: Cand, b: Cand) => {
+    if (Math.abs(a.infeas - b.infeas) > 1e-6) return a.infeas < b.infeas;
+    if (Math.abs(a.bboxGrow - b.bboxGrow) > 1e-6) return a.bboxGrow < b.bboxGrow;
+    if (Math.abs(a.areaGrow - b.areaGrow) > 1e-6) return a.areaGrow < b.areaGrow;
+    return a.wire < b.wire;
+  };
+
+  const allowedDirs: [number, number, number][] = [[0, 0, 1], [1, -1, 0], [3, 1, 0]];       // back, left, right — NEVER front (turn 2)
+  const dirs = walls ? allowedDirs.filter(([t]) => walls.includes(t)) : allowedDirs;
+  const xMin = Math.min(...xs), xMax = Math.max(...xs), yMin = Math.min(...ys), yMax = Math.max(...ys);
+  let bestOut: Cand | undefined;
+
+  for (const [turn, dx, dy] of dirs) {
+    const w = turn ? long : wide, h = turn ? wide : long;
+    const across = turn ? h : w, halfPlug = Math.min(across / 2, mount ? 5 : 6.175);
+    const cands: [number, number][] = [];
+    if (turn) {
+      // Side walls: cast from the opposite side so concave notches still yield the furthest wall exit.
+      const xStart = dx > 0 ? xMin - pitch - w : xMax + pitch + w;
+      for (let y = yMin - pitch - h; y <= yMax + pitch + h; y += STEP) {
+        const d = wallGap(xStart, y, beside, dx, 0);
+        if (d > 0) cands.push([xStart + dx * (d - flushSet - w / 2), y]);
+        const laneY = keys.filter(k => over(k, 0, y, 1e4, h, 0, body));
+        if (laneY.length) {
+          const sideEdge = dx > 0 ? Math.max(...laneY.map(k => k.x)) : Math.min(...laneY.map(k => k.x));
+          cands.push([sideEdge + dx * (edge - w / 2), y], [sideEdge + dx * (body + w / 2 + 0.5), y]);
+        }
+      }
+    } else {
+      const yStart = yMin - pitch - h;
+      for (let x = xMin - pitch - w; x <= xMax + pitch + w; x += STEP) {
+        const lane = keys.filter(k => over(k, x, 0, w, 1e4, body, 0)), back = Math.max(...lane.map(k => k.y));
+        const rows = lane.length
+          ? [back + edge - h / 2, back + body + h / 2 + 0.5]
+          : Array.from({ length: Math.ceil((yMax - yMin + 2 * (pitch + h)) / STEP) }, (_, i) => yMin - pitch - h + i * STEP);
+        const d = wallGap(x, yStart, beside, 0, 1);
+        if (d > 0) rows.push(yStart + d - flushSet - h / 2);
+        for (const y of rows) cands.push([x, y]);
+      }
+    }
+    for (const [x, y] of cands) {
+      if (taken(x, y, w, h) || taken(x + dx * 500, y + dy * 500, dx ? 1000 - w : w, dy ? 1000 - h : h)) continue;
       const lean = S.p.soft > 0 ? deepOf() : 0;
       const under = tiles.filter(k => {
         const hx = S.p.soft > 0 ? body + ((k.w ?? 1) - 1) * pitch / 2 : body, hy = S.p.soft > 0 ? body + ((k.h ?? 1) - 1) * pitch / 2 : body;
@@ -359,17 +468,23 @@ export function spot(mesh: THREE.Mesh, { top, port = 0, to, stem, behind, side, 
         const d = 2 * Math.sqrt(Math.max(0, 1 - k.m[10] * k.m[10]));
         return over(k, x, y, w, h, hx + d, hy + d) || over({ ...k, x: k.x - lean * k.m[8], y: k.y - lean * k.m[9] }, x, y, w, h, hx + d, hy + d);
       });
-      if (shows && (under.length || lane.some(k => k.y > y) || tiles.some(k => over(k, x, y, w, h, (k.w ?? 1) * pitch / 2 + 1, (k.h ?? 1) * pitch / 2 + 1)))) continue;   // clear of the caps too, and never in front of a key: that is where the hand rests
-      const z = under.length ? hang(tiles.filter(k => over(k, x, y, w, h, (S.p.soft > 0 ? (k.w ?? 1) : 1) * pitch * 0.7, (S.p.soft > 0 ? (k.h ?? 1) : 1) * pitch * 0.7))) : beside, off = room(corners(x, y, w, h), z);
+      const near = under.length ? tiles.filter(k => over(k, x, y, w, h, (S.p.soft > 0 ? (k.w ?? 1) : 1) * pitch * 0.7, (S.p.soft > 0 ? (k.h ?? 1) : 1) * pitch * 0.7)) : [];
+      const z = under.length ? hang(near.length ? near : under) : beside;
+      const cs = corners(x, y, w, h), off = room(cs, z);
       const postPen = S.p.soft > 0 && stem !== undefined && postBlocked(x, y, z) ? RAISE * 10 : 0;
       const half = (Math.abs(dx) * w + Math.abs(dy) * h) / 2;
-      const dWall = useOut ? wallGap(x + dx * half, y + dy * half, z, dx, dy, corners(x, y, w, h)) : 0;
-      const depthPen = useOut && dWall > DEEP ? RAISE * (dWall - DEEP) : 0;
-      const cost = RAISE * Math.max(0, 1 - off) + postPen + depthPen + hullArea([...have, ...corners(x, y, w, h)]) - area - 0.01 * y + (hub ? WIRE * Math.hypot(x - hub.x, y - hub.y) : 0);
-      if (cost < (best?.[4] ?? Infinity)) { best = [x, y, z, turn, cost]; bestWallD = dWall; }
+      const noseX = x + dx * half, noseY = y + dy * half;
+      const dWall = wallGap(noseX, noseY, z, dx, dy, cs);
+      const depthPen = dWall > DEEP ? RAISE * (dWall - DEEP) : 0;
+      const notchPen = plugClearInOutline(noseX, noseY, z, dx, dy, halfPlug) ? 0 : RAISE * 40;
+      const infeas = RAISE * Math.max(0, 1 - off) + postPen + depthPen + notchPen;
+      const { bboxGrow, areaGrow } = builtGrowth(x, y, z, w, h, dx, dy);
+      const wire = hub ? Math.hypot(x - hub.x, y - hub.y) : Math.hypot(x - mesh.position.x, y - mesh.position.y);
+      const cand: Cand = { x, y, z, turn, infeas, bboxGrow, areaGrow, wire };
+      if (!bestOut || better(cand, bestOut)) bestOut = cand;
     }
   }
-  if (!best) return;                                                // ponytail: nowhere at all cannot happen while the search runs past the keys on every side
-  mesh.rotation.set(0, 0, face + best[3] * Math.PI / 2);
-  mesh.position.set(best[0], best[1], best[2]);
+  if (!bestOut) return;
+  mesh.rotation.set(0, 0, face + bestOut.turn * Math.PI / 2);
+  mesh.position.set(bestOut.x, bestOut.y, bestOut.z);
 }

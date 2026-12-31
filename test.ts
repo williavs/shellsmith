@@ -160,6 +160,20 @@ async function wallplaceTests() {
     assert.deepEqual(res.r.warn, [], `ferris/sweep organic warned: ${res.r.warn}`);
     assert.equal(res.r.solid.decompose().length, 1, 'ferris/sweep organic body split');
     assert.equal(res.r.screws.length, r1.screws.length, 'ferris/sweep organic screw count changed'); }
+  // 2b. Growth-minimizing outward placement (ferris/sweep poly s2 kit): fails on 92039d1 (+25.2 mm pointed hump); must fix <= 8.6 mm growth and never face front
+  { const p: Params = settle({ ...DEFAULTS, ...presetBase('ferris/sweep'), preset: 'ferris/sweep', soft: 2, finish: 'poly' });
+    const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '5302 KB2040', pts: kbPts, port: -3, role: 'mcu' }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4], role: 'jack' }]);
+    const r1 = build(m, p, ps);
+    assert.ok((r1.wallBores[1] ?? 0) > DEEP, `expected baseline ferris/sweep poly KB2040 bore > 10 mm, got ${r1.wallBores[1]}`);
+    const res = settleWall(m, p, ps, r1, undefined, () => ({ r: build(m, p, ps), left: undefined }));
+    assert.ok(!!res.moves?.length && res.r.wallBores[1] <= DEEP && res.r.wallBores[2] <= DEEP, `ferris/sweep poly still buried: ${JSON.stringify(res.r.wallBores)}`);
+    assert.deepEqual(res.r.warn, [], `ferris/sweep poly warned: ${res.r.warn}`);
+    assert.equal(res.r.solid.decompose().length, 1, 'ferris/sweep poly body split');
+    assert.equal(res.r.screws.length, r1.screws.length, 'ferris/sweep poly screw count changed');
+    const maxGrow = Math.max(0, res.r.size[0] - r1.size[0], res.r.size[1] - r1.size[1], res.r.size[2] - r1.size[2]);
+    assert.ok(maxGrow <= 8.6, `ferris/sweep poly grew +${maxGrow.toFixed(2)} mm (hump > 8.6 mm)`);
+    const dir = new THREE.Vector3(-1, 0, 0).applyMatrix4(new THREE.Matrix4().extractRotation(new THREE.Matrix4().fromArray(ps[0].matrix)));
+    assert.ok(dir.y >= -0.5, `ferris/sweep poly KB2040 faced front wall (dir=${dir.x.toFixed(2)},${dir.y.toFixed(2)})`); }
   // 3. Bad move gets undone: a move that newly buries another part or grows the case more than the depth it removes is reverted byte-identically
   { const p: Params = settle({ ...DEFAULTS, ...presetBase('bastardkb/charybdis/3x5/elitec'), preset: 'bastardkb/charybdis/3x5/elitec', soft: 0, finish: 'organic' });
     const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '3501 GEMMA M0', pts: gemmaPts, port: -7 }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4] }]);
