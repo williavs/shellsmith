@@ -131,11 +131,13 @@ const EXTRA_SOCKET_RE = /type.?c|ethernet/i;
 const isGenericSolid = (name: string) => isUnnamed(name) || /^SOLID(?:-\d+)?$/i.test(name.trim());
 const usb4105 = (across: number, depth: number, tall: number) => Math.abs(across - 9.58) <= 0.12 && Math.abs(depth - 7.53) <= 0.15 && Math.abs(tall - 4.16) <= 0.15;
 
-/** An unnamed socket's type from its face, only where nothing else on the shelf comes near: across the edge and tall, measured over 29 boards
- *  (names stripped, checked against their names): USB-C shells 8.94 x 3.18-3.21, micro-USB 7.97-8.07 x 2.74-2.99. JST PH 7.9-11.9 x 4.8,
- *  STEMMA 6.0 x 2.95, mini HDMI 11.2 x 3.2 and the rest fall outside both, so they stay Socket */
+/** An unnamed socket's type from its face, only where nothing else on the shelf comes near: across the edge and tall, measured over all named
+ *  sockets on the shelf (names stripped, checked against their names): USB-C shells 8.94 x 3.16-3.35, micro-USB 7.50-8.12 x 2.50-3.07 (incl. Pico-R3
+ *  7.58 x 2.52), HDMI-A 14.4-15.0 x 5.55-6.60. USB-A (12.0-13.1 x 4.2-6.6 or 14.6-15.9 x 7.7), JST PH (7.9-11.9 x 4.8), STEMMA (6.0 x 2.95) and mini HDMI (11.2 x 3.2) stay outside */
 export const socketByShape = (across: number, tall: number) =>
-  Math.abs(across - 8.94) <= 0.15 && tall >= 3 && tall <= 3.35 ? 'USB-C' : across >= 7.5 && across <= 8.15 && tall >= 2.59 && tall <= 3.05 ? 'micro-USB' : undefined;
+  Math.abs(across - 8.94) <= 0.15 && tall >= 3 && tall <= 3.35 ? 'USB-C'
+  : across >= 7.5 && across <= 8.15 && tall >= 2.5 && tall <= 3.08 ? 'micro-USB'
+  : across >= 14.3 && across <= 15.1 && tall >= 5.5 && tall <= 6.7 ? 'HDMI' : undefined;
 
 const HEADER_RE = /header|pin_?hd|pinhd|\bpin\d|_pin\d|\b[12]x\d+\b|female|male|conn_?\d|housing/i;
 const isBitName = (name: string) => DISPLAY_RE.test(name) || BIT_RULES.some(([, re]) => re.test(name));
@@ -394,6 +396,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     }
     // Unnamed / generic SOLID-* edge sockets on a multi-solid board (e.g. 5723 USB-A host, 4755 barrel jack, Waveshare USB4105).
     // Appended after `hits` so existing bit indices (saved link `off` masks) never shift.
+    let found4105 = false;
     if (B && solids.length > 1 && !bare && !own) {
       for (let i = 0; i < solids.length; i++) {
         if (boardSet.has(i)) continue;
@@ -407,18 +410,20 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
         ].sort((x, y) => x.d - y.d)[0];
         const across = near.axis === 0 ? sb.dy : sb.dx, depth = near.axis === 0 ? sb.dx : sb.dy, tall = sb.dz;
         const is4105 = near.d <= 0.5 && usb4105(across, depth, tall);
-        const isProtruding = matched && near.d <= -0.3 && across >= 5 && across <= 18 && tall >= 2.5 && tall <= 14;
+        const isJstPh = across >= 7.8 && across <= 12.0 && Math.abs(tall - 4.8) <= 0.15;
+        const isProtruding = matched && !isJstPh && near.d <= -0.3 && across >= 5 && across <= 18 && tall >= 2.5 && tall <= 14;
         if (!is4105 && !isProtruding) continue;
         const wall = wallCode(longX, near.axis, near.sign);
         const box: [number, number, number, number] = [sb.min[0], sb.max[0], sb.min[1], sb.max[1]];
         if (hits.some(h => h.wall === wall && boxesTouch(h.box, box))) continue;
         const pts: [number, number][] = [];
         for (let v = s.start * 3, end = (s.start + s.count) * 3; v < end; v += 3) pts.push([pa[v], pa[v + 1]]);
-        const what = is4105 ? 'USB-C' : socketByShape(across, tall);
-        pushHit(extraHits, { kind: 'socket', wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: pastOf(sb, near.axis, near.sign), what }, true);
-        if (is4105) matched = true;
+        pushHit(extraHits, { kind: 'socket', wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: pastOf(sb, near.axis, near.sign), what: is4105 ? 'USB-C' : undefined }, true);
+        if (is4105) found4105 = true;
       }
     }
+    if (found4105) matched = true;
+    for (const h of extraHits) if (!h.what && h.wall) h.what = socketByShape((h.wall > -4) === longX ? h.box[3] - h.box[2] : h.box[1] - h.box[0], h.hi - h.lo);
     if (dispSolids.length && triCount >= 3) {
       for (let i = 1; i < dispSolids.length; i++) if (dispSolids[i].s.start < dispSolids[i - 1].s.start) throw new Error('dispSolids must be sorted by start');
       const out: number[] = [], dLo = dispSolids[0].s.start, dHi = dispSolids[dispSolids.length - 1].s.start + dispSolids[dispSolids.length - 1].s.count;
@@ -567,10 +572,17 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
   const kept = bits.filter(bit => !(own && (bit.kind === 'socket' || bit.kind === 'button')));
   return {
     bits: kept.filter(bit => !(bit.wall && bit.wall === port)),
-    portBits: [-2, -3, -7, -8].includes(port) ? kept.filter(bit => bit.kind === 'socket' && bit.wall === port) : [],
+    portBits: [-2, -3, -7, -8].includes(port) ? kept.filter(bit => bit.wall === port) : [],
     glass,
   };
 }
+const bitKey = (b: Bit) => `${b.kind}:${b.wall ?? ''}:${b.plan.map(v => v.toFixed(0)).join()}`;
+/** Re-run bitsOf after a port or header change, preserving any extra openings the user turned off. */
+export const remeasureBits = (geo: THREE.BufferGeometry, solids: Solid[] | undefined, q: { port: number; loose?: boolean; stem?: number; bits?: Bit[]; portBits?: Bit[]; glass?: Float32Array; bare?: boolean }, jack = false) => {
+  const off = new Set(q.bits?.filter(b => !b.on).map(bitKey)), found = !q.loose && q.stem === undefined ? bitsOf(geo, solids, q.port, !!q.bare, jack) : undefined;
+  q.bits = found?.bits.length ? found.bits : undefined; q.portBits = found?.portBits.length ? found.portBits : undefined; q.glass = found?.glass ?? (geo.index ? glassOf(geo) : undefined);
+  for (const b of q.bits ?? []) if (off.has(bitKey(b))) b.on = false;        // the openings turned off stay off
+};
 /** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
  *  everything from that end down to there spans (as shares, lower axis first). */
 export function run(geo: THREE.BufferGeometry, axis: number, sign: number, narrow: (shares: number[]) => boolean) {

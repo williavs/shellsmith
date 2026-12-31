@@ -14,7 +14,7 @@ import { PCBS } from './src/pcbs.ts';
 import { coupon } from './src/coupon.ts';
 import { PRESETS } from './src/boards.ts';
 import { seat, seated } from './src/hardware.ts';
-import { SOCKET_NAMES, bitsOf, covers, glassOf, socketByShape, headersOf, holesOf, lowFaces, run, wants, withoutSolids, type Solid } from './src/kind.ts';
+import { SOCKET_NAMES, bitsOf, covers, glassOf, remeasureBits, socketByShape, headersOf, holesOf, lowFaces, run, wants, withoutSolids, type Solid } from './src/kind.ts';
 import { limits, stopAt } from './src/limits.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -4357,27 +4357,31 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const nbW = openW({ id: 2, name: 'panel-plug', points: geo.attributes.position.array as Float32Array, port: -8, bare: false, matrix: I4 }).w;
     assert.ok(Math.abs(swW - 14.7) < 0.1, `slide switch full-side width ${swW.toFixed(2)} != 14.7`);
     assert.ok(nbW < 9, `non-bare side port did not shrink to nose: ${nbW.toFixed(2)} mm`); }
-  // 6. Link / port-change bug: hole.onchange reruns measure() preserving off ticks by bitKey, old links decode identically
+  // 6. Link / port-change bug: hole.onchange calls remeasure() -> real remeasureBits() preserves off ticks across port change
   { const partsSrc = readFileSync(new URL('./src/parts.ts', import.meta.url), 'utf8');
     const onchangeLine = partsSrc.split('\n').find(l => /hole\.onchange\s*=/.test(l)) ?? '';
-    assert.ok(/remeasure\(q,/.test(onchangeLine), `hole.onchange does not rerun measure() via remeasure: ${onchangeLine}`);
+    assert.ok(/remeasure\(q,/.test(onchangeLine), `hole.onchange does not call remeasure(): ${onchangeLine}`);
+    assert.ok(/function measure\([\s\S]*?remeasureBits\(/.test(partsSrc) && /function remeasure\([\s\S]*?measure\([\s\S]*?q\.bits/.test(partsSrc), 'remeasure() -> measure() in src/parts.ts does not run remeasureBits()');
     const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(40, 20, 1.6)], ['USB_C_Receptacle', new THREE.BoxGeometry(7.5, 8.94, 3.2).translate(-16.25, 0, 2.4)], ['LED_1', new THREE.BoxGeometry(2, 2, 1).translate(5, 0, 1.3)]]);
-    const bitKey = (b: Bit) => `${b.kind}:${b.wall ?? ''}:${b.plan.map(v => v.toFixed(0)).join()}`;
-    const bAt3 = bitsOf(geo, solids, -3).bits;
-    bAt3[0].on = false;                                                    // LED turned off at port=-3 (off=1)
-    assert.equal(encodeOff(bAt3), 1);
-    const offKeys = new Set(bAt3.filter(b => !b.on).map(bitKey));
-    const bAt0 = bitsOf(geo, solids, 0).bits;                              // port changed -3 -> 0: [USB-C@-3, LED]
-    for (const b of bAt0) if (offKeys.has(bitKey(b))) b.on = false;
-    const savedOff = encodeOff(bAt0);
+    const q: { port: number; bits?: Bit[]; portBits?: Bit[]; glass?: Float32Array } = { port: -3 };
+    remeasureBits(geo, solids, q);
+    assert.equal(q.portBits?.length, 1);
+    q.bits![0].on = false;                                                 // LED turned off at port=-3 (off=1)
+    assert.equal(encodeOff(q.bits!), 1);
+    q.port = 0;
+    remeasureBits(geo, solids, q);                                         // real remeasure path: port -3 -> 0
+    assert.equal(q.portBits, undefined);
+    const savedOff = encodeOff(q.bits!);
     assert.equal(savedOff, 2, `expected off=2 (LED at idx 1), got ${savedOff}`);
+    assert.deepEqual(q.bits!.map(b => `${b.kind}:${b.on}`), ['socket:true', 'light:false']);
     const reloaded = bitsOf(geo, solids, 0).bits;
     reloaded.forEach((b, i) => { if (isBitOff(savedOff, i)) b.on = false; });
     assert.deepEqual(reloaded.map(b => `${b.kind}:${b.on}`), ['socket:true', 'light:false']); }
-  // 7. Built Metro-style box (protruding barrel jack + USB-C): two separate holes on the BUILT wall (body + bottom), each no wider than its own cut
-  { const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(70, 54, 1.6)], ['DCJACK_2MM_PTH', new THREE.BoxGeometry(14, 9, 14.5).translate(-31.2, -18, 7.25)], ['USB_C_Receptacle', new THREE.BoxGeometry(8, 8.94, 4.2).translate(-31.8, 12, 2.9)]]);
+  // 7. Built Metro-style box (two protruding sockets of different heights: barrel jack + USB-C): two separate holes on the BUILT wall, each matching its own width and height
+  { const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(70, 54, 1.6)], ['DCJACK_2MM_PTH', new THREE.BoxGeometry(14, 9, 14.5).translate(-31.2, -18, 7.25)], ['USB_C_Receptacle', new THREE.BoxGeometry(8, 8.94, 4.2).translate(-32.5, 12, 2.9)]]);
     const w = wants('6003 Metro RP2350', geo);
     const f = bitsOf(geo, solids, w.port!, !!w.bare, !!w.own);
+    assert.ok(f.portBits.every(b => (b.past ?? 0) > 0.5), 'test 7 needs two protruding sockets');
     const q: Part = { id: 1, name: 'metro-built', points: geo.attributes.position.array as Float32Array, portBits: f.portBits, port: w.port!, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
     const ow = openW({ ...q, matrix: I4 });
     const params = { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4 };
@@ -4388,9 +4392,17 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const builtProj = (sP.isEmpty() ? m.CrossSection.union([]) : sP.rotate([0, 90, 0]).project()).add(bP.isEmpty() ? m.CrossSection.union([]) : bP.rotate([0, 90, 0]).project());
     const holes = slab.rotate([0, 90, 0]).project().subtract(builtProj).decompose().filter(l => l.area() > 0.2);
     const builtWs = holes.map(l => { const lb = l.bounds(); return lb.max[1] - lb.min[1]; }).sort((a, c) => a - c);
+    const builtHs = holes.map(l => { const lb = l.bounds(); return lb.max[0] - lb.min[0]; }).sort((a, c) => a - c);
     const cutWs = [...ow.ws].sort((a, c) => a - c);
     assert.equal(builtWs.length, 2, `built Metro wall has ${builtWs.length} holes (${builtWs.map(v => v.toFixed(2))}), expected 2`);
-    for (let i = 0; i < 2; i++) assert.ok(builtWs[i] <= cutWs[i] + 0.05, `built Metro hole ${i} width ${builtWs[i].toFixed(2)} > cut ${cutWs[i].toFixed(2)}`); }
+    for (let i = 0; i < 2; i++) assert.ok(builtWs[i] <= cutWs[i] + 0.05, `built Metro hole ${i} width ${builtWs[i].toFixed(2)} > cut ${cutWs[i].toFixed(2)}`);
+    // on lid='slide' with two protruding sockets at different heights (low barrel jack + raised USB-C), n.decompose() keeps each lump's own lo so the wall under the raised socket stays solid
+    const { geo: gs, solids: ss } = mkNamed([['Board', new THREE.BoxGeometry(70, 54, 1.6)], ['DCJACK_2MM_PTH', new THREE.BoxGeometry(14, 9, 14.5).translate(-31.2, -18, 7.25)], ['USB_C_Receptacle', new THREE.BoxGeometry(8, 8.94, 4.2).translate(-34.2, 12, 9.5)]]);
+    const fs = bitsOf(gs, ss, -3);
+    const qs: Part = { id: 2, name: 'metro-slide', points: gs.attributes.position.array as Float32Array, portBits: fs.portBits, port: -3, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - gs.boundingBox!.min.z,1] };
+    const rs = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', lid: 'slide', screws: 4 }, [qs]);
+    const underRaised = rs.solid.intersect(m.Manifold.cube([params.wall + 0.6, 6, 1.2], false).translate([rs.solid.boundingBox().min[0] - 0.1, 9, 2.6]));
+    assert.ok(underRaised.volume() > 10, `slide tray lost wall under raised protruding socket (${underRaised.volume().toFixed(2)} mm3; noses decompose missing?)`); }
   // 8. Overhanging-glass touchscreen (Waveshare-style TYPE-C_16PIN inboard of glass): keeps a USB-C opening in the built box and real 12.35x6.5 plug reaches its face
   { const { geo, solids } = mkNamed([['BOARD', new THREE.BoxGeometry(54.5, 78, 1.6)], ['3_5INCH-320X480-TOUCH', new THREE.BoxGeometry(61, 92.4, 2).translate(0, 0, 1.8)], ['TYPE-C_16PIN-9X3X7_3', new THREE.BoxGeometry(8.94, 7.6, 4.06).translate(0, -36.2, -2.03)]]);
     const w = wants('Waveshare ESP32-S3-Touch-LCD-3.5B', geo);
@@ -4403,6 +4415,78 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     const r = box(m, { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4 }, [q]);
     const plug = m.Manifold.cube([12.35, 60, 6.5], true).translate([0, -70.05, (usb!.lo + usb!.hi) / 2]).transform(r.parts[0].matrix as never);
     assert.ok(plug.intersect(r.solid).volume() < 0.01 && plug.intersect(r.base).volume() < 0.01, 'USB-C plug hit built touchscreen case'); }
+  // 9. Ruling A: unnamed HDMI-A & Pico-R3 micro-USB shape detection, USB-A not mislabelled, plug room on non-own & keepNose micro-USB
+  { assert.equal(socketByShape(7.58, 2.52), 'micro-USB', 'Pico-R3 micro-USB shape missed');
+    assert.equal(socketByShape(14.4, 6.6), 'HDMI', '2218 HDMI-A shape missed');
+    assert.equal(socketByShape(14.6, 7.66), undefined, '6200 USB-A mislabelled');
+    assert.equal(socketByShape(13.1, 5.72), undefined, '5858 USB-A mislabelled');
+    // multi-solid USB-A (shell 13.1x7.66 + flange 14.6x5.86, Fruit Jam style) must merge before socketByShape so it is never labelled HDMI
+    const fj = mkNamed([['Board', new THREE.BoxGeometry(80, 50, 1.6)], ['USB_C_Receptacle', new THREE.BoxGeometry(8.94, 7.5, 3.2).translate(0, 21.25, 2.4)], ['', new THREE.BoxGeometry(13.1, 10, 7.66).translate(-15, -24.5, 2.3)], ['', new THREE.BoxGeometry(14.6, 9.6, 5.86).translate(-15, -24.3, 3.2)]]);
+    assert.ok(!bitsOf(fj.geo, fj.solids, 0).bits.some(b => b.what === 'HDMI'), 'multi-solid USB-A mislabelled as HDMI');
+    // unnamed HDMI-A + Pico-R3 micro-USB on -3
+    const { geo, solids } = mkNamed([['', new THREE.BoxGeometry(50, 44, 1.6)], ['', new THREE.BoxGeometry(5, 14.4, 6.6).translate(-23.5, -10, 4.1)], ['', new THREE.BoxGeometry(5, 7.58, 2.52).translate(-23.2, 12, 2.06)]]);
+    const f = bitsOf(geo, solids, -3);
+    assert.ok(f.portBits.some(b => b.what === 'HDMI') && f.portBits.some(b => b.what === 'micro-USB'), 'unnamed HDMI / Pico-R3 not typed in portBits');
+    const q: Part = { id: 1, name: 'unnamed-hdmi-pico', points: geo.attributes.position.array as Float32Array, portBits: f.portBits, port: -3, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
+    const r = box(m, { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4, wall: 2.4 }, [q]);
+    const z0 = r.parts[0].matrix[14];
+    const hdmiPlug = m.Manifold.cube([40, 20, 10], true).translate([-46.05, -10, z0 + 4.1]);
+    const musbPlug = m.Manifold.cube([40, 10.6, 8.5], true).translate([-45.75, 12, z0 + 2.06]);
+    assert.ok(hdmiPlug.intersect(r.solid.add(r.base)).volume() < 0.01, 'unnamed HDMI 20x10 plug blocked');
+    assert.ok(musbPlug.intersect(r.solid.add(r.base)).volume() < 0.01, 'unnamed Pico-R3 micro-USB 10.6x8.5 plug blocked');
+    // keepNose micro-USB board pushed back by a deeper neighbor + non-own micro-USB wall bit
+    const kn = mkNamed([['Board', new THREE.BoxGeometry(44, 18, 1.6)], ['4UCONN_20329_V2', new THREE.BoxGeometry(5.6, 8.8, 3.0).translate(-21.2, 0, 2.3)]]);
+    const fk = bitsOf(kn.geo, kn.solids, -3);
+    const qk: Part = { id: 1, name: 'keep-nose', points: kn.geo.attributes.position.array as Float32Array, portBits: fk.portBits, port: -3, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - kn.geo.boundingBox!.min.z,1] };
+    const deepGeo = new THREE.BoxGeometry(54, 18, 6); deepGeo.computeBoundingBox();
+    const qd: Part = { id: 2, name: 'deeper', points: deepGeo.attributes.position.array as Float32Array, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,25,2 - deepGeo.boundingBox!.min.z,1] };
+    const rk = box(m, { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4, wall: 2.4 }, [qk, qd]);
+    const knPlug = m.Manifold.cube([40, 10.6, 8.5], true).translate([-44.05, 0, rk.parts[0].matrix[14] + 2.3]);
+    assert.ok(knPlug.intersect(rk.solid.add(rk.base)).volume() < 0.01, 'keepNose micro-USB plug blocked behind deeper neighbor');
+    const disp = mkNamed([['Board', new THREE.BoxGeometry(50, 40, 1.6)], ['LCD_Glass', new THREE.BoxGeometry(48, 38, 2).translate(0, 0, 1.8)], ['4UCONN_20329_V2', new THREE.BoxGeometry(5.6, 8.8, 3.0).translate(-22.2, 0, -2.3)]]);
+    const fd = bitsOf(disp.geo, disp.solids, -1);
+    const qDisp: Part = { id: 3, name: 'disp-musb', points: disp.geo.attributes.position.array as Float32Array, glass: fd.glass ?? glassOf(disp.geo), bits: fd.bits, port: -1, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - disp.geo.boundingBox!.min.z,1] };
+    const rd = box(m, { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4, wall: 2.4 }, [qDisp]);
+    const dPlug = m.Manifold.cube([40, 10.6, 8.5], true).translate([-45.05, 0, rd.parts[0].matrix[14] - 2.3]);
+    assert.ok(dPlug.intersect(rd.solid.add(rd.base)).volume() < 0.01, 'non-own wall micro-USB plug blocked'); }
+  // 10. Ruling B: non-socket bit (right-angle reset button) on port's own wall stays in portBits and opens in built case
+  { const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(70, 54, 1.6)], ['USB_C_Receptacle', new THREE.BoxGeometry(8, 8.94, 3.2).translate(-31, -8, 2.4)], ['SPST_TACTILE_RA', new THREE.BoxGeometry(6, 7.3, 4.5).translate(-33.1, 18, 3.05)]]);
+    const f = bitsOf(geo, solids, -3);
+    assert.ok(f.portBits.some(b => b.kind === 'button' && b.wall === -3), 'reset button on port wall dropped from portBits');
+    const q: Part = { id: 1, name: 'metro-btn', points: geo.attributes.position.array as Float32Array, portBits: f.portBits, port: -3, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
+    const r = box(m, { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4, wall: 2.4 }, [q]);
+    const plunger = m.Manifold.cube([40, 5, 4], true).translate([-56.15, 18, r.parts[0].matrix[14] + 3.05]);
+    assert.ok(plunger.intersect(r.solid.add(r.base)).volume() < 0.01, 'reset button on port wall blocked in built box'); }
+  // 11. Ruling C: newly found overhanging JST-PH housing (7.9-11.9 x 4.8) is not opened
+  { const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(75, 55, 1.6)], ['LCD_Glass', new THREE.BoxGeometry(70, 50, 2).translate(0, 0, 1.8)], ['4UCONN_20329_V2', new THREE.BoxGeometry(8.8, 5.6, 3.0).translate(0, -24.7, -2.3)], ['', new THREE.BoxGeometry(7.6, 11.9, 4.8).translate(-34.2, -5, -3.2)]]);
+    const f = bitsOf(geo, solids, -1);
+    assert.ok(!f.bits.some(b => b.wall === -3), 'internal JST-PH header opened as wall socket'); }
+  // 12. Ruling D: morphological close merges two openings in one wall that leave a < 0.8 mm fin
+  { const { geo, solids } = mkNamed([['Board', new THREE.BoxGeometry(50, 50, 1.6)], ['HDMI_MOLEX_47151-0001', new THREE.BoxGeometry(12, 15, 8.4).translate(-20.5, -6, 3.4)], ['4UCONN_20329_V2', new THREE.BoxGeometry(5.6, 8.8, 3.0).translate(-22.7, 11.5, 2.3)]]);
+    const f = bitsOf(geo, solids, -3);
+    const q: Part = { id: 1, name: 'thin-fin', points: geo.attributes.position.array as Float32Array, portBits: f.portBits, port: -3, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2 - geo.boundingBox!.min.z,1] };
+    const r = box(m, { ...DEFAULTS, mode: 'box' as const, shape: 'box' as const, lid: 'screws' as const, screws: 4, wall: 2.4 }, [q]);
+    const both = r.solid.add(r.base), bb = both.boundingBox();
+    const slab = m.Manifold.cube([0.5, bb.max[1] - bb.min[1] - 6, bb.max[2] - bb.min[2] - 2], false).translate([bb.min[0] - 0.1, bb.min[1] + 3, bb.min[2] + 1]);
+    const holes = slab.rotate([0, 90, 0]).project().subtract(both.intersect(slab).rotate([0, 90, 0]).project()).decompose().filter(l => l.area() > 0.5);
+    assert.equal(holes.length, 1, `thin <0.8 mm fin left ${holes.length} separate outer openings instead of 1`); }
+  // 13. Ruling E: threaded jack on plain keyboard gets plug pocket only when wall stands past tip
+  { const jackGeo = new THREE.BoxGeometry(10, 14, 10); jackGeo.computeBoundingBox();
+    const p = settle({ ...DEFAULTS, ...presetBase('ferris/sweep'), soft: 0, finish: 'organic', tent: 0, tilt: 0 });
+    const mkJack = (y: number): Part => ({ id: 1, name: '3692 TRS Jack', points: jackGeo.attributes.position.array as Float32Array, port: -2, mount: [6.3, 4], matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 15,y,-6,1] });
+    const wallBox = new THREE.BoxGeometry(14, 24, 6); wallBox.computeBoundingBox();
+    const neighbor: Part = { id: 2, name: 'neighbor', points: wallBox.attributes.position.array as Float32Array, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 28,28,-6,1] };
+    // neighbor pushes back wall past jack tip (tip at y=35, neighbor max y=40): 10 mm TRS plug must clear
+    const rDeep = build(m, p, [mkJack(28), neighbor]);
+    const pm = new THREE.Matrix4().fromArray(rDeep.plate), jw = pm.clone().multiply(new THREE.Matrix4().makeTranslation(15, 28, -6));
+    const plug = m.Manifold.cylinder(40, 5, 5, 48).rotate([-90, 0, 0]).translate([0, 7.05, 0]).transform(jw.toArray() as never);
+    assert.ok(plug.intersect(rDeep.solid.add(rDeep.base)).volume() < 0.01, 'plain keyboard threaded jack plug blocked when wall stands past tip');
+    assert.equal(rDeep.solid.decompose().length, 1, 'plain keyboard body split after jack pocket');
+    // jack protruding past wall (alone at y=34): stays plain thread bore (no counterbore at tip - 1.5)
+    const rClear = build(m, p, [mkJack(34)]);
+    const pmC = new THREE.Matrix4().fromArray(rClear.plate), jwC = pmC.clone().multiply(new THREE.Matrix4().makeTranslation(15, 34, -6));
+    const ring = m.Manifold.cylinder(1.5, 5, 5, 48).rotate([-90, 0, 0]).translate([0, 4.5, 0]).transform(jwC.toArray() as never);
+    assert.ok(ring.intersect(rClear.solid.add(rClear.base)).volume() > 5, 'plain keyboard threaded jack cut counterbore even though wall did not stand past tip'); }
   release(from);
-  console.log('ok  box-ports: USB-only, two-socket, built Metro wall, round board, touchscreen + overhanging-glass USB, slide switch unchanged, hole.onchange remeasure'); }
+  console.log('ok  box-ports: USB-only, two-socket, built Metro wall, round board, touchscreen + overhanging-glass USB, slide switch, remeasureBits, rulings A-E'); }
 console.log('all checks passed');

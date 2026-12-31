@@ -4,10 +4,14 @@
 // the enclosure (box.ts). Pure, like geom.ts.
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { Bit, Part } from './geom.ts';
+import { socketByShape } from './kind.ts';
+import { TWO_PERIM } from './screws.ts';
 
 type V3 = [number, number, number];
 export type Opening = { part: Part; solid: Manifold; code?: number; bit?: Bit; up: boolean; own?: true };
 export const CLEAR = 0.4, BIG = 400, SKIN = 1.2;      // air round a part; a far distance; the wall left between a panel-mount part's shoulder and its nut
+// real plug overmold max specs (USB Micro-B 10.6 x 8.5, USB-IF Rev 1.01; HDMI-A 20.0 x 10.0, HDMI 1.4b)
+const PLUG_SPEC: Record<string, [number, number]> = { 'micro-USB': [10.6, 8.5], HDMI: [20, 10] };
 /** Openings over a display: a window; a window with a recess round it for a 1 mm clear pane; a window with a 45 degree bevel (the enclosure dresses the last two). */
 export const WINDOWS = [-1, -9, -10];
 /** Wall-port codes: end A (-2), end B (-3), side A (-7), side B (-8). */
@@ -67,15 +71,15 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     const { b, onX, s } = facing(q, code), end = s > 0 ? b.max[onX ? 0 : 1] : -b.min[onX ? 0 : 1], rest = q.hull!.trimByPlane(onX ? [-s, 0, 0] : [0, -s, 0], by - end);
     return rest.isEmpty() ? undefined : rest.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true));
   };
-  const backSides = (q: Part) => {
+  const backSides = (q: Part, i: number) => {
     const codes = wallSides(q);
     if (!codes.length) return undefined;
     let rest = q.hull!, trimmed = false;
     for (const code of codes) {
       // a socket stands in the wall only as far as it stands past its board: one flush with the board's edge puts the
       // board's edge at the wall's inside, not a wall's thickness into it, so the wall keeps all but the socket's own opening
-      const os = code === q.port ? ownSockets(q) : [];
-      const own = code === q.port ? (os.length ? Math.max(...os.map(t => t.past ?? 0)) : undefined) : Math.min(...(q.bits ?? []).filter(t => t.on !== false && t.wall === code).map(t => t.past ?? Infinity));
+      if (code === q.port && ownSocks[i].length) continue;
+      const own = code === q.port ? undefined : Math.min(...(q.bits ?? []).filter(t => t.on !== false && t.wall === code).map(t => t.past ?? Infinity));
       const { b, onX, s } = facing(q, code), by = Math.min(own ?? Infinity, wall + 2 * CLEAR + (q.mount && code === q.port ? q.mount[1] - SKIN - CLEAR : 0));
       if (by <= 1e-6) continue;
       const end = s > 0 ? b.max[onX ? 0 : 1] : -b.min[onX ? 0 : 1];
@@ -90,6 +94,13 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     const { b, onX, s } = facing(q), a = onX ? 0 : 1, at: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2], r = q.mount![0] / 2 + 0.15;
     at[a] = (s > 0 ? b.max[a] : b.min[a]) - s * (q.mount![1] + 0.5);
     return Manifold.cylinder(long, r, r, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]).translate(at);
+  };
+  const jackPocket = (q: Part, fromTip = false) => {
+    // keep up to p.wall (capped so >= 1.6 mm thread remains for the hex nut), counterboring outward for nut + 10 mm round TRS / barrel plug
+    const { b, onX, s } = facing(q), a = onX ? 0 : 1, at: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+    const cr = Math.max((q.mount![0] + 3.0) / 2 + 0.6, 5.6), keep = Math.min(Math.max(wall, 1.4), q.mount![1] <= 4.5 ? 1.4 : Math.max(1.4, q.mount![1] - CLEAR - 1.6));
+    at[a] = (s > 0 ? b.max[a] : b.min[a]) - (fromTip ? 0 : s * Math.max(0.2, q.mount![1] - CLEAR - keep));
+    return Manifold.cylinder(60, cr, cr, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]).translate(at);
   };
   const threaded = (q: Part) => !!q.mount && out(q);
   /** What stands out past a part's open end, in its own frame: every point ahead of where, from that end in, the part first spans 0.8 of
@@ -153,10 +164,11 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     }
     return socks;
   };
-  // When ownSockets(q) has protruding sockets, build grown/shy from the non-protruding board hull + each socket solid separately,
+  const ownSocks = parts.map(ownSockets);
+  // When ownSocks[i] has protruding sockets, build grown/shy from the non-protruding board hull + each socket solid separately,
   // so q.hull's 3D convex bridge between protruding sockets and board corners never carves extra wall beside a socket.
-  const splitOwn = (q: Part) => {
-    const os = ownSockets(q);
+  const splitOwn = (q: Part, i: number) => {
+    const os = ownSocks[i];
     if (!os.length) return undefined;
     const protruding = [...os, ...(q.bits ?? []).filter(b => b.on !== false && b.wall && b.wall !== q.port)].filter(b => (b.past ?? 0) > 1e-6);
     if (!protruding.length) return undefined;
@@ -194,7 +206,13 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
   const grow = (q: Part, h: Manifold) => q.stem === undefined && !q.pieces?.length ? h.minkowskiSum(Manifold.cube(2 * CLEAR, true)) : Manifold.union(piecesOf(m, q).map(c => c.transform(q.matrix as never).minkowskiSum(Manifold.cube(2 * CLEAR, true))));
   const grown = hulls.map((h, i) => splits[i]?.grown || (threaded(parts[i]) && back(parts[i], parts[i].mount![1])) || (snug(parts[i]) && back(parts[i], wall + 2 * CLEAR)) || grow(parts[i], h));
   const upH = soft ? BIG : 60;
-  const port = (q: Part) => {
+  const gripOf = (face: CrossSection, onX: boolean, what?: string) => {
+    const base = face.offset(2.2, 'Miter', 2.2), spec = what ? PLUG_SPEC[what] : undefined;
+    if (!spec) return base;
+    const fb = face.bounds();
+    return base.add(CrossSection.square(onX ? [spec[1] + CLEAR, spec[0] + CLEAR] : [spec[0] + CLEAR, spec[1] + CLEAR], true).translate([(fb.min[0] + fb.max[0]) / 2, (fb.min[1] + fb.max[1]) / 2]));
+  };
+  const port = (q: Part, idx: number) => {
     if (q.port! > 0) return Manifold.cylinder(upH, q.port! / 2, q.port! / 2, 48);
     if (WINDOWS.includes(q.port!)) {
       // the window is over the screen, not the whole board: the outline of the part's top 1.2 mm (the glass on a display module), 0.5 in
@@ -261,28 +279,28 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       return CrossSection.union([isles[0].offset(-0.5), ...isles.slice(1).filter(i => i.area() > 3).map(i => i.offset(0.5))]).extrude(upH);
     }
     if (q.port! <= -4 && q.port! >= -6) { const g = grill(q.hull!.project().offset(-1), q.port!); return g.isEmpty() ? none : g.extrude(upH); }
-    if (threaded(q)) {
-      if (!soft) return rod(q, 60);
-      // soft: keep up to p.wall (capped so >= 1.6 mm thread remains for the hex nut), counterboring outward for nut + 10 mm round TRS / barrel plug through flare & roll
-      const { b, onX, s } = facing(q), a = onX ? 0 : 1, at: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
-      const cr = Math.max((q.mount![0] + 3.0) / 2 + 0.6, 5.6), keep = Math.min(Math.max(wall, 1.4), q.mount![1] <= 4.5 ? 1.4 : Math.max(1.4, q.mount![1] - CLEAR - 1.6));
-      at[a] = (s > 0 ? b.max[a] : b.min[a]) - s * Math.max(0.2, q.mount![1] - CLEAR - keep);
-      return rod(q, 60).add(Manifold.cylinder(60, cr, cr, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]).translate(at));
-    }
-    // out through a wall: named/detected sockets on that wall each get their own cutBit hole; otherwise the protruding nose on all four walls,
+    if (threaded(q)) return soft ? rod(q, 60).add(jackPocket(q)) : rod(q, 60);
+    // out through a wall: named/detected bits on that wall each get their own cutBit hole; otherwise the protruding nose on all four walls,
     // except bare side parts (slide switches whose lever travels, rotary dials) and standalone side connectors where the whole face is the socket
     const { onX, s } = facing(q), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0];
     if (side(q) && (q.bare || q.own)) return q.hull!.rotate(up).project().offset(1.5).extrude(60).rotate(up.map(v => -v) as V3);
-    const os = ownSockets(q);
-    if (os.length) return Manifold.union(os.map(b => cutBit(q, b, true)));
+    const os = ownSocks[idx];
+    if (os.length === 1) return cutBit(q, os[0]);
+    if (os.length > 1) {
+      const pcs = os.flatMap(b => wallCuts(q, b, up, onX)), zs = [...new Set(pcs.map(c => c[1]))].sort((a, b) => a - b);
+      const close = (cs: CrossSection) => cs.offset(TWO_PERIM / 2, 'Round').offset(-TWO_PERIM / 2, 'Round');
+      return zs.length ? Manifold.union(zs.map(z => close(CrossSection.union(pcs.filter(c => c[1] <= z).map(c => c[0]))).extrude(60).translate([0, 0, z]))).rotate(up.map(v => -v) as V3) : none;
+    }
     // a socket set back from the wall (a board stacked under a bigger one: the wall forms at that one) has a pocket from its face out, as wide
     // as a plug's grip: a USB-C plug's is 12.35 x 6.5 at most (USB-C spec), 1.7 and 1.6 round its 8.94 x 3.26 socket, so 2.2 with air, square
     // cornered as the grip is. A socket at the wall has its face outside it already: the pocket starts past the case and changes nothing
     const tip = getNose(q).rotate(up), face = tip.project(), tb = tip.boundingBox(), z = tb.max[2];
     if (snug(q)) return face.offset(CLEAR / 2, 'Round').extrude(60).rotate(up.map(v => -v) as V3);
-    if (!soft) return face.offset(1.5).extrude(60).add(face.offset(2.2, 'Miter', 2.2).extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
-    // soft: ensure a real USB-C (12.4 x 6.5) or TRS (10 round) plug passes cleanly from socket face out through the flared wall and roll
-    const from = Math.min(0, tb.min[2]), fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1];
+    const fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1];
+    const noseWhat = q.portBits?.find(b => b.wall === q.port)?.what ?? socketByShape(onX ? fh : fw, onX ? fw : fh);
+    if (!soft) return face.offset(1.5).extrude(60).add(gripOf(face, onX, noseWhat).extrude(60).translate([0, 0, z])).rotate(up.map(v => -v) as V3);
+    // soft: ensure a real USB-C (12.4 x 6.5), micro-USB (10.6 x 8.5), HDMI (20 x 10) or TRS (10 round) plug passes cleanly from socket face out through the flared wall and roll
+    const from = Math.min(0, tb.min[2]);
     const fcx = (fb.min[0] + fb.max[0]) / 2, fcy = (fb.min[1] + fb.max[1]) / 2;
     const fullTip = q.hull!.rotate(up), ftb = fullTip.boundingBox(), zFull = ftb.max[2];
     const tipSlice = fullTip.trimByPlane([0, 0, 1], zFull - 1.5);
@@ -293,7 +311,7 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
       ? CrossSection.square([bw >= bh ? Math.max(fw + 4.4, 13.0) : Math.max(fw + 4.4, 7.4), bw >= bh ? Math.max(fh + 4.4, 7.4) : Math.max(fh + 4.4, 13.0)], true).translate([cx, cy])
       : CrossSection.circle(Math.max(Math.min(Math.min(fw, fh) / 2 + 1.5, 6.2), 5.8), 32).translate([cx, cy]);
     const plugCS = plugAt(fcx, fcy, fw, fh).add(plugAt(scx, scy, wFull, hFull));
-    const pocketCS = (Math.min(fw, fh) <= 10 ? face.offset(2.2, 'Miter', 2.2) : face.offset(1.5)).add(plugCS);
+    const pocketCS = (Math.min(fw, fh) <= 10 ? gripOf(face, onX, noseWhat) : face.offset(1.5)).add(plugCS);
     const pStart = Math.max(from, z - 0.1);
     return face.offset(1.5).extrude(z - from + 60).translate([0, 0, from]).add(pocketCS.extrude(z - pStart + 60).translate([0, 0, pStart])).rotate(up.map(v => -v) as V3);
   };
@@ -301,22 +319,23 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     const [x0, x1, y0, y1] = bitBox(plan);
     return [(x0 + x1) / 2, (y0 + y1) / 2];
   };
-  const cutBit = (q: Part, bit: Bit, own = false) => {
+  const wallCuts = (q: Part, bit: Bit, up: V3, onX: boolean): [CrossSection, number, number][] => {
+    const cs = poly(bit.plan);
+    if (cs.isEmpty()) return [];
+    const tip = cs.extrude(Math.max(0.5, bit.hi - bit.lo)).translate([0, 0, bit.lo]).rotate(up), face = tip.project(), tb = tip.boundingBox();
+    const from = Math.min(tb.min[2], tb.max[2] - wall - 2), grip = gripOf(face, onX, bit.what);
+    if (!soft) return [[face.offset(1.5), from, 60], [grip, tb.max[2], 60]];
+    const fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1], fcx = (fb.min[0] + fb.max[0]) / 2, fcy = (fb.min[1] + fb.max[1]) / 2;
+    const plugCS = Math.max(fw, fh) >= 1.5 * Math.min(fw, fh)
+      ? CrossSection.square([fw >= fh ? Math.max(fw + 4.4, 13.0) : Math.max(fw + 4.4, 7.2), fw >= fh ? Math.max(fh + 4.4, 7.2) : Math.max(fh + 4.4, 13.0)], true).translate([fcx, fcy])
+      : CrossSection.circle(Math.max(Math.hypot(fw, fh) / 2 + 2.2, 5.4), 32).translate([fcx, fcy]);
+    return [[face.offset(1.5), from, tb.max[2] - from + 60], [grip.add(plugCS), tb.max[2], 60]];
+  };
+  const cutBit = (q: Part, bit: Bit) => {
     if (bit.wall !== undefined) {
-      const { onX, s } = facing(q, bit.wall), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0], cs = poly(bit.plan);
-      if (cs.isEmpty()) return none;
-      const tip = cs.extrude(Math.max(0.5, bit.hi - bit.lo)).translate([0, 0, bit.lo]).rotate(up), face = tip.project(), tb = tip.boundingBox();
-      const from = Math.min(tb.min[2], tb.max[2] - wall - 2);
-      const fb = face.bounds(), fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1];
-      const fcx = (fb.min[0] + fb.max[0]) / 2, fcy = (fb.min[1] + fb.max[1]) / 2;
-      // outer plug pocket clears real overmold max specs (USB Micro-B 10.6 x 8.5, USB-IF Rev 1.01; HDMI-A 20.0 x 10.0, HDMI 1.4b) + CLEAR
-      const spec = own ? (bit.what === 'micro-USB' ? [10.6 + CLEAR, 8.5 + CLEAR] : bit.what === 'HDMI' ? [20.0 + CLEAR, 10.0 + CLEAR] : undefined) : undefined;
-      const grip = spec ? face.offset(2.2, 'Miter', 2.2).add(CrossSection.square(onX ? [spec[1], spec[0]] : [spec[0], spec[1]], true).translate([fcx, fcy])) : face.offset(2.2, 'Miter', 2.2);
-      if (!soft) return face.offset(1.5).extrude(60).translate([0, 0, from]).add(grip.extrude(60).translate([0, 0, tb.max[2]])).rotate(up.map(v => -v) as V3);
-      const plugCS = Math.max(fw, fh) >= 1.5 * Math.min(fw, fh)
-        ? CrossSection.square([fw >= fh ? Math.max(fw + 4.4, 13.0) : Math.max(fw + 4.4, 7.2), fw >= fh ? Math.max(fh + 4.4, 7.2) : Math.max(fh + 4.4, 13.0)], true).translate([fcx, fcy])
-        : CrossSection.circle(Math.max(Math.hypot(fw, fh) / 2 + 2.2, 5.4), 32).translate([fcx, fcy]);
-      return face.offset(1.5).extrude(tb.max[2] - from + 60).translate([0, 0, from]).add(grip.add(plugCS).extrude(60).translate([0, 0, tb.max[2]])).rotate(up.map(v => -v) as V3);
+      const { onX, s } = facing(q, bit.wall), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0], pcs = wallCuts(q, bit, up, onX);
+      if (!pcs.length) return none;
+      return pcs[0][0].extrude(pcs[0][2]).translate([0, 0, pcs[0][1]]).add(pcs[1][0].extrude(pcs[1][2]).translate([0, 0, pcs[1][1]])).rotate(up.map(v => -v) as V3);
     }
     if (bit.kind === 'light' || bit.kind === 'mic' || bit.kind === 'sensor') {
       const [cx, cy] = center(bit.plan), r = bit.kind === 'light' ? 0.8 : bit.kind === 'mic' ? 0.6 : 1;
@@ -336,18 +355,18 @@ export function openings(m: ManifoldToplevel, parts: Part[], { grill: size, wall
     return ss.length ? Manifold.union(ss) : undefined;
   });
   const opens: Opening[] = [];
-  for (const q of parts) {
-    if (q.port) opens.push({ part: q, solid: port(q).transform(q.matrix as never), code: q.port, up: faceUp(q.port), ...(ownSockets(q).length ? { own: true as const } : {}) });
+  parts.forEach((q, i) => {
+    if (q.port) opens.push({ part: q, solid: port(q, i).transform(q.matrix as never), code: q.port, up: faceUp(q.port), ...(ownSocks[i].length ? { own: true as const } : {}) });
     for (const bit of q.bits ?? []) {
       if (bit.on === false || bit.wall && bit.wall === q.port) continue;
       const solid = cutBit(q, bit);
       if (!solid.isEmpty()) opens.push({ part: q, solid: solid.transform(q.matrix as never), bit, up: !bit.wall });
     }
-  }
+  });
   const ports = opens.filter(o => o.code !== undefined).map(o => o.solid);
   // a socket, jack or lever wants to be level with the OUTSIDE of the wall. The wall is drawn round what the parts need, so for the outline
   // such a part counts as ending a wall's thickness short ("shy"); the end that then stands in the wall is its "nose"
   // (a panel-mount part stands SKIN of wall in front of its shoulder instead, its thread out past that for the nut)
-  const shy = parts.map((q, i) => splits[i]?.shy || backSides(q) || grown[i]);
-  return { hulls, grown, ports, opens, shy, shafts, rod, threaded, none, tall };
+  const shy = parts.map((q, i) => splits[i]?.shy || backSides(q, i) || grown[i]);
+  return { hulls, grown, ports, opens, shy, shafts, rod, jackPocket, threaded, none, tall };
 }

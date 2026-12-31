@@ -1021,7 +1021,7 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   }
 
   // ---- plate frame: the switches, and every part as its convex hull and its opening (openings.ts)
-  const { hulls, grown, ports, shy, rod, threaded, none, tall } = openings(m, parts, p);
+  const { hulls, grown, ports, shy, rod, jackPocket, threaded, none, tall } = openings(m, parts, p);
   // on its own PCB: the board's real outline at its depth, and the room its sockets and pins take under it, count as switch body
   const board = onPcb(p) ? new CrossSection([PCBS[p.preset].outline as [number, number][]], 'EvenOdd') : undefined;
   const pcbHi = -(sw.pcb ?? 0), pcbLo = pcbHi - PCB.thick, slab = (cs: CrossSection, lo: number, hi: number) => cs.extrude(hi - lo).translate([0, 0, lo]);
@@ -2961,7 +2961,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   ])).trimByPlane([0, 0, 1], 0);
   // ponytail: the cap-travel cut shaves loose shards off webs and tile margins, and coincident faces leave crumbs. Keep the case, drop
   // what is under 1 % of it, and say so when a dropped piece is big enough to be a real part of the design.
-  const lumps = cut.decompose().sort((a, b) => b.volume() - a.volume()), body = lumps[0];
+  const lumps = cut.decompose().sort((a, b) => b.volume() - a.volume());
+  let body = lumps[0];
   const floorTabs: Manifold[] = [];
   let lostPiece = false;
   for (const l of lumps.slice(1)) {
@@ -3243,6 +3244,10 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   if (hinged) { bottom = bottom.add(hinged.plate).subtract(soft && screws.length ? Manifold.union([hinged.cuts, ...screws.map(f => f.hole)]) : hinged.cuts); warn.push(...hinged.warn); }
   if (soft) { const bl = bottom.decompose().sort((a, b) => b.volume() - a.volume()); if (bl.length > 1 && bl.slice(1).every(l => Math.abs(l.volume()) < 1e-2)) bottom = bl[0]; }
   const bb = body.boundingBox();
+  if (!soft) for (const q of parts) if (threaded(q)) {
+    const past = W(jackPocket(q, true).transform(q.matrix as never));
+    if (body.intersect(past).volume() > 0.01 || bottom.intersect(past).volume() > 0.01) { const pk = W(jackPocket(q).transform(q.matrix as never)); body = body.subtract(pk).decompose().sort((a, b) => b.volume() - a.volume())[0]; bottom = bottom.subtract(pk); }
+  }
   // (no simplify() here: on this mesh manifold 3.5.5's simplify moved faces and lost 270 mm3 of a Microdox case)
   if (capCheck.length) {
     const capTravel = W(Manifold.union(keys.map(k => box(k, cap(k, 1), 0.01, 40))));

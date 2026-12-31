@@ -310,8 +310,9 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     const rooms = M.union([none, ...fixings.map(f => f.room)]);
     // the lip, with a snap's bead round its outside; it stands clear of the screw bosses, the parts and their openings
     const bead = p.lid === 'snap' ? M.union([band(mouth.offset(BEAD / 2, 'Round'), lipH - 2.6, lipH - 2.2), band(mouth.offset(BEAD, 'Round'), lipH - 2.2, lipH - 1.4), band(mouth.offset(BEAD / 2, 'Round'), lipH - 1.4, lipH - 1.0)]).subtract(band(mouth.offset(-LIP, 'Round'), lipH - 3, lipH)) : none;
+    const floor = outer.extrude(p.floor).translate([0, 0, -p.floor]);
     const lip = lipH > 0 ? ring.extrude(lipH).add(bead).subtract(M.union([rooms, ...grown, ...ports])) : none;
-    let plate = outer.extrude(p.floor).translate([0, 0, -p.floor]).add(p.lid === 'snap' && lipH > 0 && opens.some(o => o.own) ? M.union([none, ...lip.decompose().filter(l => l.boundingBox().min[2] < 0.01)]) : lip);   // no lip asked: none (a ring 0 high once emptied the whole plate); drop floating snap-bead slivers cut off by a flush part
+    let plate = floor.add(p.lid === 'snap' && lipH > 0 && opens.some(o => o.own) ? M.union([none, ...lip.decompose().filter(l => l.boundingBox().min[2] < 0.01)]) : lip);   // no lip asked: none (a ring 0 high once emptied the whole plate); drop floating snap-bead slivers cut off by a flush part
     // the wall under a socket, less the socket and its opening: only what stands on the floor. aloft is found on the full plan, and a piece
     // held up there by its edge alone floats once the plan is drawn in by the fit (a 397 mm³ block over the RAK19003's end)
     if (noses.length) plate = plate.add(M.union(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([cut, aloft])).decompose().filter(l => l.boundingBox().min[2] < 0.01)));

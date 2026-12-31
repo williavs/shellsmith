@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { label, type Bit } from './geom';
 import { forget, onBuilt, rebuild } from './build';
 import { $, S, first, isBitOff, parts, saved, waiting, type Placed, type Spot } from './state';
-import { bitsOf, covers, glassOf, headersOf, holesOf, lowFaces, run, wants, withoutSolids, type Solid } from './kind';
+import { bitsOf, covers, glassOf, headersOf, holesOf, lowFaces, remeasureBits, run, wants, withoutSolids, type Solid } from './kind';
 import { OUT, arrange, inKeys, spot, underKeys } from './spot';
 import { faceUp } from './openings';
 import { camera, canvas, draw, gizmo, glass, paint, plate } from './view';
@@ -90,25 +90,14 @@ const BITS: Record<Bit['kind'], [string, string]> = { socket: ['Socket', 'Socket
 const headerUI = new WeakMap<Placed, { hdr: number[]; sync: () => void }>();
 
 // a jack or lone connector is its own socket, out through its wall: a socket or button its file gives is its own shell, lugs, lip or LED lenses
-function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, jack = false, bare = false) {
-  const found = !loose && stem === undefined ? bitsOf(geo, solids, port, bare, jack) : undefined;
-  const under = underside(geo);
-  return {
-    points: geo.attributes.position.array as Float32Array,
-    glass: found?.glass ?? (geo.index ? glassOf(geo) : undefined),
-    holes: holesOf(geo),
-    bits: found?.bits.length ? found.bits : undefined,
-    portBits: found?.portBits.length ? found.portBits : undefined,
-    under,
-    low: stem !== undefined && under !== undefined ? lowFaces(geo.attributes.position.array, geo.index?.array, under) : undefined,
-  };
+function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, jack = false, bare = false, prev?: Bit[]) {
+  const under = underside(geo), res = { port, loose, stem, bare, bits: prev, portBits: undefined as Bit[] | undefined, glass: undefined as Float32Array | undefined };
+  remeasureBits(geo, solids, res, jack);
+  return { points: geo.attributes.position.array as Float32Array, glass: res.glass, holes: holesOf(geo), bits: res.bits, portBits: res.portBits, under, low: stem !== undefined && under !== undefined ? lowFaces(geo.attributes.position.array, geo.index?.array, under) : undefined };
 }
 /** Rebuild a placed part's geometry with or without its pin-header solids, keeping its position and frame intact. */
-const bitKey = (b: Bit) => `${b.kind}:${b.wall ?? ''}:${b.plan.map(v => v.toFixed(0)).join()}`;
 function remeasure(q: Placed, geo: THREE.BufferGeometry, solids: Solid[] | undefined) {
-  const off = new Set(q.bits?.filter(b => !b.on).map(bitKey));
-  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, !!q.mount || !!q.own || q.src === PCB_JACK, q.bare));
-  for (const b of q.bits ?? []) if (off.has(bitKey(b))) b.on = false;        // the openings turned off stay off
+  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, !!q.mount || !!q.own || q.src === PCB_JACK, q.bare, q.bits));
 }
 export function setHeaders(q: Placed, on: boolean) {
   const entry = headerUI.get(q);

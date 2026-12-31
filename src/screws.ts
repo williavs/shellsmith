@@ -11,7 +11,7 @@ export const SCREWS = {
   m3: { name: 'M3', r: 3.5, tall: 6, tap: 1.3, insert: 2, through: 1.7, head: 3.1 },
 };
 export type Screw = typeof SCREWS.m3;
-const TWO_PERIM = 0.8;   // two 0.4 mm print perimeters: the wall outside a boss and the thread tube the screw bites
+export const TWO_PERIM = 0.8;   // two 0.4 mm print perimeters: the wall outside a boss and the thread tube the screw bites
 /** How far a boss's centre stands in from the wall's inside face: far enough to leave two perimeters (0.8) of wall outside it. */
 export const into = (s: Screw, wall: number) => Math.max(0.5, s.r + TWO_PERIM - wall);
 /** Outer radius of the thread wall the screw bites: bore plus two perimeters, never wider than the boss itself. */
