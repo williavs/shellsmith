@@ -104,6 +104,106 @@ function wallflushTests() {
     console.log('ok  wallflush 7: low up-facing opening clears boss thread wall or warns'); }
 }
 if (process.argv.includes('--wallflush')) { wallflushTests(); console.log('all wallflush checks passed'); process.exit(0); }
+async function wallplaceTests() {
+  const from = mark();
+  const { registerHooks } = await import('node:module');
+  const { existsSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  registerHooks({ resolve(spec, ctx, next) { try { return next(spec, ctx); } catch (e) { if (ctx.parentURL && spec.startsWith('.')) { const u = new URL(spec + '.ts', ctx.parentURL); if (existsSync(fileURLToPath(u))) return { url: u.href, shortCircuit: true }; } throw e; } } });
+  const { spot, settleWall } = await import('./src/spot.ts');
+  const { S, parts: placedParts } = await import('./src/state.ts');
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  const ringP = (r: number, y: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), y, r * Math.sin(i * Math.PI / 12)]).flat();
+  const discP = (r: number, z0: number, z1: number) => Array.from({ length: 24 }, (_, i) => [r * Math.cos(i * Math.PI / 12), r * Math.sin(i * Math.PI / 12)]).flatMap(([x, y]) => [x, y, z0, x, y, z1]);
+  const gemmaPts = new Float32Array(discP(14, -3.18, 3.18));
+  const trsPts = new Float32Array([...ringP(4.6, -13.8), ...ringP(4.6, 9.8), ...ringP(3.15, 9.8), ...ringP(3.15, 13.8)]);
+  const kbPts = new Float32Array([...cubeP(-15.5, 17.1, -8.9, 8.9, -2.38, 2.38), ...cubeP(-17.1, -15.5, -4.47, 4.47, -0.88, 2.38)]);
+  const mkPlaced = (p: Params, bare: ReturnType<typeof build>, specs: { id: number; name: string; pts: Float32Array; port: number; mount?: number[]; role?: 'mcu' | 'jack'; auto?: boolean }[]) => {
+    S.p = { ...S.p, ...p }; S.last = { keys: bare.keys, all: bare.all, plate: bare.plate, outline: bare.outline } as typeof S.last; placedParts.length = 0;
+    return specs.map(sp => {
+      const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(sp.pts, 3));
+      geo.computeBoundingBox();
+      const msh = new THREE.Mesh(geo); msh.rotation.order = 'ZYX';
+      const to = sp.role ? seat(p.preset, PRESETS[p.preset].keys, bare.all ?? bare.keys, p.pitch, sp.role) : undefined;
+      spot(msh, { port: sp.port, mount: sp.mount, to });
+      msh.updateMatrix();
+      const q: Part = { id: sp.id, name: sp.name, points: sp.pts, port: sp.port, mount: sp.mount, matrix: Array.from(msh.matrix.elements), auto: sp.auto ?? true, seated: !!to };
+      placedParts.push({ ...q, mesh: msh } as never);
+      return q;
+    });
+  };
+  const buriedRe = /sits \d+ mm inside the case: move it closer to a wall\./;
+  // 1. GEMMA 3501 + TRS Jack on plain charybdis: baseline TRS buried > 20 mm, settleWall moves it <= 10 mm with plug clear and 1-piece body
+  { const p: Params = settle({ ...DEFAULTS, ...presetBase('bastardkb/charybdis/3x5/elitec'), preset: 'bastardkb/charybdis/3x5/elitec', soft: 0, finish: 'organic' });
+    const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '3501 GEMMA M0', pts: gemmaPts, port: -7 }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4] }]);
+    const r1 = build(m, p, ps);
+    assert.ok((r1.wallBores[2] ?? 0) > 20, `expected baseline GEMMA+TRS charybdis TRS bore > 20 mm, got ${r1.wallBores[2]}`);
+    let extras = 0;
+    const res = settleWall(m, p, ps, r1, undefined, () => (extras++, { r: build(m, p, ps), left: undefined }));
+    assert.ok(extras >= 1 && extras <= 3 && !!res.moves?.length, `expected settleWall to move GEMMA+TRS (extras=${extras})`);
+    assert.ok(res.r.wallBores[1] <= 10 && res.r.wallBores[2] <= 10, `GEMMA+TRS still buried: ${JSON.stringify(res.r.wallBores)}`);
+    assert.ok(!res.r.warn.some(w => buriedRe.test(w)), `GEMMA+TRS still warned: ${res.r.warn}`);
+    assert.equal(res.r.solid.decompose().length, 1, 'GEMMA+TRS body split');
+    assert.equal(res.r.screws.length, r1.screws.length, 'GEMMA+TRS screw count changed');
+    const wm = new THREE.Matrix4().fromArray(res.r.plate).multiply(new THREE.Matrix4().fromArray(ps[1].matrix)).toArray();
+    const plug = m.Manifold.cylinder(40, 5, 5, 48).rotate([-90, 0, 0]).translate([0, 13.85, 0]).transform(wm as never);
+    assert.ok(plug.intersect(res.r.solid).volume() + plug.intersect(res.r.base).volume() <= 0.05, 'GEMMA+TRS plug blocked'); }
+  // 2. Styled case (ferris/sweep organic s8 kit): seated KB2040 pushed inward > 10 mm by organic finish, settleWall moves it <= 10 mm
+  { const p: Params = settle({ ...DEFAULTS, ...presetBase('ferris/sweep'), preset: 'ferris/sweep', soft: 8, finish: 'organic' });
+    const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '5302 KB2040', pts: kbPts, port: -3, role: 'mcu' }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4], role: 'jack' }]);
+    const r1 = build(m, p, ps);
+    assert.ok((r1.wallBores[1] ?? 0) > 10, `expected baseline ferris/sweep organic KB2040 bore > 10 mm, got ${r1.wallBores[1]}`);
+    const res = settleWall(m, p, ps, r1, undefined, () => ({ r: build(m, p, ps), left: undefined }));
+    assert.ok(!!res.moves?.length && res.r.wallBores[1] <= 10 && res.r.wallBores[2] <= 10, `ferris/sweep organic still buried: ${JSON.stringify(res.r.wallBores)}`);
+    assert.deepEqual(res.r.warn, [], `ferris/sweep organic warned: ${res.r.warn}`);
+    assert.equal(res.r.solid.decompose().length, 1, 'ferris/sweep organic body split');
+    assert.equal(res.r.screws.length, r1.screws.length, 'ferris/sweep organic screw count changed'); }
+  // 3. Bad move gets undone: a move that newly buries another part or grows the case more than the depth it removes is reverted byte-identically
+  { const p: Params = settle({ ...DEFAULTS, ...presetBase('bastardkb/charybdis/3x5/elitec'), preset: 'bastardkb/charybdis/3x5/elitec', soft: 0, finish: 'organic' });
+    const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '3501 GEMMA M0', pts: gemmaPts, port: -7 }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4] }]);
+    const r1 = build(m, p, ps), origMats = ps.map(q => [...q.matrix]);
+    // 3a: candidate that drops buried count (2 -> 1) yet newly buries a <= 10 part must be rejected and matrices restored exactly
+    const rFake2 = { ...r1, wallBores: { 1: 4.9, 2: 26.0, 3: 22.0 } };
+    const farMat = [...ps[1].matrix]; farMat[12] += 150;
+    const ps3: Part[] = [...ps, { ...ps[1], id: 3, matrix: farMat, auto: false }];
+    const origMats3 = ps3.map(q => [...q.matrix]);
+    const resReg = settleWall(m, p, ps3, rFake2, undefined, () => { const c = build(m, p, ps); return { r: { ...c, wallBores: { 1: 15.0, 2: 2.0, 3: 2.0 } }, left: undefined }; });
+    assert.equal(resReg.moves, undefined, 'bad move that newly buried companion part was not undone');
+    assert.equal(resReg.r, rFake2, 'bad move did not keep baseline build');
+    assert.deepEqual(ps3.map(q => q.matrix), origMats3, 'bad move did not restore exact baseline matrices');
+    // 3b: candidate that grows case more than depth removed must be rejected and matrices restored exactly
+    const resGrow = settleWall(m, p, ps, r1, undefined, () => { const c = build(m, p, ps); return { r: { ...c, size: [r1.size[0] + 40, r1.size[1], r1.size[2]] }, left: undefined }; });
+    assert.equal(resGrow.moves, undefined, 'bad move that grew case > depth removed was not undone');
+    assert.deepEqual(ps.map(q => q.matrix), origMats, 'excess-growth move did not restore exact matrices'); }
+  // 4. Saved, dragged, nudged, turned, flipped parts never move (0 extra builds); unburied designs do 0 extra builds
+  { const p: Params = settle({ ...DEFAULTS, ...presetBase('bastardkb/charybdis/3x5/elitec'), preset: 'bastardkb/charybdis/3x5/elitec', soft: 0, finish: 'organic' });
+    const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '3501 GEMMA M0', pts: gemmaPts, port: -7, auto: false }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4], auto: false }]);
+    const r1 = build(m, p, ps), origMats = ps.map(q => [...q.matrix]);
+    let extras = 0;
+    const res = settleWall(m, p, ps, r1, undefined, () => (extras++, { r: build(m, p, ps), left: undefined }));
+    assert.equal(extras, 0, 'non-auto (saved/dragged/nudged) part triggered an extra build');
+    assert.equal(res.moves, undefined, 'non-auto part moved');
+    assert.deepEqual(ps.map(q => q.matrix), origMats, 'non-auto part matrix changed');
+    // Verify UI wiring in parts.ts & build.ts: saved link (at), drag, nudge/turn/flip clear auto; stale worker results ignored; single undo step via syncLink
+    const partsSrc = readFileSync('./src/parts.ts', 'utf8'), buildSrc = readFileSync('./src/build.ts', 'utf8');
+    assert.ok(/auto:\s*!at\s*&&\s*!\(to\s*&&\s*to\[3\]\s*!==\s*undefined\)/.test(partsSrc), 'saved link (at) or PCB-seated part must set auto=false in parts.ts');
+    assert.ok(/dragging-changed[^\n]*\n[^\n]*\n[^\n]*S\.picked\.auto\s*=\s*false/.test(partsSrc), 'gizmo drag must set S.picked.auto=false in parts.ts');
+    assert.ok(/const nudge =[\s\S]{0,220}S\.picked\.auto\s*=\s*false/.test(partsSrc), 'nudge (arrows/PageUp/PageDown/turn R/flip F) must set S.picked.auto=false in parts.ts');
+    assert.ok(/const fresh = !stale && r\.n === n/.test(buildSrc) && /if \(fresh && !loading\.size && r\.moves\?\.length\)[\s\S]*?syncLink\(\)/.test(buildSrc), 'build.ts must guard r.moves on fresh && !loading.size and call syncLink()');
+    // Unburied design: 0 extra builds, byte-identical
+    const pOk: Params = settle({ ...DEFAULTS, ...presetBase('lily58/rev1'), preset: 'lily58/rev1', soft: 2, finish: 'classic' });
+    const bareOk = build(m, pOk, []), psOk = mkPlaced(pOk, bareOk, [{ id: 1, name: '5302 KB2040', pts: kbPts, port: -3, role: 'mcu' }, { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4], role: 'jack' }]);
+    const rOk = build(m, pOk, psOk), origOk = psOk.map(q => [...q.matrix]);
+    let okExtras = 0;
+    const resOk = settleWall(m, pOk, psOk, rOk, undefined, () => (okExtras++, { r: build(m, pOk, psOk), left: undefined }));
+    assert.equal(okExtras, 0, 'unburied design ran an extra build');
+    assert.equal(resOk.moves, undefined, 'unburied design moved a part');
+    assert.deepEqual(psOk.map(q => q.matrix), origOk, 'unburied design changed a matrix'); }
+  placedParts.length = 0; S.last = undefined;
+  release(from);
+  console.log('ok  wall-place: GEMMA+TRS plain, ferris organic styled, bad-move undo, saved/dragged/nudged invariance, unburied 0 extra builds');
+}
+if (process.argv.includes('--wallplace')) { await wallplaceTests(); console.log('all wallplace checks passed'); process.exit(0); }
 // what a build makes is freed after it: a static, a method and a constructor are each seen (gc.ts once saw only the statics, and leaked 7 MB a build)
 { const from = mark(), a = m.Manifold.cube([1, 1, 1]), b = a.translate([1, 0, 0]), c = new m.CrossSection([[[0, 0], [1, 0], [0, 1]]]), d = c.extrude(1); release(from); assert.ok(([a, b, c, d] as unknown as { isDeleted(): boolean }[]).every(o => o.isDeleted()), 'gc frees every solid a build makes'); console.log('ok  gc frees statics, methods and constructors'); }
 // a stemmed part (a tactile switch: a 6 x 6 body, a 3 x 3 plunger on it) is grown piece by piece: the same solid as growing it whole, which takes manifold ~0.8 s
@@ -4514,4 +4614,5 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     assert.ok(hmHit < 1e-3, `THT HDMI 20x10 plug centred on metal shell hit built body: ${hmHit.toFixed(2)} mm³`); }
   release(from);
   console.log('ok  box-ports: USB-only, two-socket, built Metro wall, round board, touchscreen + overhanging-glass USB, slide switch, remeasureBits, rulings A-E, USB-C nose'); }
+await wallplaceTests();
 console.log('all checks passed');
