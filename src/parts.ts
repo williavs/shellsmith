@@ -98,6 +98,7 @@ function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: n
     glass: found?.glass ?? (geo.index ? glassOf(geo) : undefined),
     holes: holesOf(geo),
     bits: found?.bits.length ? found.bits : undefined,
+    portBits: found?.portBits.length ? found.portBits : undefined,
     under,
     low: stem !== undefined && under !== undefined ? lowFaces(geo.attributes.position.array, geo.index?.array, under) : undefined,
   };

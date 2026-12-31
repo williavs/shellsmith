@@ -310,11 +310,13 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     const rooms = M.union([none, ...fixings.map(f => f.room)]);
     // the lip, with a snap's bead round its outside; it stands clear of the screw bosses, the parts and their openings
     const bead = p.lid === 'snap' ? M.union([band(mouth.offset(BEAD / 2, 'Round'), lipH - 2.6, lipH - 2.2), band(mouth.offset(BEAD, 'Round'), lipH - 2.2, lipH - 1.4), band(mouth.offset(BEAD / 2, 'Round'), lipH - 1.4, lipH - 1.0)]).subtract(band(mouth.offset(-LIP, 'Round'), lipH - 3, lipH)) : none;
-    let plate = outer.extrude(p.floor).translate([0, 0, -p.floor]).add(lipH > 0 ? ring.extrude(lipH).add(bead).subtract(M.union([rooms, ...grown, ...ports])) : none);   // no lip asked: none (a ring 0 high once emptied the whole plate)
+    const rawLip = lipH > 0 ? ring.extrude(lipH).add(bead).subtract(M.union([rooms, ...grown, ...ports])) : none;
+    const lip = p.lid === 'snap' && lipH > 0 && opens.some(o => o.own) ? (() => { const ls = rawLip.decompose(); return ls.some(l => l.boundingBox().min[2] >= 0.01) ? M.union(ls.filter(l => l.boundingBox().min[2] < 0.01)) : rawLip; })() : rawLip;
+    let plate = outer.extrude(p.floor).translate([0, 0, -p.floor]).add(lip);   // no lip asked: none (a ring 0 high once emptied the whole plate); drop floating snap-bead slivers cut off by a flush part
     // the wall under a socket, less the socket and its opening: only what stands on the floor. aloft is found on the full plan, and a piece
     // held up there by its edge alone floats once the plan is drawn in by the fit (a 397 mm³ block over the RAK19003's end)
     if (noses.length) plate = plate.add(M.union(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([cut, aloft])).decompose().filter(l => l.boundingBox().min[2] < 0.01)));
-    plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...opens.filter(o => o.up && (!o.bit || !bitSet.has(o.bit))).map(o => o.solid)]));
+    plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...opens.filter(o => o.up && (!o.bit || !bitSet.has(o.bit))).map(o => o.solid), ...opens.filter(o => o.own).map(o => o.solid.trimByPlane([0, 0, 1], -p.floor + 1))]));
     fixed.push(...fixings.map(f => f.room), tall(ring.offset(0.6)));
     rimOff.push(...fixings.map(f => f.room), ring.offset(0.6).extrude(lipH + 0.6));
     lid = plate;

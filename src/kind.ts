@@ -19,11 +19,11 @@ const WANTS: [RegExp, Spot][] = [
   [/^(?:slide_dpdt_smd_9\.0x3\.6mm|js202011jcqn)$/i, { port: -7, bare: true }],                                  // slide switches whose knob sits on side A (+y long side)
   [/slide|js20\d/i, { port: -3, bare: true }],                                                                   // a slide switch's lever comes out through a wall (before 'switch' makes it a knob)
   [/encoder|rotary|joystick|thumbstick|gamepad|potentiometer|neopot|neoslider|button|pb86|trellis|toggle|tactile|trackball|^rot_ec11|^sw_wurth_ws-entv_/i, { stem: 0 }],             // stands up through the top
-  [/(tft|oled|e-?ink|display|segment|alphanum|lcd|8x8.*matrix).*(wing|bonnet|backpack)|whisplay|cheap yellow|pyportal|pybadge|pygamer|edgebadge|magtag|funhouse|hallowing|clue\b/i, { port: -1 }],                           // a display on a wing is still a display
+  [/(tft|oled|e-?ink|display|segment|alphanum|lcd|8x8.*matrix).*(wing|bonnet|backpack)|whisplay|cheap yellow|pyportal|pybadge|pygamer|edgebadge|magtag|funhouse|hallowing|clue\b|touch.?(?:lcd|amoled)|tft gizmo/i, { port: -1 }],                           // a display on a wing is still a display
   [/wing|bff|cowbell|bonnet|backpack/i, {}],                                                                     // rides on another board: no socket of its own
   [/^connector (?:audio|barreljack|rj|usb|video):/i, { port: -3, own: true }],                                   // standalone KiCad connectors: one mouth, so its body and lugs are not extra sockets
   [/^\d+ mag connector\b/i, { port: -3, own: true }],                                                            // standalone Adafruit magnetic pogo connectors: one mouth, no extra socket bits
-  [/^(?:usb_c_receptacle_gct_usb4505-03-0-a|usb_c_receptacle_gct_usb4510-03-1-a|usb-c-c168688|audio_jack_3\.5mm_trrs_smd_horizontal|power_jack_pth|power_jack_smd|usb-a_4|usb-c_16|usb-b-pth|rj45_slim_rjpsl-001ta1|usb4105|usb_micro_vertical|micro-usb-smd|hdmi_th|usb_b_th_horizontal_cui|usb_b_th_vertical|usb_c_usb4105-gf-a-060|usb_mini_b_horizontal|usb_c_hro_type-c-31-m-14|3-5mm-audio-jack|hdmi-connector|mini-usb-b-female-smd|usb-micro-b|usb-2_0-type-a-dual-stacked-jack-pcb)$/i, { port: -3, own: true }],   // standalone connectors from more.json: exact names so a visitor's breakout file never matches
+  [/^(?:usb_c_receptacle_gct_usb4505-03-0-a|usb_c_receptacle_gct_usb4510-03-1-a|usb-c-c168688|audio_jack_3\.5mm_trrs_smd_horizontal|power_jack_pth|power_jack_smd|usb-a_4|usb-c_16|usb-b-pth|rj45_slim_rjpsl-001ta1|usb4105|usb_micro_vertical|micro-usb-smd|hdmi_th|usb_b_th_horizontal_cui|usb_b_th_vertical|usb_c_usb4105-gf-a-060|usb_mini_b_horizontal|usb_c_hro_type-c-31-m-14|3-5mm-audio-jack|hdmi-connector|mini-usb-b-female-smd|usb-micro-b|usb-2_0-type-a-dual-stacked-jack-pcb|magjack_poe_rj45|rj45_ethernet_mid_mount_smd|microsd_card|microsd_friction_fit(?:-empty)?|microhdmi_connector|miniusb|usb-2_0-type-b-jack-pcb|jack_dc_2\.1mm_pcb|592 microusb b connector cable|6118 usb-c hdmi extension cable|usb_type_b_socket|ucb_c_usb4145-03-0070-c)$/i, { port: -3, own: true }],   // standalone connectors from more.json & Adafruit: exact names so a visitor's breakout file never matches
   [/slide switch|jack|usb|charger|micro ?sd|hdmi|mag connector|kb2040|pico|teensy|trinke|qt ?py|itsybitsy|feather|huzzah|metro|gemma|playground|grand central|matrix portal|esp32|rp2040|rp2350|nrf52|powerboost|pisugar|rj45|rj11|dvi|barrel/i, { port: -3 }],   // plugs in through a wall
   [/^display 7segment:|^display: (?:hdsp|hdsm|hlcp|ea_ediptft)|^7-segment|^segment_4x7$|^oled-128x32$/i, { port: -1, bare: true }],  // bare 7-segment, bar-graph, EA eDIPTFT, and pin-header-only OLED displays
   [/tft|oled|e-?ink|epaper|display|matrix|segment|lcd|neopixel|neoring|jewel/i, { port: -1 }],                    // seen through a window
@@ -55,13 +55,19 @@ const UPSIDE = new Set([
   'Adafruit PyGamer', '4200 PyBadge', '4400 Adafruit EdgeBadge', '4500 CLUE nRF52840', '4800 MagTag', '4506 TFT Bonnet', '2315 PiTFT 2.2', '878 7-segment display backpack',
   'SW_Wurth_WS-ROTU_42842732091X_10POS', 'SW_Wurth_WS-ROTU_42842732091X_16POS', 'SW_Wurth_WS-ROTU_42842752091X_10POS', 'SW_Wurth_WS-ROTU_42842752091X_16POS',
 ]);
+/** Wall carrying a real socket on a non-bare, non-standalone part (USB first), else undefined so wants() falls back to nose(). */
+function socketWall(geo: THREE.BufferGeometry, w: Spot) {
+  if (w.bare || w.own) return undefined;
+  const socks = bitsOf(geo, geo.userData.solids as Solid[] | undefined, 0, false, false).bits.filter(b => b.kind === 'socket' && b.wall);
+  return socks.length ? (socks.find(b => b.what === 'USB-C' || b.what === 'micro-USB') ?? socks[0]).wall : undefined;
+}
 /** What a part wants by its kind: its opening, or that it stands up through the top. A socket's end and a knob's stem are read off its
  *  shape; a knob is also turned stem up, whichever way its file was drawn. */
 export function wants(name: string, geo: THREE.BufferGeometry): Spot {
   const w = WANTS.find(([re]) => re.test(name))?.[1] ?? {};
   if (w.port === -1) (/neopixel|neoring|jewel|dotstar/i.test(name) ? lightsUp : screenUp)(geo);
   if (UPSIDE.has(name)) geo.rotateX(Math.PI);
-  return w.port === -3 ? { ...w, port: ENDS[name] ?? nose(geo) } : w.stem === 0 ? { ...w, stem: stand(geo) } : w;
+  return w.port === -3 ? { ...w, port: ENDS[name] ?? socketWall(geo, w) ?? nose(geo) } : w.stem === 0 ? { ...w, stem: stand(geo) } : w;
 }
 /** Turn an LED board LEDs side up: its flattest side is the bare back, so the side with more to it (the LEDs, the most vertices) goes up */
 function lightsUp(geo: THREE.BufferGeometry) {
@@ -125,7 +131,7 @@ export const SOCKET_NAMES: [string, RegExp][] = [['USB-C', /usb.?c(?![a-z])|type
  *  (names stripped, checked against their names): USB-C shells 8.94 x 3.18-3.21, micro-USB 7.97-8.07 x 2.74-2.99. JST PH 7.9-11.9 x 4.8,
  *  STEMMA 6.0 x 2.95, mini HDMI 11.2 x 3.2 and the rest fall outside both, so they stay Socket */
 export const socketByShape = (across: number, tall: number) =>
-  Math.abs(across - 8.94) <= 0.15 && tall >= 3 && tall <= 3.35 ? 'USB-C' : across >= 7.85 && across <= 8.15 && tall >= 2.6 && tall <= 3.05 ? 'micro-USB' : undefined;
+  Math.abs(across - 8.94) <= 0.15 && tall >= 3 && tall <= 3.35 ? 'USB-C' : across >= 7.5 && across <= 8.15 && tall >= 2.6 && tall <= 3.05 ? 'micro-USB' : undefined;
 
 const HEADER_RE = /header|pin_?hd|pinhd|\bpin\d|_pin\d|\b[12]x\d+\b|female|male|conn_?\d|housing/i;
 const isBitName = (name: string) => DISPLAY_RE.test(name) || BIT_RULES.some(([, re]) => re.test(name));
@@ -271,7 +277,7 @@ function hull2D(pts: [number, number][]): number[] {
 }
 /** A part's extra openings beyond its main `port`, and its display glass when one is identified: by solid name first, else by shape
  *  (islands higher than the screen for buttons, overhanging blocks at the four board edges for sockets). Called after wants() has turned `geo`. */
-export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, bare = false, own = false): { bits: Bit[]; glass?: Float32Array } {
+export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, bare = false, own = false): { bits: Bit[]; portBits: Bit[]; glass?: Float32Array } {
   geo.computeBoundingBox();
   const p = geo.attributes.position as THREE.BufferAttribute, pa = p.array, idx = geo.index, ia = idx?.array, b = geo.boundingBox!;
   const partDx = b.max.x - b.min.x, partDy = b.max.y - b.min.y, longX = partDx > partDy;
@@ -331,7 +337,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       }
       const rule = named ? BIT_RULES.find(([, re]) => re.test(s.name)) : undefined;
       const kind: Bit['kind'] | undefined = rule ? rule[0] : micShaped(sb, faceZ, B?.min[2]) ? 'mic' : undefined;
-      if (!kind) continue;
+      if (!kind || solids.length === 1 && kind === 'socket') continue;       // a single solid is the whole part, not a socket mounted on a board
       const near = [
         { d: bx1 - sb.max[0], axis: 0 as const, sign: 1 as const },
         { d: sb.min[0] - bx0, axis: 0 as const, sign: -1 as const },
@@ -511,7 +517,12 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     }
   }
 
-  return { bits: bits.filter(bit => !(bit.wall && bit.wall === port) && !(own && (bit.kind === 'socket' || bit.kind === 'button'))), glass };
+  const kept = bits.filter(bit => !(own && (bit.kind === 'socket' || bit.kind === 'button')));
+  return {
+    bits: kept.filter(bit => !(bit.wall && bit.wall === port)),
+    portBits: [-2, -3, -7, -8].includes(port) ? kept.filter(bit => bit.kind === 'socket' && bit.wall === port) : [],
+    glass,
+  };
 }
 /** How far in from one end of its box a part stays narrow. `narrow` is asked, at each depth, of how much of the box's other two sides
  *  everything from that end down to there spans (as shares, lower axis first). */
