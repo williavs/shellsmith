@@ -287,6 +287,15 @@ async function wallplaceTests() {
     const resReal = settleWall(m, pReal, psReal, rReal, undefined, () => ({ r: build(m, pReal, psReal), left: undefined }));
     const fgReal = frontGrowth(rReal.outline, resReal.r.outline, rReal.plate);
     assert.ok(fgReal <= FRONT_MAX + 0.05, `F1: ferris/sweep poly s8 front growth ${fgReal.toFixed(2)} mm > ${FRONT_MAX} mm`); }
+  { // 6a2: a move that frees 16 mm of burial may still grow the case by GROW_MAX (10 mm) at most, in any direction
+    const p: Params = settle({ ...DEFAULTS, ...presetBase('ferris/sweep'), preset: 'ferris/sweep', soft: 2, finish: 'poly' });
+    const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '5302 KB2040', pts: kbPts, port: -3, role: 'mcu' }]);
+    const r1 = build(m, p, ps), mats = ps.map(q => [...q.matrix]);
+    for (const axis of [0, 1, 2]) for (const [grow, kept] of [[9.9, true], [10.2, false]] as const) {
+      const res = settleWall(m, p, ps, { ...r1, wallBores: { 1: 20 } }, undefined, () => ({ r: { ...build(m, p, ps), outline: r1.outline, size: r1.size.map((v, i) => i === axis ? v + grow : v), wallBores: { 1: 4 } }, left: undefined }));
+      assert.equal(!!res.moves, kept, `growing ${grow} mm on axis ${axis} must be ${kept ? 'kept' : 'rejected'}`);
+      ps.forEach((q, i) => { q.matrix = [...mats[i]]; });
+    } }
   { // 6b (F2): moved part with < 0.15 mm radial plug clearance to bottom plate, and companion part whose plain plug overlap grows, must both be rejected
     const p: Params = settle({ ...DEFAULTS, ...presetBase('ferris/sweep'), preset: 'ferris/sweep', soft: 2, finish: 'poly' });
     const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '5302 KB2040', pts: kbPts, port: -3, role: 'mcu' }]);

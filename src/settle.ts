@@ -20,6 +20,7 @@ const MOVE_MIN_MM = 0.2;            // smallest translation (mm) counted as a re
 const TURN_MIN_RAD = 0.05;          // smallest rotation (rad) counted as a real turn from gridOutward
 const MAT_EPS = 1e-4;               // matrix entry tolerance for checking whether a part moved
 const GROWTH_TOL = 0.05;            // slack / hysteresis (mm) when comparing or capping bbox and front growth
+const GROW_MAX = 10;                // most a case may grow (mm, any direction) to unbury a port; past this the part stays put with its warning
 const BORE_WORSE_TOL = 0.5;         // max allowed bore increase (mm) on an already-buried part
 const PROGRESS_MIN_MM = 1;          // minimum bore or excess reduction (mm) counted as progress for chaining
 const PASS3_GROWTH_MIN = 1;         // growth threshold (mm) above which Pass 3 tries alternate walls
@@ -331,7 +332,7 @@ function* settleLoop<H extends BuiltHalf>(
           if (b0 > DEEP) maxRemoved = Math.max(maxRemoved, Math.max(0, b0) - Math.max(0, b1));
         }
         const maxGrowth = Math.max(0, cH.size[0] - bH.size[0], cH.size[1] - bH.size[1], cH.size[2] - bH.size[2]);
-        if (maxGrowth > maxRemoved + GROWTH_TOL) return 'grew';
+        if (maxGrowth > Math.min(maxRemoved, GROW_MAX) + GROWTH_TOL) return 'grew';
       }
       if (frontOf(cand) > FRONT_MAX) return 'grew';
       for (let hi = 0; hi < cHs.length; hi++) {
