@@ -10,14 +10,35 @@ import { TWO_PERIM } from './screws.ts';
 type V3 = [number, number, number];
 export type Opening = { part: Part; solid: Manifold; code?: number; bit?: Bit; up: boolean; own?: true };
 export const CLEAR = 0.4, BIG = 400, SKIN = 1.2;      // air round a part; a far distance; the wall left between a panel-mount part's shoulder and its nut
+export const PLUG_LEN = 40, PLUG_GAP = 0.05, JACK_PLUG_R = 5;   // real plug clearance shaft length, axial start gap off the socket face, and 10 mm round TRS plug radius
 // real plug overmold max specs (USB-C 12.35 x 6.5; USB Micro-B 10.6 x 8.5, USB-IF Rev 1.01; HDMI-A 20.0 x 10.0, HDMI 1.4b)
 export const PLUG_SPEC: Record<string, [number, number]> = { 'USB-C': [12.35, 6.5], 'micro-USB': [10.6, 8.5], HDMI: [20, 10] };
 /** Openings over a display: a window; a window with a recess round it for a 1 mm clear pane; a window with a 45 degree bevel (the enclosure dresses the last two). */
 export const WINDOWS = [-1, -9, -10];
 /** Wall-port codes: end A (-2), end B (-3), side A (-7), side B (-8). */
 export const WALL_PORTS = [-2, -3, -7, -8];
+/** For a wall-port code and part X/Y span: whether that port faces along local X and toward +1 or -1. */
+export const portAxis = (code: number, sx: number, sy: number) => ({
+  onX: (code > -4) === (sx > sy),
+  s: code === -2 || code === -7 ? 1 : -1,
+});
 /** For a part that opens through a wall: its bounding box, whether that face is along its own x, and toward + or -. */
-export const facing = (q: Part, code = q.port!) => { const b = q.hull!.boundingBox(); return { b, onX: (code > -4) === (b.max[0] - b.min[0] > b.max[1] - b.min[1]), s: code === -2 || code === -7 ? 1 : -1 }; };
+export const facing = (q: Part, code = q.port!) => {
+  const b = q.hull!.boundingBox();
+  return { b, ...portAxis(code, b.max[0] - b.min[0], b.max[1] - b.min[1]) };
+};
+/** Half-width of the real plug overmould across a wall part's port face (for 2D outline clearance checks). */
+export function plugHalfWidth(
+  q: { mount?: number[]; port?: number; portBits?: Bit[]; bits?: Bit[]; bare?: boolean; own?: boolean },
+  across: number,
+): number {
+  if (q.mount) return Math.max((q.mount[0] + 3.0) / 2, JACK_PLUG_R);
+  const sk = (q.portBits ?? []).find(b => b.wall === q.port) ?? (q.bits ?? []).find(b => b.wall === q.port);
+  if (sk?.what && PLUG_SPEC[sk.what]) return PLUG_SPEC[sk.what][0] / 2;
+  if (![-2, -3].includes(q.port ?? 0) && (q.bare || q.own)) return across / 2;
+  if (across <= 2 * JACK_PLUG_R) return Math.max(across / 2 + 2.2 - CLEAR, JACK_PLUG_R);
+  return Math.min(across / 2, PLUG_SPEC['USB-C'][0] / 2);
+}
 /** Does this opening go out of the part's top face (so a part flipped face down opens through the bottom plate)? A hole, a window, a grill. */
 export const faceUp = (port = 0) => port > 0 || port <= -4 && port >= -6 || WINDOWS.includes(port);
 
@@ -53,7 +74,7 @@ const sidePort = (q: Part) => ![-2, -3].includes(q.port ?? 0);
 function jackPocketOf(m: ManifoldToplevel, q: Part, wall: number, fromTip = false, inset = 0, len = 60, tipGap = 0) {
   const { b, onX, s } = facing(q), a = onX ? 0 : 1;
   const at: V3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
-  const cr = Math.max((q.mount![0] + 3.0) / 2 + 0.6, 5.6) - inset;
+  const cr = Math.max((q.mount![0] + 3.0) / 2 + 0.6, JACK_PLUG_R + 0.6) - inset;
   const keep = Math.min(Math.max(wall, 1.4), q.mount![1] <= 4.5 ? 1.4 : Math.max(1.4, q.mount![1] - CLEAR - 1.6));
   at[a] = (s > 0 ? b.max[a] : b.min[a]) - (fromTip ? -s * tipGap : s * Math.max(0.2, q.mount![1] - CLEAR - keep));
   return m.Manifold.cylinder(len, cr, cr, 48).rotate(onX ? [0, 90 * s, 0] : [-90 * s, 0, 0]).translate(at);
@@ -126,17 +147,18 @@ function gripOfFace(CS: ManifoldToplevel['CrossSection'], face: CrossSection, on
   return what && PLUG_SPEC[what] ? base.add(specRect(CS, face, onX, what, zMid, CLEAR)) : base;
 }
 
-/** Real plug clearance shaft (40 mm straight out from a wall part's socket face), built directly from openings.ts's own
- *  jackPocket, PLUG_SPEC, socketByShape and gripOf — no name regexes. */
-export function wallPlug(m: ManifoldToplevel, q: Part): Manifold {
+/** Real plug clearance shaft (PLUG_LEN straight out from a wall part's socket face), built directly from openings.ts's own
+ *  jackPocket, PLUG_SPEC, socketByShape and gripOf — no name regexes. `radialPad` grows the cross-section sideways only (never axially). */
+export function wallPlug(m: ManifoldToplevel, q: Part, radialPad = 0): Manifold {
   const { CrossSection } = m;
   hullOf(m, q);
-  if (threadedPort(q)) return jackPocketOf(m, q, 0, true, 0.6, 40, 0.05);
+  if (threadedPort(q)) return jackPocketOf(m, q, 0, true, 0.6 - radialPad, PLUG_LEN, PLUG_GAP);
   const { onX, s } = facing(q), up: V3 = onX ? [0, -90 * s, 0] : [90 * s, 0, 0], down = up.map(v => -v) as V3;
+  const grow = (cs: CrossSection) => radialPad > 0 ? cs.offset(radialPad, 'Miter', 2) : cs;
   // bare side actuator (slide switch lever, rotary dial): its face clears out through the wall
   if (sidePort(q) && (q.bare || q.own)) {
     const tip = q.hull!.rotate(up), z = tip.boundingBox().max[2];
-    return tip.project().extrude(40).translate([0, 0, z + 0.05]).rotate(down);
+    return grow(tip.project()).extrude(PLUG_LEN).translate([0, 0, z + PLUG_GAP]).rotate(down);
   }
   const sk = (q.portBits ?? []).find(b => b.wall === q.port) ?? (q.bits ?? []).find(b => b.wall === q.port);
   if (sk) {
@@ -150,9 +172,9 @@ export function wallPlug(m: ManifoldToplevel, q: Part): Manifold {
       const what = sk.what ?? socketByShape(across, tall);
       const zMid = mouth ? -s * (mouth.z0 + mouth.z1) / 2 : undefined;
       const plugCS = what && PLUG_SPEC[what]
-        ? specRect(CrossSection, face, onX, what, zMid, 0)
-        : gripOfFace(CrossSection, face, onX, undefined, zMid).offset(-CLEAR);
-      return plugCS.extrude(40).translate([0, 0, tb.max[2] + 0.05]).rotate(down);
+        ? specRect(CrossSection, face, onX, what, zMid, 2 * radialPad)
+        : grow(gripOfFace(CrossSection, face, onX, undefined, zMid).offset(-CLEAR));
+      return plugCS.extrude(PLUG_LEN).translate([0, 0, tb.max[2] + PLUG_GAP]).rotate(down);
     }
   }
   // non-threaded connector without a detected socket bit (standalone TRS or barrel jack): nose face + gripOf
@@ -160,9 +182,9 @@ export function wallPlug(m: ManifoldToplevel, q: Part): Manifold {
   const fw = fb.max[0] - fb.min[0], fh = fb.max[1] - fb.min[1];
   const what = socketByShape(onX ? fh : fw, onX ? fw : fh);
   const plugCS = what && PLUG_SPEC[what]
-    ? specRect(CrossSection, face, onX, what, undefined, 0)
-    : Math.min(fw, fh) <= 10 ? gripOfFace(CrossSection, face, onX, undefined).offset(-CLEAR) : face;
-  return plugCS.extrude(40).translate([0, 0, tb.max[2] + 0.05]).rotate(down);
+    ? specRect(CrossSection, face, onX, what, undefined, 2 * radialPad)
+    : grow(Math.min(fw, fh) <= 2 * JACK_PLUG_R ? gripOfFace(CrossSection, face, onX, undefined).offset(-CLEAR) : face);
+  return plugCS.extrude(PLUG_LEN).translate([0, 0, tb.max[2] + PLUG_GAP]).rotate(down);
 }
 
 /** size: the grill hole size (smaller where the window cannot hold it). wall: the case wall's thickness (a socket's nose stands in it). */

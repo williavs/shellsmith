@@ -11,7 +11,7 @@ import { dress } from './caps';
 import { fillKits, hasSetup, reseat } from './kits';
 import { TACT_NAMES, button as tactile, select, source } from './parts';
 import { bom, check, csv, flat, mirror, threeMf, type Check } from './pack';
-import { $, BODY, S, UNKEYED, bareBoardLink, fromLink, parts, presetBase, saved, waiting, whole } from './state';
+import { $, BODY, S, UNDO_AUTO_KEY, UNKEYED, bareBoardLink, fromLink, parts, presetBase, saved, waiting, whole } from './state';
 import { save, stl } from './stl';
 import { step } from './step';
 import { draw, showBuilt, themed } from './view';
@@ -369,14 +369,18 @@ onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
 $('#reset').onclick = () => { const { mode, soft, finish } = S.p; clearHand(); clearWhys.forEach(f => f()); refit = false; S.p = { ...DEFAULTS, mode, screws: screwsFor(mode), soft, finish }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts and case style) stays: switching that is Make's, with its own ask
 // undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
 function back() {
-  const was = undo();
-  if (!was) return;
+  const step = undo();
+  if (!step) return;
+  const { link: was, flags } = step;
   clearHand();
   clearWhys.forEach(f => f());
   refit = false;
   styleLocked = true;
   const o = JSON.parse(was), now = JSON.parse(decodeURIComponent(location.hash.slice(1)));
-  if (JSON.stringify(o.parts) !== JSON.stringify(now.parts)) { location.hash = encodeURIComponent(was); location.reload(); return; }
+  if (JSON.stringify(o.parts) !== JSON.stringify(now.parts)) {
+    try { sessionStorage.setItem(UNDO_AUTO_KEY, JSON.stringify({ hash: was, flags })); } catch {}
+    location.hash = encodeURIComponent(was); location.reload(); return;
+  }
   S.p = fromLink(o); S.reframe = S.p.preset !== now.preset; sync.forEach(f => f()); rebuild();
 }
 $('#undo').onclick = back;

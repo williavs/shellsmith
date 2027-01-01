@@ -128,6 +128,20 @@ export function settle(p: Params): Params {
   return p;
 }
 
+/** Soft-case outer wall reach metrics shared by geom.ts, spot.ts and settle.ts. */
+export function wallReach(p: Pick<Params, 'preset' | 'soft' | 'finish' | 'hinge' | 'wall' | 'plate'>) {
+  const one = !!PRESETS[p.preset]?.one;
+  const facet = p.soft > 0 && p.finish === 'poly';
+  const classic = p.finish === 'classic';
+  const roll = classic ? 2 : Math.min(p.soft * 0.6, 5);
+  const tuck = p.hinge && !one || classic ? 0 : p.soft * 0.6;
+  const softReach = (tuck > 0 ? tuck : roll) + p.wall;
+  const polyInset = facet && tuck > 0 ? 0.15 * tuck : 0;
+  const innerReach = !facet && tuck === 0 && roll <= p.plate ? Math.max(p.wall, roll + 0.15) : softReach;
+  const polyPad = facet ? 2 + polyInset : 0;
+  return { one, facet, classic, roll, tuck, softReach, polyInset, innerReach, polyPad };
+}
+
 /** Where a key's two stabilizer housings sit, along its width from its centre (mm); none for a key that takes none. */
 export const stabsOf = (k: Key, sw: string) => sw !== 'mx' || k.thumb || (k.w ?? 1) < 2 ? [] : [-1, 1].map(s => s * (k.w! >= 7 ? 57.15 : k.w! >= 6 ? 50 : 11.938));
 /** id: index in the layout before any key is removed (what edits and gone use). m: the key's own frame in the plate frame (column-major 4x4; z out of the plate). x / y / r: its flat footprint. up / side: the index of the key above it / beside it toward the pinky, when one is close enough to bridge to. */
@@ -1112,11 +1126,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
   const filled = (c: CrossSection) => new CrossSection((c.toPolygons() as [number, number][][]).filter(r => r.reduce((s, a, i) => s + a[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * a[1], 0) > 0), 'Positive');
   // a soft case: the fingers and the thumbs each wrapped in one clean line (one-piece boards: one hull, no thumb sweep),
   // the notch between them drawn as a wide sweep, and the whole let out by `soft`. A hinged base needs a straight outer wall (`tuck = 0`).
-  const one = !!PRESETS[p.preset]?.one;                          // a one-piece board has no outer edge to tent on: it would tip over sideways
-  const facet = p.soft > 0 && p.finish === 'poly', classic = p.finish === 'classic';
-  const soft = p.soft, roll = classic ? 2 : Math.min(soft * 0.6, 5), tuck = p.hinge && !one || classic ? 0 : soft * 0.6, SWEEP = classic ? 12 : 30;
-  const softReach = (tuck > 0 ? tuck : roll) + p.wall, polyInset = facet && tuck > 0 ? 0.15 * tuck : 0;   // straight hinge/classic wall stays wall + roll thick; poly's inward crease reaches 1.15*tuck
-  const innerReach = !facet && tuck === 0 && roll <= TOP ? Math.max(p.wall, roll + 0.15) : softReach;   // classic's 2 mm top roll stays >= wall thick over a wall-thick straight shaft (corner R >= roll + 0.15)
+  const { one, facet, classic, roll, tuck, softReach, polyInset, innerReach } = wallReach(p);
+  const soft = p.soft, SWEEP = classic ? 12 : 30;
   const wrapped = (thumb: boolean) => tiles.flatMap((k, i) => !!k.thumb === thumb ? [...tops[i], ...bots[i]].map(([x, y]): [number, number] => [x, y]) : []);
   const close = (need: CrossSection, extra: CrossSection[] = []) => {
     if (soft) {

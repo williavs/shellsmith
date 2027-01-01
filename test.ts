@@ -110,8 +110,9 @@ async function wallplaceTests() {
   const { existsSync } = await import('node:fs');
   const { fileURLToPath } = await import('node:url');
   registerHooks({ resolve(spec, ctx, next) { try { return next(spec, ctx); } catch (e) { if (ctx.parentURL && spec.startsWith('.')) { const u = new URL(spec + '.ts', ctx.parentURL); if (existsSync(fileURLToPath(u))) return { url: u.href, shortCircuit: true }; } throw e; } } });
-  const { spot } = await import('./src/spot.ts');
+  const { FRONT_MAX, frontGrowth, spot } = await import('./src/spot.ts');
   const { settleWall, settleWallAsync, SettleGate, settleKey, hasBuriedAuto, visibleWarnings } = await import('./src/settle.ts');
+  const { wallPlug } = await import('./src/openings.ts');
   const { DEEP, buriedWarn } = await import('./src/geom.ts');
   const { S, parts: placedParts } = await import('./src/state.ts');
   const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
@@ -202,10 +203,10 @@ async function wallplaceTests() {
     assert.deepEqual(ps.map(q => q.matrix), origMats, 'non-auto part matrix changed');
     // Verify UI wiring in parts.ts & build.ts: saved link (at), drag, nudge/turn/flip clear auto; stale worker results ignored; single undo step via syncLink
     const partsSrc = readFileSync('./src/parts.ts', 'utf8'), buildSrc = readFileSync('./src/build.ts', 'utf8');
-    assert.ok(/auto:\s*!at\s*&&\s*!\(to\s*&&\s*to\[3\]\s*!==\s*undefined\)/.test(partsSrc), 'saved link (at) or PCB-seated part must set auto=false in parts.ts');
-    assert.ok(/dragging-changed[^\n]*\n[^\n]*\n[^\n]*S\.picked\.auto\s*=\s*false/.test(partsSrc), 'gizmo drag must set S.picked.auto=false in parts.ts');
+    assert.ok(/auto:\s*auto\s*\?\?\s*\(!at\s*&&\s*!\(to\s*&&\s*to\[3\]\s*!==\s*undefined\)\)/.test(partsSrc), 'saved link (at) or PCB-seated part must set auto=false in parts.ts');
+    assert.ok(/dragging-changed[^\n]*\n\s*if\s*\(e\.value\)[^\n]*S\.picked\.auto\s*=\s*false[^\n]*startDrag\(/.test(partsSrc), 'gizmo drag start must set S.picked.auto=false and call startDrag in parts.ts');
     assert.ok(/const nudge =[\s\S]{0,220}S\.picked\.auto\s*=\s*false/.test(partsSrc), 'nudge (arrows/PageUp/PageDown/turn R/flip F) must set S.picked.auto=false in parts.ts');
-    assert.ok(/const fresh = !stale && r\.n === n/.test(buildSrc) && /if \(fresh && !loading\.size && r\.moves\?\.length\)[\s\S]*?syncLink\(\)/.test(buildSrc), 'build.ts must guard r.moves on fresh && !loading.size and call syncLink()');
+    assert.ok(/const fresh = !stale && r\.n === n/.test(buildSrc) && /if \(fresh && !loading\.size && r\.moves\?\.length\)[\s\S]*?q\.id !== dragId[\s\S]*?syncLink\(\)/.test(buildSrc), 'build.ts must guard r.moves on fresh && !loading.size && q.id !== dragId and call syncLink()');
     assert.ok(/if \(inFlightSettle\) worker\.postMessage\(\{ cancel: n \}\)/.test(buildSrc), 'build.ts must cancel in-flight settle on newer edit');
     // Unburied design: 0 extra builds, byte-identical
     const pOk: Params = settle({ ...DEFAULTS, ...presetBase('lily58/rev1'), preset: 'lily58/rev1', soft: 2, finish: 'classic' });
@@ -226,17 +227,19 @@ async function wallplaceTests() {
     assert.equal(gate.shouldSettle(p, ps, false, true), false, 'loading must defer settle');
     assert.equal(gate.shouldSettle(p, ps, false, false), true, 'discrete idle edit must allow settle');
     assert.equal(gate.needsFlush(p, ps, r1, false), true, 'buried auto design must need flush once drag ends');
-    // 5b: failed settle caches key: same design and non-wall param changes (screw, insert, lip, fit) do not retry; wall-affecting edit (soft, wall) retries
+    // 5b: failed settle caches key: same design and non-wall param changes (lip, fit, grill) do not retry; wall/screw edits (soft, wall, screw, screws, insert) retry
     const k0 = settleKey(p, ps);
     gate.noteResult(p, ps, { wallBores: r1.wallBores, settled: true }, k0);
     assert.equal(gate.shouldSettle(p, ps, false, false), false, 'failed design must not retry on identical rebuild');
     assert.equal(gate.needsFlush(p, ps, r1, false), false, 'failed design must not flush again');
-    const pUnrelated: Params = { ...p, screw: 'm3', insert: 1, lip: 3, fit: 0.4 };
+    const pUnrelated: Params = { ...p, lip: 3, fit: 0.4, grill: 3 };
     assert.equal(settleKey(pUnrelated, ps), k0, 'non-wall params must not change settleKey');
     assert.equal(gate.shouldSettle(pUnrelated, ps, false, false), false, 'non-wall param edit must not retry failed settle');
-    const pWall: Params = { ...p, soft: 4, finish: 'classic' };
-    assert.notEqual(settleKey(pWall, ps), k0, 'soft/finish change must change settleKey');
-    assert.equal(gate.shouldSettle(pWall, ps, false, false), true, 'wall-relevant edit must re-enable settle');
+    for (const mod of [{ screw: 'm3' as const }, { screws: 5 }, { insert: 1 }, { soft: 4, finish: 'classic' as const }]) {
+      const pMod: Params = { ...p, ...mod };
+      assert.notEqual(settleKey(pMod, ps), k0, `param change ${JSON.stringify(mod)} must change settleKey`);
+      assert.equal(gate.shouldSettle(pMod, ps, false, false), true, `param change ${JSON.stringify(mod)} must re-enable settle`);
+    }
     // 5c: visibleWarnings suppresses buried warning for auto parts only while pendingSettle=true; keeps non-buried & manual warnings
     const bw = buriedWarn('3692 TRS Jack', r1.wallBores[2]);
     const otherWarn = 'Only 4 of 7 screws found room.';
@@ -260,9 +263,87 @@ async function wallplaceTests() {
     });
     assert.equal(resLost.moves, undefined, 'excess growth candidate should lose');
     assert.ok(lostSolids.length >= 2 && lostSolids.every(s => s.isDeleted()), 'losing candidate solids were not freed by gc.release'); }
+  // 6. Rev174 regression checks (F1 palm-side front growth, F2 0.15 mm radial plug margin & companion non-worsening, F3 Pass 3 termination) — all three fail on c76416e
+  { // 6a (F1): concave front (-Y) palm-bay fill > FRONT_MAX (with 0 mm overall bbox Y growth) must be rejected by checkKeep
+    const p: Params = settle({ ...DEFAULTS, ...presetBase('ferris/sweep'), preset: 'ferris/sweep', soft: 2, finish: 'poly' });
+    const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '5302 KB2040', pts: kbPts, port: -3, role: 'mcu' }]);
+    const r1 = build(m, p, ps);
+    const concaveBase: [number, number][][] = [[[-60, -40], [-10, -40], [-10, -10], [60, -10], [60, 50], [-60, 50]]];
+    const palmSlab: [number, number][][] = [[[-60, -40], [60, -40], [60, 50], [-60, 50]]];
+    const flatPlate = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    assert.ok(frontGrowth(concaveBase, palmSlab, flatPlate) > 25, 'frontGrowth must detect concave palm-bay slab');
+    const rBase = { ...r1, plate: flatPlate, outline: concaveBase, wallBores: { 1: 20.0 } };
+    const origMats = ps.map(q => [...q.matrix]);
+    const resF1 = settleWall(m, p, ps, rBase, undefined, () => ({
+      r: { ...r1, plate: flatPlate, outline: palmSlab, wallBores: { 1: 4.0 } },
+      left: undefined,
+    }));
+    assert.equal(resF1.moves, undefined, 'F1: move filling concave palm bay > FRONT_MAX with 0 bbox growth must be rejected');
+    assert.deepEqual(ps.map(q => q.matrix), origMats, 'F1: rejected palm-bay move must restore matrices');
+    // Real build check: ferris/sweep poly s8 with unseated KB2040 must not grow front > FRONT_MAX
+    const pReal: Params = settle({ ...DEFAULTS, ...presetBase('ferris/sweep'), preset: 'ferris/sweep', soft: 8, finish: 'poly' });
+    const bareReal = build(m, pReal, []), psReal = mkPlaced(pReal, bareReal, [{ id: 1, name: '5302 KB2040', pts: kbPts, port: -3 }]);
+    const rReal = build(m, pReal, psReal);
+    const resReal = settleWall(m, pReal, psReal, rReal, undefined, () => ({ r: build(m, pReal, psReal), left: undefined }));
+    const fgReal = frontGrowth(rReal.outline, resReal.r.outline, rReal.plate);
+    assert.ok(fgReal <= FRONT_MAX + 0.05, `F1: ferris/sweep poly s8 front growth ${fgReal.toFixed(2)} mm > ${FRONT_MAX} mm`); }
+  { // 6b (F2): moved part with < 0.15 mm radial plug clearance to bottom plate, and companion part whose plain plug overlap grows, must both be rejected
+    const p: Params = settle({ ...DEFAULTS, ...presetBase('ferris/sweep'), preset: 'ferris/sweep', soft: 2, finish: 'poly' });
+    const bare = build(m, p, []), ps = mkPlaced(p, bare, [{ id: 1, name: '5302 KB2040', pts: kbPts, port: -3, role: 'mcu' }]);
+    const r1 = build(m, p, ps);
+    const rBase = { ...r1, wallBores: { 1: 20.0 } };
+    const origMats = ps.map(q => [...q.matrix]);
+    const resPinch = settleWall(m, p, ps, rBase, undefined, () => {
+      // Build a bottom-plate pinch 0.05 mm below the moved part's plain plug: 0 mm³ overlap at 0 margin, > 0 at 0.15 mm radial margin
+      const world = new THREE.Matrix4().fromArray(r1.plate).multiply(new THREE.Matrix4().fromArray(ps[0].matrix));
+      const pb = wallPlug(m, ps[0], 0).transform(world.toArray() as never).boundingBox();
+      const pinch = m.Manifold.cube([pb.max[0] - pb.min[0], pb.max[1] - pb.min[1], 1], false).translate([pb.min[0], pb.min[1], pb.min[2] - 1.05]);
+      return { r: { ...r1, base: r1.base.add(pinch), wallBores: { 1: 4.0 } }, left: undefined };
+    });
+    assert.equal(resPinch.moves, undefined, 'F2: moved part with 0.05 mm radial clearance (< 0.15 mm) to base must be rejected');
+    assert.deepEqual(ps.map(q => q.matrix), origMats, 'F2: rejected pinched-plug move must restore matrices');
+    // Companion part already grazing (> 0.05 mm³) whose plain plug overlap increases must be rejected
+    const ps2 = mkPlaced(p, bare, [
+      { id: 1, name: '5302 KB2040', pts: kbPts, port: -3, role: 'mcu' },
+      { id: 2, name: '3692 TRS Jack', pts: trsPts, port: -2, mount: [6.3, 4], role: 'jack', auto: false },
+    ]);
+    const r2 = build(m, p, ps2);
+    const compWorld = new THREE.Matrix4().fromArray(r2.plate).multiply(new THREE.Matrix4().fromArray(ps2[1].matrix));
+    const cb = wallPlug(m, ps2[1], 0).transform(compWorld.toArray() as never).boundingBox();
+    const graze0 = m.Manifold.cube([2, 2, 0.08], false).translate([(cb.min[0] + cb.max[0]) / 2 - 1, (cb.min[1] + cb.max[1]) / 2 - 1, cb.min[2] + 0.01]);
+    const graze1 = m.Manifold.cube([2, 2, 0.25], false).translate([(cb.min[0] + cb.max[0]) / 2 - 1, (cb.min[1] + cb.max[1]) / 2 - 1, cb.min[2] + 0.01]);
+    const rBase2 = { ...r2, base: r2.base.add(graze0), wallBores: { 1: 20.0, 2: 2.0 } };
+    const origMats2 = ps2.map(q => [...q.matrix]);
+    const resComp = settleWall(m, p, ps2, rBase2, undefined, () => ({
+      r: { ...r2, base: r2.base.add(graze1), wallBores: { 1: 4.0, 2: 2.0 } },
+      left: undefined,
+    }));
+    assert.equal(resComp.moves, undefined, 'F2: move worsening companion plain plug overlap must be rejected');
+    assert.deepEqual(ps2.map(q => q.matrix), origMats2, 'F2: rejected companion-plug regression must restore matrices'); }
+  { // 6c (F3): Pass 3 must terminate when gridOutward finds nothing on remaining untried walls (repro_pass3_loop.ts — hangs forever on c76416e)
+    const p: Params = settle({ ...DEFAULTS, ...presetBase('ferris/sweep'), preset: 'ferris/sweep', soft: 2, finish: 'poly' });
+    const mkMat = (x: number, y: number, z: number, rz = 0) => {
+      const msh = new THREE.Mesh(); msh.rotation.set(0, 0, rz); msh.position.set(x, y, z); msh.updateMatrix();
+      return Array.from(msh.matrix.elements);
+    };
+    const sideBlockPts = new Float32Array(cubeP(-50, 50, -150, 150, -2, 2));
+    const psLoop: Part[] = [
+      { id: 1, name: '5302 KB2040', points: kbPts, port: -3, matrix: mkMat(35, 30, -6.4, -Math.PI / 2), auto: true, seated: false },
+      { id: 2, name: 'LeftBlock', points: sideBlockPts, port: 0, matrix: mkMat(-50, 40, -12, 0), auto: false, seated: false },
+      { id: 3, name: 'RightBlock', points: sideBlockPts, port: 0, matrix: mkMat(130, 40, -12, 0), auto: false, seated: false },
+    ];
+    const rLoop = build(m, p, [psLoop[0]]);
+    const rBaseLoop = { ...rLoop, wallBores: { 1: 20.0 }, size: [140, 100, 18] };
+    let buildsLoop = 0;
+    const resLoop = settleWall(m, p, psLoop, rBaseLoop, undefined, () => {
+      buildsLoop++;
+      return { r: { ...rLoop, wallBores: { 1: 4.0 }, size: [140, 105, 18] }, left: undefined };
+    });
+    assert.equal(buildsLoop, 1, `F3: Pass 3 should stop after blocked untried walls, ran ${buildsLoop} builds`);
+    assert.ok(!!resLoop.moves?.length, 'F3: Pass 1 valid move should still be kept when Pass 3 finds no alternate wall'); }
   placedParts.length = 0; S.last = undefined;
   release(from);
-  console.log('ok  wall-place: GEMMA+TRS plain, ferris organic styled, bad-move undo, saved/dragged/nudged invariance, SettleGate/cancel/GC');
+  console.log('ok  wall-place: GEMMA+TRS plain, ferris organic styled, bad-move undo, saved/dragged/nudged invariance, SettleGate/cancel/GC, F1/F2/F3 regressions');
 }
 if (process.argv.includes('--wallplace')) { await wallplaceTests(); console.log('all wallplace checks passed'); process.exit(0); }
 // what a build makes is freed after it: a static, a method and a constructor are each seen (gc.ts once saw only the statics, and leaked 7 MB a build)

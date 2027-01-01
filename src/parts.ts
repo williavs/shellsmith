@@ -2,8 +2,8 @@
 // The STEP reader (7 MB) loads on the first part.
 import * as THREE from 'three';
 import { label, type Bit } from './geom';
-import { forget, onBuilt, rebuild } from './build';
-import { $, S, first, isBitOff, parts, saved, waiting, type Placed, type Spot } from './state';
+import { endDrag, forget, onBuilt, rebuild, startDrag } from './build';
+import { $, S, UNDO_AUTO_KEY, first, isBitOff, parts, saved, waiting, type Placed, type Spot } from './state';
 import { bitsOf, covers, glassOf, headersOf, holesOf, lowFaces, remeasureBits, run, wants, withoutSolids, type Solid } from './kind';
 import { OUT, arrange, inKeys, spot, underKeys } from './spot';
 import { faceUp } from './openings';
@@ -31,8 +31,9 @@ const refuse = (q: Placed, [p, r]: ReturnType<typeof before>) => {
 };
 let lifted: ReturnType<typeof before> | undefined;
 gizmo.addEventListener('dragging-changed', e => {
-  if (e.value) { lifted = S.picked && before(S.picked.mesh); return; }
-  if (!(S.picked && lifted && refuse(S.picked, lifted))) { if (S.picked) S.picked.auto = false; rebuild(); }
+  if (e.value) { lifted = S.picked && before(S.picked.mesh); if (S.picked) S.picked.auto = false; startDrag(S.picked?.id); return; }
+  endDrag();
+  if (!(S.picked && lifted && refuse(S.picked, lifted))) rebuild();
 });
 // an enclosure hangs a display (any part opening upward) against its ceiling: the part on screen goes where the case put it
 onBuilt.push(r => { for (const [id, z] of r.lifts ?? []) { const q = parts.find(q => q.id === id); if (q) q.mesh.position.z = z; } draw(); });
@@ -116,7 +117,7 @@ export function setHeaders(q: Placed, on: boolean) {
   draw();
 }
 
-function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind, headers = false, off = 0, bare = false, snug = false, own = false }: Spot = {}) {
+function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind, headers = false, off = 0, bare = false, snug = false, own = false, auto, seated }: Spot = {}) {
   const full = mesh.geometry, solids = full.userData.solids as Solid[] | undefined;
   full.computeBoundingBox();
   const hdr = !loose && stem === undefined && solids?.length ? headersOf(full, solids) : [];
@@ -129,7 +130,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind, side, mount: src ? MOUNTS[src] : undefined });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK) || own, bare), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top, bare, snug, own, auto: !at && !(to && to[3] !== undefined), seated: !!to && to[3] === undefined,
+  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK) || own, bare), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top, bare, snug, own, auto: auto ?? (!at && !(to && to[3] !== undefined)), seated: seated ?? (!!to && to[3] === undefined),
     drop: () => { select(); plate.remove(mesh); if (mesh.geometry !== full) mesh.geometry.dispose(); full.dispose(); forget(q.id); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
@@ -430,13 +431,23 @@ export async function fromShelf(name: string, opt: Spot = {}) {
   stat.textContent = `Fetching ${label(name)}…`;
   await addStep(`${name}.step`, reading(name), { ...opt, src: name });
 }
-for (const row of saved) {
+const undoFlags: [boolean, boolean][] | undefined = (() => {
+  try {
+    const raw = sessionStorage.getItem(UNDO_AUTO_KEY);
+    if (!raw) return;
+    sessionStorage.removeItem(UNDO_AUTO_KEY);
+    const parsed = JSON.parse(raw);
+    if (parsed?.hash === decodeURIComponent(location.hash.slice(1)) && Array.isArray(parsed.flags) && parsed.flags.length === saved.length) return parsed.flags;
+  } catch {}
+})();
+saved.forEach((row, i) => {
   const [was, port, ...at] = row, coords = at.slice(0, 7) as number[], side = at[7] as number | undefined, src = Object.hasOwn(WAS, was) ? WAS[was] : was;
+  const [auto, seated] = undoFlags?.[i] ?? [];
   waiting.add(row);
-  (src === PCB_JACK ? pcbJack({ port, at: coords, side }) : fromShelf(src, { port, at: coords, side, headers: !!at[8], off: at[9] ?? 0 }))
+  (src === PCB_JACK ? pcbJack({ port, at: coords, side, auto, seated }) : fromShelf(src, { port, at: coords, side, headers: !!at[8], off: at[9] ?? 0, auto, seated }))
     .catch(e => { stat.textContent = `${label(src)} did not load (${e?.message ?? e}).`; })   // offline, or the library refused: say so, not 'Fetching' for ever
     .finally(() => { waiting.delete(row); if (!waiting.size) rebuild(); });
-}   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
+});   // ponytail: a STEP you dropped in yourself is not in the link, there is nowhere to fetch it from
 
 // click a part in the view to pick it up (a drag is an orbit, not a click)
 const ray = new THREE.Raycaster();
