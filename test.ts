@@ -204,7 +204,9 @@ async function wallplaceTests() {
     // Verify UI wiring in parts.ts & build.ts: saved link (at), drag, nudge/turn/flip clear auto; stale worker results ignored; single undo step via syncLink
     const partsSrc = readFileSync('./src/parts.ts', 'utf8'), buildSrc = readFileSync('./src/build.ts', 'utf8');
     assert.ok(/auto:\s*auto\s*\?\?\s*\(!at\s*&&\s*!\(to\s*&&\s*to\[3\]\s*!==\s*undefined\)\)/.test(partsSrc), 'saved link (at) or PCB-seated part must set auto=false in parts.ts');
-    assert.ok(/dragging-changed[^\n]*\n\s*if\s*\(e\.value\)[^\n]*S\.picked\.auto\s*=\s*false[^\n]*startDrag\(/.test(partsSrc), 'gizmo drag start must set S.picked.auto=false and call startDrag in parts.ts');
+    assert.ok(/dragging-changed[^\n]*\n\s*const q = S\.picked;\n\s*if\s*\(e\.value\)[^\n]*q\.auto\s*=\s*false[^\n]*startDrag\(/.test(partsSrc), 'gizmo drag start must set the held part\'s auto=false and call startDrag in parts.ts');
+    assert.ok(/refuse\(q, lifted\)[^\n]*\{ q\.auto = wasAuto; flushSettle\(\); \} else rebuild\(\)/.test(partsSrc), 'a refused or unmoved drag must give auto back and run the stopped settle');
+    assert.ok(/function select\([^\n]*\n\s*if \(gizmo\.dragging\)/.test(partsSrc), 'letting go mid-drag (Escape, Delete) must end the drag first');
     assert.ok(/const nudge =[\s\S]{0,220}S\.picked\.auto\s*=\s*false/.test(partsSrc), 'nudge (arrows/PageUp/PageDown/turn R/flip F) must set S.picked.auto=false in parts.ts');
     assert.ok(/const fresh = !stale && r\.n === n/.test(buildSrc) && /if \(fresh && !loading\.size && r\.moves\?\.length\)[\s\S]*?q\.id !== dragId[\s\S]*?syncLink\(\)/.test(buildSrc), 'build.ts must guard r.moves on fresh && !loading.size && q.id !== dragId and call syncLink()');
     assert.ok(/if \(inFlightSettle\) worker\.postMessage\(\{ cancel: n \}\)/.test(buildSrc), 'build.ts must cancel in-flight settle on newer edit');

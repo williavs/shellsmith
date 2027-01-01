@@ -367,7 +367,8 @@ sync.forEach(f => f());
 $('#coupon').onclick = () => ask({ coupon: S.p.tol });
 onCoupon.push(m => save(stl(m, false), 'shellsmith_fit_coupon.stl'));
 $('#reset').onclick = () => { const { mode, soft, finish } = S.p; clearHand(); clearWhys.forEach(f => f()); refit = false; S.p = { ...DEFAULTS, mode, screws: screwsFor(mode), soft, finish }; S.reframe = true; sync.forEach(f => f()); rebuild(); };   // the settings start over; what you are making (and its parts and case style) stays: switching that is Make's, with its own ask
-// undo: the shape goes back in place; when the parts differ too the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
+// undo: the shape goes back in place, and so do parts that only moved; when the parts themselves differ the page reopens that link, which brings its shelf parts back (a STEP you dropped in is not in a link)
+const notPose = (rows: unknown[][]) => JSON.stringify(rows.map(r => [...r.slice(0, 2), ...r.slice(9)]));
 function back() {
   const step = undo();
   if (!step) return;
@@ -377,7 +378,10 @@ function back() {
   refit = false;
   styleLocked = true;
   const o = JSON.parse(was), now = JSON.parse(decodeURIComponent(location.hash.slice(1)));
-  if (JSON.stringify(o.parts) !== JSON.stringify(now.parts)) {
+  const shelf = parts.filter(q => q.src);
+  if (o.mode === now.mode && o.preset === now.preset && shelf.length === o.parts.length && notPose(o.parts) === notPose(now.parts))
+    shelf.forEach((q, i) => { q.mesh.position.fromArray(o.parts[i], 2); q.mesh.quaternion.fromArray(o.parts[i], 5).normalize(); [q.auto, q.seated] = flags[i]; });
+  else if (JSON.stringify(o.parts) !== JSON.stringify(now.parts)) {
     try { sessionStorage.setItem(UNDO_AUTO_KEY, JSON.stringify({ hash: was, flags })); } catch {}
     location.hash = encodeURIComponent(was); location.reload(); return;
   }

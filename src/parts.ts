@@ -2,7 +2,7 @@
 // The STEP reader (7 MB) loads on the first part.
 import * as THREE from 'three';
 import { label, type Bit } from './geom';
-import { endDrag, forget, onBuilt, rebuild, startDrag } from './build';
+import { endDrag, flushSettle, forget, onBuilt, rebuild, startDrag } from './build';
 import { $, S, UNDO_AUTO_KEY, first, isBitOff, parts, saved, waiting, type Placed, type Spot } from './state';
 import { bitsOf, covers, glassOf, headersOf, holesOf, lowFaces, remeasureBits, run, wants, withoutSolids, type Solid } from './kind';
 import { OUT, arrange, inKeys, spot, underKeys } from './spot';
@@ -29,11 +29,13 @@ const refuse = (q: Placed, [p, r]: ReturnType<typeof before>) => {
   stat.textContent = `${label(q.name)} ${no}.`;
   return true;
 };
-let lifted: ReturnType<typeof before> | undefined;
+let lifted: ReturnType<typeof before> | undefined, wasAuto: boolean | undefined;
 gizmo.addEventListener('dragging-changed', e => {
-  if (e.value) { lifted = S.picked && before(S.picked.mesh); if (S.picked) S.picked.auto = false; startDrag(S.picked?.id); return; }
+  const q = S.picked;
+  if (e.value) { lifted = q && before(q.mesh); wasAuto = q?.auto; if (q) q.auto = false; startDrag(q?.id); return; }
   endDrag();
-  if (!(S.picked && lifted && refuse(S.picked, lifted))) rebuild();
+  // refused, or never moved: the part is where it was, still placed by us if it was, and the settle the grab stopped runs again
+  if (q && lifted && (refuse(q, lifted) || q.mesh.position.equals(lifted[0]) && q.mesh.quaternion.equals(lifted[1]))) { q.auto = wasAuto; flushSettle(); } else rebuild();
 });
 // an enclosure hangs a display (any part opening upward) against its ceiling: the part on screen goes where the case put it
 onBuilt.push(r => { for (const [id, z] of r.lifts ?? []) { const q = parts.find(q => q.id === id); if (q) q.mesh.position.z = z; } draw(); });
@@ -298,6 +300,7 @@ export async function pcbJack(opt: Spot = {}) {
 /** Hold a part (the case turns to glass, the handle shows), or let go with none. */
 const held = ['#mode', '#quarter', '#flip'].map(id => $<HTMLButtonElement>(id));
 export function select(q?: Placed) {
+  if (gizmo.dragging) { gizmo.reset(); gizmo.pointerUp(null); }   // let go of mid-drag (Escape, Delete): the drag is off, the part goes back
   S.picked = q;
   list.querySelectorAll('.on').forEach(e => e.classList.remove('on'));
   q?.li.classList.add('on');
