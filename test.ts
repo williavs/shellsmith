@@ -104,6 +104,29 @@ function wallflushTests() {
     console.log('ok  wallflush 7: low up-facing opening clears boss thread wall or warns'); }
 }
 if (process.argv.includes('--wallflush')) { wallflushTests(); console.log('all wallflush checks passed'); process.exit(0); }
+function bottomsTests() {
+  const from = mark();
+  const cubeP = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => [x0, x1].flatMap(x => [y0, y1].flatMap(y => [z0, z1].flatMap(z => [x, y, z])));
+  // B1. Plain keyboard + part with a thin nose (< 2 * fit wide, e.g. JST-PH-S2B-R wall-bit overhang): must not poison bottom plate with InvalidConstruction
+  { const p: Params = settle({ ...DEFAULTS, ...presetBase('boardsource/microdox/v2'), preset: 'boardsource/microdox/v2', soft: 0, finish: 'organic', floor: 2, lip: 2, fit: 0.25, screws: 0 });
+    const thinNose: Part = {
+      id: 1, name: 'thin-nose', port: 0, matrix: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, -18, 57, -6.8, 1],
+      points: new Float32Array(cubeP(-3.8, 3.8, -2.5, 2.5, -2.2, 2.2)),
+      bits: [{ kind: 'socket', wall: -7, past: 0.1, lo: -2.2, hi: 2.2, plan: [-3.8, 2.2, 3.8, 2.2, 3.8, 2.5, -3.8, 2.5], on: true }],
+    };
+    const r = build(m, p, [thinNose]);
+    assert.equal(r.base.status(), 'NoError', `plain bottom status=${r.base.status()}`);
+    assert.ok(!r.base.isEmpty() && r.base.volume() > 15000, `plain bottom emptied by thin nose (vol=${r.base.volume().toFixed(1)})`);
+    assert.ok(r.bottom.idx.length > 100, `plain bottom mesh empty (tris=${r.bottom.idx.length / 3})`);
+    // Same thin-nose part in an enclosure box: lid must also stay valid and non-empty
+    const bPart: Part = { ...thinNose, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 4.2, 1] };
+    const rb = box(m, { ...DEFAULTS, mode: 'box', shape: 'box', lid: 'screws', screws: 4 }, [bPart]);
+    assert.equal(rb.base.status(), 'NoError', `box lid status=${rb.base.status()}`);
+    assert.ok(!rb.base.isEmpty() && rb.base.volume() > 500, `box lid emptied by thin nose (vol=${rb.base.volume().toFixed(1)})`);
+    console.log('ok  bottoms B1: thin nose (< 2*fit) does not empty plain keyboard bottom or box lid'); }
+  release(from);
+}
+if (process.argv.includes('--bottoms')) { bottomsTests(); console.log('all bottoms checks passed'); process.exit(0); }
 async function wallplaceTests() {
   const from = mark();
   const { registerHooks } = await import('node:module');
@@ -4768,4 +4791,5 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
   release(from);
   console.log('ok  box-ports: USB-only, two-socket, built Metro wall, round board, touchscreen + overhanging-glass USB, slide switch, remeasureBits, rulings A-E, USB-C nose'); }
 await wallplaceTests();
+bottomsTests();
 console.log('all checks passed');
