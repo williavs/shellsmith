@@ -3077,7 +3077,8 @@ function once(m: ManifoldToplevel, p: Params, parts: Part[], off: [number, numbe
     return keptTabs.length ? Manifold.union(keptTabs) : none;
   })() : none;
   const screwHoles = soft && screws.length ? Manifold.union(screws.map(f => f.hole)) : none;
-  if (noses.length) bottom = bottom.add(soft ? (screwHoles.isEmpty() ? noseTabs : noseTabs.subtract(screwHoles)) : Manifold.union(noses.map(n => n.plan.offset(-p.fit).extrude(n.top))).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies)])));
+  const plainNoses = !soft ? noses.flatMap(n => { const c = n.plan.offset(-p.fit); return c.isEmpty() || n.top <= 0 ? [] : [c.extrude(n.top)]; }) : [];
+  if (soft ? noses.length : plainNoses.length) bottom = bottom.add(soft ? (screwHoles.isEmpty() ? noseTabs : noseTabs.subtract(screwHoles)) : Manifold.union(plainNoses).subtract(Manifold.union([...grownW, ...ports.map(W), W(bodies)])));
   if (soft && nutBulkheads.length) {
     const nbAll = Manifold.union(nutBulkheads.flatMap(nb => {
       const partCut = Manifold.union([grownW[nb.qi], ...liftUp.filter((_, j) => j !== nb.qi)]);

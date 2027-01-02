@@ -315,7 +315,8 @@ function enclose(m: ManifoldToplevel, p: Params, given: Part[], dead: [number, n
     let plate = floor.add(p.lid === 'snap' && lipH > 0 && opens.some(o => o.own) ? M.union([none, ...lip.decompose().filter(l => l.boundingBox().min[2] < 0.01)]) : lip);   // no lip asked: none (a ring 0 high once emptied the whole plate); drop floating snap-bead slivers cut off by a flush part
     // the wall under a socket, less the socket and its opening: only what stands on the floor. aloft is found on the full plan, and a piece
     // held up there by its edge alone floats once the plan is drawn in by the fit (a 397 mm³ block over the RAK19003's end)
-    if (noses.length) plate = plate.add(M.union(M.union(noses.map(n => n.plan.offset(-fit('snug', p.tol)).extrude(n.hi))).subtract(M.union([cut, aloft])).decompose().filter(l => l.boundingBox().min[2] < 0.01)));
+    const bNoses = noses.flatMap(n => { const c = n.plan.offset(-fit('snug', p.tol)); return c.isEmpty() || n.hi <= 0 ? [] : [c.extrude(n.hi)]; });
+    if (bNoses.length) plate = plate.add(M.union(M.union(bNoses).subtract(M.union([cut, aloft])).decompose().filter(l => l.boundingBox().min[2] < 0.01)));
     plate = plate.subtract(M.union([none, ...fixings.map(f => f.hole), ...opens.filter(o => o.up && (!o.bit || !bitSet.has(o.bit))).map(o => o.solid), ...opens.filter(o => o.own).map(o => o.solid.trimByPlane([0, 0, 1], -p.floor + 1))]));
     fixed.push(...fixings.map(f => f.room), tall(ring.offset(0.6)));
     rimOff.push(...fixings.map(f => f.room), ring.offset(0.6).extrude(lipH + 0.6));
