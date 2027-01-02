@@ -62,13 +62,16 @@ function socketWall(geo: THREE.BufferGeometry, w: Spot) {
   const socks = bitsOf(geo, geo.userData.solids as Solid[] | undefined, 0, false, false).bits.filter(b => b.kind === 'socket' && b.wall);
   return socks.length ? (socks.find(b => b.what === 'USB-C' || b.what === 'micro-USB') ?? socks[0]).wall : undefined;
 }
+/** Bare switches (DIP, rotary, toggle, push, key switches) and gas / CO2 sensors must reach the outside: keep their openings as on 688ae13. */
+const KEEP_OPEN_RE = /^sw_wurth_ws-(?:dit[uv]|rstv|totv|pbtl)|^sw_(?:cherry_mx|mx_pcb|kailh_choc)|^kailh_choc$|^pg1350$|^choc v[12]\b|^mx silent\b|\b(?:scd30|scd4\d|stc31|stcc4|pmsa003i?|bmv080|gp2y10\w*|sgp\d\d|ccs811|co2|gas.?sensor)\b/i;
 /** What a part wants by its kind: its opening, or that it stands up through the top. A socket's end and a knob's stem are read off its
  *  shape; a knob is also turned stem up, whichever way its file was drawn. */
 export function wants(name: string, geo: THREE.BufferGeometry): Spot {
   const w = WANTS.find(([re]) => re.test(name))?.[1] ?? {};
   if (w.port === -1) (/neopixel|neoring|jewel|dotstar/i.test(name) ? lightsUp : screenUp)(geo);
   if (UPSIDE.has(name)) geo.rotateX(Math.PI);
-  return w.port === -3 ? { ...w, port: ENDS[name] ?? socketWall(geo, w) ?? nose(geo) } : w.stem === 0 ? { ...w, stem: stand(geo) } : w;
+  const res = w.port === -3 ? { ...w, port: ENDS[name] ?? socketWall(geo, w) ?? nose(geo) } : w.stem === 0 ? { ...w, stem: stand(geo) } : w;
+  return KEEP_OPEN_RE.test(name) ? { ...res, keepBits: true } : res;
 }
 /** Turn an LED board LEDs side up: its flattest side is the bare back, so the side with more to it (the LEDs, the most vertices) goes up */
 function lightsUp(geo: THREE.BufferGeometry) {
@@ -140,16 +143,17 @@ export const socketByShape = (across: number, tall: number) =>
   : across >= 14.3 && across <= 15.1 && tall >= 5.5 && tall <= 6.7 ? 'HDMI' : undefined;
 
 const HEADER_RE = /header|pin_?hd|pinhd|\bpin\d|_pin\d|\b[12]x\d+\b|female|male|conn_?\d|housing/i;
+const OLD_TACT_RE = /tact/i;
 const isBitName = (name: string) => DISPLAY_RE.test(name) || BIT_RULES.some(([, re]) => re.test(name));
+const wasBitName = (name: string) => isBitName(name) || OLD_TACT_RE.test(name);
 const isUnnamed = (name: string) => !name.trim() || name.trim() === '?';   // occt-import-js names unnamed STEP solids '' or '?' (mithro's SuperMini)
 
 type Box = { min: [number, number, number]; max: [number, number, number]; dx: number; dy: number; dz: number; area: number };
 // a MEMS mic's can, on the board's face or (where the board is a solid of its own) under it: the CLUE's MP34DT01-M is on its back, its lid
 // 3.64 x 2.65 x 0.69 on a 0.37 base, and that lid is where its port is
-const OLD_TACT_RE = /tact/i;
-const micShaped = (sb: Box, faceZ: number, backZ: number | undefined, tight = true, partArea = Infinity) => {
+const micShaped = (sb: Box, faceZ: number, backZ: number | undefined, tight = true) => {
   const a = Math.max(sb.dx, sb.dy), b = Math.min(sb.dx, sb.dy);
-  return a >= 3.5 && a <= (tight ? 3.8 : 4.1) && b >= 2.5 && b <= (tight ? 2.9 : 3.1) && sb.dz >= 0.5 && sb.dz <= (tight ? 0.95 : 1.15) && (!tight || sb.area < 0.5 * partArea) &&
+  return a >= 3.5 && a <= (tight ? 3.8 : 4.1) && b >= 2.5 && b <= (tight ? 3.02 : 3.1) && sb.dz >= 0.5 && sb.dz <= (tight ? 0.95 : 1.15) &&
     (sb.min[2] >= faceZ - 0.05 && sb.min[2] <= faceZ + 0.5 || backZ !== undefined && sb.max[2] <= backZ + 0.05 && sb.max[2] >= backZ - 0.5);
 };
 function solidBoxes(geo: THREE.BufferGeometry, solids: Solid[]): (Box | undefined)[] {
@@ -188,7 +192,7 @@ export function headersOf(geo: THREE.BufferGeometry, solids: Solid[] = []): numb
   const found = new Set<number>(), pins: number[] = [];
   for (let i = 0; i < solids.length; i++) {
     const s = solids[i], sb = sboxes[i];
-    if (!sb || boardSet.has(i) || isBitName(s.name)) continue;
+    if (!sb || boardSet.has(i) || wasBitName(s.name)) continue;
     const [e0, e1, e2] = [sb.dx, sb.dy, sb.dz].sort((u, v) => u - v);
     if (e0 < 1 && e1 < 1 && e2 > 4) { found.add(i); pins.push(i); }
     else if (HEADER_RE.test(s.name)) found.add(i);
@@ -196,7 +200,7 @@ export function headersOf(geo: THREE.BufferGeometry, solids: Solid[] = []): numb
   if (pins.length >= 3) {
     for (let i = 0; i < solids.length; i++) {
       const s = solids[i], sb = sboxes[i];
-      if (!sb || found.has(i) || boardSet.has(i) || isBitName(s.name)) continue;
+      if (!sb || found.has(i) || boardSet.has(i) || wasBitName(s.name)) continue;
       if (!isUnnamed(s.name) && !HEADER_RE.test(s.name)) continue;
       if (Math.min(sb.dx, sb.dy, sb.dz) >= 3.2) continue;
       let hits = 0;
@@ -284,7 +288,7 @@ function hull2D(pts: [number, number][]): number[] {
 }
 /** A part's extra openings beyond its main `port`, and its display glass when one is identified: by solid name first, else by shape
  *  (islands higher than the screen for buttons, overhanging blocks at the four board edges for sockets). Called after wants() has turned `geo`. */
-export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, bare = false, own = false): { bits: Bit[]; portBits: Bit[]; glass?: Float32Array } {
+export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0, bare = false, own = false, keepBits = false): { bits: Bit[]; portBits: Bit[]; glass?: Float32Array } {
   geo.computeBoundingBox();
   const p = geo.attributes.position as THREE.BufferAttribute, pa = p.array, idx = geo.index, ia = idx?.array, b = geo.boundingBox!;
   const partDx = b.max.x - b.min.x, partDy = b.max.y - b.min.y, longX = partDx > partDy;
@@ -368,9 +372,9 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       if (solids.length === 1 && (rule?.[0] === 'socket' || extraNamed)) { matched = true; continue; }   // a single solid is the whole part, not a socket mounted on a board
       const oldTact = !rule && !extraNamed && named && OLD_TACT_RE.test(s.name);
       const looseMic = !rule && !extraNamed && !oldTact && micShaped(sb, faceZ, B?.min[2], false);
-      const tightMic = looseMic && micShaped(sb, faceZ, B?.min[2], true, partDx * partDy);
+      const tightMic = looseMic && micShaped(sb, faceZ, B?.min[2], true);
       const kind: Bit['kind'] | undefined = rule ? rule[0] : extraNamed ? 'socket' : oldTact ? 'button' : looseMic ? 'mic' : undefined;
-      const drop: true | undefined = oldTact || (looseMic && !tightMic) ? true : undefined;
+      const drop: true | undefined = !keepBits && (oldTact || (looseMic && !tightMic)) ? true : undefined;
       if (!kind) continue;
       const near = [
         { d: bx1 - sb.max[0], axis: 0 as const, sign: 1 as const },
@@ -578,9 +582,19 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
             }
             return lx1 > lx0 && tx1 > tx0 && (tx1 - tx0) * (ty1 - ty0) < 0.72 * (lx1 - lx0) * (ly1 - ly0);
           };
-          for (const bt of btns) {
+          const btnMeta = btns.map(bt => {
             const dx = bt.box[1] - bt.box[0], dy = bt.box[3] - bt.box[2], mx = Math.max(dx, dy), mn = Math.min(dx, dy);
-            const drop = mn < 1.35 || mx > 16 || mx / Math.max(0.01, mn) > 2.8 || dx >= 0.92 * partDx || dy >= 0.92 * partDy || (btns.length >= 5 && !isStepped(bt));
+            const basicDrop = mn < 1.35 || mx > 16 || mx / Math.max(0.01, mn) > 2.8 || dx >= 0.92 * partDx || dy >= 0.92 * partDy;
+            return { bt, mx, mn, basicDrop };
+          });
+          const cands = btnMeta.filter(c => !c.basicDrop);
+          // count candidates after size/shape rejections; keep a uniform bank of identical flat buttons (same height & footprint) even when >= 5
+          const uniformBank = cands.length > 0
+            && Math.max(...cands.map(c => c.bt.hi)) - Math.min(...cands.map(c => c.bt.hi)) <= 0.4
+            && Math.max(...cands.map(c => c.mx)) / Math.min(...cands.map(c => c.mx)) <= 1.25
+            && Math.max(...cands.map(c => c.mn)) / Math.min(...cands.map(c => c.mn)) <= 1.25;
+          for (const { bt, basicDrop } of btnMeta) {
+            const drop = !keepBits && (basicDrop || (cands.length >= 5 && !uniformBank && !isStepped(bt)));
             const plan = hull2D(bt.pts);
             bits.push({ kind: 'button', plan: plan.length ? plan : rectPlan(bt.box[0], bt.box[1], bt.box[2], bt.box[3]), lo: boardTop, hi: bt.hi, on: true, ...(drop && { drop: true as const }) });
           }
@@ -602,8 +616,8 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
 }
 const bitKey = (b: Bit) => `${b.kind}:${b.wall ?? ''}:${b.plan.map(v => v.toFixed(0)).join()}`;
 /** Re-run bitsOf after a port or header change, preserving any extra openings the user turned off. */
-export const remeasureBits = (geo: THREE.BufferGeometry, solids: Solid[] | undefined, q: { port: number; loose?: boolean; stem?: number; bits?: Bit[]; portBits?: Bit[]; glass?: Float32Array; bare?: boolean }, jack = false) => {
-  const off = new Set(q.bits?.filter(b => !b.on).map(bitKey)), found = !q.loose && q.stem === undefined ? bitsOf(geo, solids, q.port, !!q.bare, jack) : undefined;
+export const remeasureBits = (geo: THREE.BufferGeometry, solids: Solid[] | undefined, q: { port: number; loose?: boolean; stem?: number; bits?: Bit[]; portBits?: Bit[]; glass?: Float32Array; bare?: boolean; keepBits?: boolean }, jack = false) => {
+  const off = new Set(q.bits?.filter(b => !b.on).map(bitKey)), found = !q.loose && q.stem === undefined ? bitsOf(geo, solids, q.port, !!q.bare, jack, !!q.keepBits) : undefined;
   q.bits = found?.bits.length ? found.bits : undefined; q.portBits = found?.portBits.length ? found.portBits : undefined; q.glass = found?.glass ?? (geo.index ? glassOf(geo) : undefined);
   for (const b of q.bits ?? []) if (off.has(bitKey(b))) b.on = false;        // the openings turned off stay off
 };

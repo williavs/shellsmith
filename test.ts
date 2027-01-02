@@ -124,7 +124,7 @@ function falseBitsTests() {
     assert.equal(f.bits.length, 1, `expected only SPST_TACTILE_RA, got ${f.bits.length}`);
     assert.equal(f.bits[0].kind, 'button');
     assert.equal(f.bits[0].idx, 2, `SPST_TACTILE_RA must preserve old index 2 after 2 CONTACT bits dropped, got ${f.bits[0].idx}`); }
-  // 2. G3: real 3.64x2.65x0.69 MEMS mic kept; 4.0x3.0x0.8 crystal and standalone 3.6x2.6 IC dropped
+  // 2. G3: real 3.64x2.65x0.69 MEMS mic and 3.6x2.6x0.85 CO2 sensor (STCC4) kept; 4.0x3.0x0.8 / 3.95x3.1x1.0 crystals dropped
   { const { geo, solids } = mkNamed([
       ['Board', new THREE.BoxGeometry(40, 25, 1.6)],
       ['', new THREE.BoxGeometry(4.0, 3.0, 0.8).translate(-10, 0, 1.2)],
@@ -134,8 +134,8 @@ function falseBitsTests() {
     assert.equal(f.bits.length, 1, `expected only real MEMS mic, got ${f.bits.length}`);
     assert.equal(f.bits[0].kind, 'mic');
     assert.equal(f.bits[0].idx, 1, `real MEMS mic must preserve old index 1 after crystal dropped, got ${f.bits[0].idx}`);
-    const loneIc = mkNamed([['', new THREE.BoxGeometry(4.0, 3.0, 0.3)], ['', new THREE.BoxGeometry(3.6, 2.6, 0.85).translate(0, 0, 0.575)]]);
-    assert.equal(bitsOf(loneIc.geo, loneIc.solids, 0).bits.filter(b => b.kind === 'mic').length, 0, 'standalone IC must not emit micShaped'); }
+    const co2 = mkNamed([['', new THREE.BoxGeometry(4.0, 3.0, 0.3)], ['', new THREE.BoxGeometry(3.6, 2.6, 0.85).translate(0, 0, 0.575)]]);
+    assert.equal(bitsOf(co2.geo, co2.solids, 0).bits.filter(b => b.kind === 'mic').length, 1, 'standalone CO2 sensor (STCC4 shape) must keep its top vent'); }
   // 3. Shape-button: dense populated unnamed board keeps stepped BOOT/RST buttons, drops flat SMDs/regulator/LED/2-pin header, and preserves saved link off-masks
   { const items: [string, THREE.BufferGeometry][] = [
       ['', new THREE.BoxGeometry(25.4, 58, 1.6)],                                                // PCB
@@ -170,11 +170,58 @@ function falseBitsTests() {
       assert.deepEqual(cF.map(b => b.on), [true, true], 'turning off dropped false bit affected real buttons');
     } }
   // 4. Shape-button rejects full-width body (Keystone 104 / Wurth DITU) and thin high-aspect slivers (EMI tabs / bezel strips)
-  { const wide = mkNamed([['', new THREE.BoxGeometry(26, 13, 1.6)], ['', new THREE.BoxGeometry(20, 10, 0.5).translate(0, 0, 1.05)], ['', new THREE.BoxGeometry(25, 11, 6).translate(0, 0, 4.3)]]);
+  { const wide = mkNamed([['', new THREE.BoxGeometry(26, 13, 1.6)], ['', new THREE.BoxGeometry(20, 10, 0.5).translate(0, 0, 1.05)], ['', new THREE.BoxGeometry(25, 2.3, 6).translate(0, 0, 4.3)]]);
     assert.equal(bitsOf(wide.geo, wide.solids, 0).bits.length, 0, 'full-width body must not emit button');
     const sliver = mkNamed([['', new THREE.BoxGeometry(40, 20, 1.6)], ['', new THREE.BoxGeometry(30, 15, 0.5).translate(0, 0, 1.05)], ['', new THREE.BoxGeometry(20, 0.8, 3).translate(0, 0, 2.8)]]);
     assert.equal(bitsOf(sliver.geo, sliver.solids, 0).bits.length, 0, 'high-aspect thin sliver must not emit button'); }
-  console.log('ok  false-bits: G1 tact boundary, G3 micShaped, stepped shape-button, wide/sliver reject, saved link idx');
+  // 5. Fault A2: headersOf treats pin-shaped *_CONTACT solids the same way as 688ae13 so saved link off-masks stay exact
+  { const { geo, solids } = mkNamed([
+      ['Board', new THREE.BoxGeometry(40, 25, 1.6)],
+      ['M20-79X_CONTACT', new THREE.BoxGeometry(0.64, 0.64, 8).translate(-10, -5, 4.8)],
+      ['M20-79X_CONTACT', new THREE.BoxGeometry(0.64, 0.64, 8).translate(-7.46, -5, 4.8)],
+      ['SPST_TACTILE_RA', new THREE.BoxGeometry(4, 3, 2).translate(10, 0, 1.8)],
+    ]);
+    assert.deepEqual(headersOf(geo, solids), [], 'headersOf must not strip *_CONTACT solids that 688ae13 kept');
+    const f = bitsOf(geo, solids, 0);
+    assert.equal(f.bits.length, 1, `expected 1 kept button, got ${f.bits.length}`);
+    assert.equal(f.bits[0].idx, 2, `SPST_TACTILE_RA must keep old index 2, got ${f.bits[0].idx}`);
+    assert.equal(isBitOff(4, f.bits[0].idx ?? 0), true, 'saved link off=4 must keep SPST_TACTILE_RA off'); }
+  // 6. Fault A1: 5 real identical flat buttons are kept, and candidate count is taken AFTER basic size/shape rejections
+  { const flat5 = mkNamed([
+      ['', new THREE.BoxGeometry(50.8, 22.9, 1.6)],
+      ['', new THREE.BoxGeometry(30, 14, 0.5).translate(6, 0, 1.05)],
+      ['', new THREE.BoxGeometry(1.70, 1.69, 1.90).translate(-16.8, 9.1, 2.05)],
+      ['', new THREE.BoxGeometry(1.70, 1.69, 1.90).translate(-21.1, 4.4, 2.05)],
+      ['', new THREE.BoxGeometry(1.70, 1.69, 1.90).translate(-21.1, 0.0, 2.05)],
+      ['', new THREE.BoxGeometry(1.70, 1.69, 1.90).translate(-21.1, -4.4, 2.05)],
+      ['', new THREE.BoxGeometry(1.70, 1.69, 1.90).translate(-16.8, -9.1, 2.05)],
+    ]);
+    assert.equal(bitsOf(flat5.geo, flat5.solids, 0).bits.length, 5, '5 real identical flat buttons must all be kept');
+    const fourPlusSlivers = mkNamed([
+      ['', new THREE.BoxGeometry(50.8, 22.9, 1.6)],
+      ['', new THREE.BoxGeometry(30, 14, 0.5).translate(6, 0, 1.05)],
+      ['', new THREE.BoxGeometry(2.0, 2.0, 2.0).translate(-16, 7, 2.1)],
+      ['', new THREE.BoxGeometry(3.5, 3.0, 3.5).translate(-16, 2, 2.85)],
+      ['', new THREE.BoxGeometry(2.0, 2.0, 2.0).translate(-16, -3, 2.1)],
+      ['', new THREE.BoxGeometry(3.5, 3.0, 3.5).translate(-16, -8, 2.85)],
+      ['', new THREE.BoxGeometry(0.8, 4.0, 2.0).translate(-22, 5, 2.1)],
+      ['', new THREE.BoxGeometry(0.8, 4.0, 2.0).translate(-22, -5, 2.1)],
+    ]);
+    assert.equal(bitsOf(fourPlusSlivers.geo, fourPlusSlivers.solids, 0).bits.length, 4, '4 varied flat buttons + 2 thin slivers must keep all 4 buttons'); }
+  // 7. Fault A3: bare switches and CO2/gas sensors keep their 688ae13 openings via wants().keepBits; battery holders and bare connectors may close
+  { const wide = mkNamed([['', new THREE.BoxGeometry(26, 13, 1.6)], ['', new THREE.BoxGeometry(20, 10, 0.5).translate(0, 0, 1.05)], ['', new THREE.BoxGeometry(25, 2.3, 6).translate(0, 0, 4.3)]]);
+    const wDip = wants('SW_Wurth_WS-DITU_418217270910A', wide.geo);
+    assert.equal(wDip.keepBits, true, 'bare DIP switch must set keepBits');
+    assert.equal(bitsOf(wide.geo, wide.solids, wDip.port ?? 0, !!wDip.bare, !!wDip.own, !!wDip.keepBits).bits.length, 1, 'bare DIP switch must keep its opening');
+    const wCo2 = wants('4867 Adafruit SCD30', wide.geo);
+    assert.equal(wCo2.keepBits, true, 'CO2 sensor must set keepBits');
+    assert.equal(bitsOf(wide.geo, wide.solids, wCo2.port ?? 0, !!wCo2.bare, !!wCo2.own, !!wCo2.keepBits).bits.length, 1, 'CO2 sensor must keep its opening');
+    const wBat = wants('Battery: BatteryHolder_Keystone_104_1x23mm', wide.geo);
+    assert.equal(!!wBat.keepBits, false, 'battery holder must not set keepBits');
+    assert.equal(bitsOf(wide.geo, wide.solids, wBat.port ?? 0, !!wBat.bare, !!wBat.own, !!wBat.keepBits).bits.length, 0, 'battery holder may close');
+    const wConn = wants('DE9_Header_Horizontal_PTH', wide.geo);
+    assert.equal(!!wConn.keepBits, false, 'bare connector must not set keepBits'); }
+  console.log('ok  false-bits: G1 tact boundary, G3 micShaped, stepped shape-button, wide/sliver reject, saved link idx, A1/A2/A3');
 }
 if (process.argv.includes('--falsebits')) { falseBitsTests(); console.log('all falsebits checks passed'); process.exit(0); }
 async function wallplaceTests() {

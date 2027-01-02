@@ -93,14 +93,14 @@ const BITS: Record<Bit['kind'], [string, string]> = { socket: ['Socket', 'Socket
 const headerUI = new WeakMap<Placed, { hdr: number[]; sync: () => void }>();
 
 // a jack or lone connector is its own socket, out through its wall: a socket or button its file gives is its own shell, lugs, lip or LED lenses
-function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, jack = false, bare = false, prev?: Bit[]) {
-  const under = underside(geo), res = { port, loose, stem, bare, bits: prev, portBits: undefined as Bit[] | undefined, glass: undefined as Float32Array | undefined };
+function measure(geo: THREE.BufferGeometry, solids: Solid[] | undefined, port: number, loose: boolean, stem: number | undefined, jack = false, bare = false, prev?: Bit[], keepBits = false) {
+  const under = underside(geo), res = { port, loose, stem, bare, keepBits, bits: prev, portBits: undefined as Bit[] | undefined, glass: undefined as Float32Array | undefined };
   remeasureBits(geo, solids, res, jack);
   return { points: geo.attributes.position.array as Float32Array, glass: res.glass, holes: holesOf(geo), bits: res.bits, portBits: res.portBits, under, low: stem !== undefined && under !== undefined ? lowFaces(geo.attributes.position.array, geo.index?.array, under) : undefined };
 }
 /** Rebuild a placed part's geometry with or without its pin-header solids, keeping its position and frame intact. */
 function remeasure(q: Placed, geo: THREE.BufferGeometry, solids: Solid[] | undefined) {
-  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, !!q.mount || !!q.own || q.src === PCB_JACK, q.bare, q.bits));
+  Object.assign(q, measure(geo, solids, q.port, q.loose, q.stem, !!q.mount || !!q.own || q.src === PCB_JACK, q.bare, q.bits, q.keepBits));
 }
 export function setHeaders(q: Placed, on: boolean) {
   const entry = headerUI.get(q);
@@ -119,7 +119,7 @@ export function setHeaders(q: Placed, on: boolean) {
   draw();
 }
 
-function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind, headers = false, off = 0, bare = false, snug = false, own = false, auto, seated }: Spot = {}) {
+function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side = 0, top, src, at, to, stem, behind, headers = false, off = 0, bare = false, snug = false, own = false, keepBits = false, auto, seated }: Spot = {}) {
   const full = mesh.geometry, solids = full.userData.solids as Solid[] | undefined;
   full.computeBoundingBox();
   const hdr = !loose && stem === undefined && solids?.length ? headersOf(full, solids) : [];
@@ -132,7 +132,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   if (at) { mesh.position.fromArray(at); mesh.quaternion.fromArray(at, 3).normalize(); } else spot(mesh, { top, port, to, stem, behind, side, mount: src ? MOUNTS[src] : undefined });
   plate.add(mesh);
   const li = document.createElement('li'), x = Object.assign(document.createElement('button'), { textContent: '×', title: 'Remove' }), hole = document.createElement('select'), where = document.createElement('select');
-  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK) || own, bare), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top, bare, snug, own, auto: auto ?? (!at && !(to && to[3] !== undefined)), seated: seated ?? (!!to && to[3] === undefined),
+  const q: Placed = { id: ++ids, name, mesh, full, solids, headers: false, ...measure(geo, active.solids, port, loose, stem, !!src && (src in MOUNTS || src === PCB_JACK) || own, bare, undefined, keepBits), li, port, loose, side, src, mount: src ? MOUNTS[src] : undefined, stem, top, bare, snug, own, keepBits, auto: auto ?? (!at && !(to && to[3] !== undefined)), seated: seated ?? (!!to && to[3] === undefined),
     drop: () => { select(); plate.remove(mesh); if (mesh.geometry !== full) mesh.geometry.dispose(); full.dispose(); forget(q.id); parts.splice(parts.indexOf(q), 1); li.remove(); rebuild(); } };
   parts.push(q);
   // a light's own opening (its slot or hole), a grill over it, or none: under clear switches it shines up through them from under the keys
