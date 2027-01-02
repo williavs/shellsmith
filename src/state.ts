@@ -87,8 +87,8 @@ export const parts: Placed[] = [];
 /** The board on the page is one piece (a Planck), not two halves: one case, one controller, nothing mirrored. */
 export const whole = () => S.p.mode === 'box' || !!PRESETS[S.p.preset]?.one;
 /** Encode turned-off bit indices: a plain positive integer under 2^31 (keeping <=31-bit links byte-identical), or a hex BigInt above that so 32+ LEDs/buttons never wrap mod 32. */
-export function encodeOff(bits?: { on?: boolean }[]): number | string {
-  const mask = (bits ?? []).reduce((m, b, i) => b.on !== false ? m : m | (1n << BigInt(i)), 0n);
+export function encodeOff(bits?: { on?: boolean; idx?: number }[]): number | string {
+  const mask = (bits ?? []).reduce((m, b, i) => b.on !== false ? m : m | (1n << BigInt(b.idx ?? i)), 0n);
   return mask === 0n ? 0 : mask < (1n << 31n) ? Number(mask) : mask.toString(16);
 }
 export function isBitOff(off: number | string | undefined, i: number): boolean {

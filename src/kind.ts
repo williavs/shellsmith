@@ -116,7 +116,7 @@ const BOARD_RE = /board|pcb/i;
 const DISPLAY_RE = /jd-t|tft|lcd|oled|epd|display|ili9|st77/i;
 const BIT_RULES: [Bit['kind'], RegExp][] = [
   ['socket', /usb|uconn|micro ?sd|sd.?card|tf.?card|jack|pj-?3|trrs|hdmi|barrel|rj45/i],
-  ['button', /btn|button|tact|kmr|evq|6mm_smt|skrp|pts\d|sw_?push/i],
+  ['button', /btn|button|(?:^|[^a-z])tact|kmr|evq|6mm_smt|skrp|pts\d|sw_?push/i],
   ['switch', /^(?!.*sw_dip).*(?:spdt|slide|ss-?12|js20|mss)/i],
   ['light', /led|neopixel|ws2812|sk6812|apa102/i],
   ['mic', /\b(?:mics?|microphone)\b|ics-?4|sph0|spk0|inmp|mems/i],
@@ -146,9 +146,10 @@ const isUnnamed = (name: string) => !name.trim() || name.trim() === '?';   // oc
 type Box = { min: [number, number, number]; max: [number, number, number]; dx: number; dy: number; dz: number; area: number };
 // a MEMS mic's can, on the board's face or (where the board is a solid of its own) under it: the CLUE's MP34DT01-M is on its back, its lid
 // 3.64 x 2.65 x 0.69 on a 0.37 base, and that lid is where its port is
-const micShaped = (sb: Box, faceZ: number, backZ?: number) => {
+const OLD_TACT_RE = /tact/i;
+const micShaped = (sb: Box, faceZ: number, backZ: number | undefined, tight = true, partArea = Infinity) => {
   const a = Math.max(sb.dx, sb.dy), b = Math.min(sb.dx, sb.dy);
-  return a >= 3.5 && a <= 4.1 && b >= 2.5 && b <= 3.1 && sb.dz >= 0.5 && sb.dz <= 1.15 &&
+  return a >= 3.5 && a <= (tight ? 3.8 : 4.1) && b >= 2.5 && b <= (tight ? 2.9 : 3.1) && sb.dz >= 0.5 && sb.dz <= (tight ? 0.95 : 1.15) && (!tight || sb.area < 0.5 * partArea) &&
     (sb.min[2] >= faceZ - 0.05 && sb.min[2] <= faceZ + 0.5 || backZ !== undefined && sb.max[2] <= backZ + 0.05 && sb.max[2] >= backZ - 0.5);
 };
 function solidBoxes(geo: THREE.BufferGeometry, solids: Solid[]): (Box | undefined)[] {
@@ -333,13 +334,14 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
   }
   const faceZ = boardTop ?? (b.min.z + b.max.z) / 2;
   const boardAt = B && B.max[2] - B.min[2] <= 2 ? solids[boardIdx] : undefined;   // the board, where it is a solid of its own and no thicker than a board is (a thicker one is a bare part's body): its faces are never a socket
-  const bits: Bit[] = [];
+  type RawBit = Bit & { drop?: true };
+  const bits: RawBit[] = [];
   let glass: Float32Array | undefined;
   let matched = false;
 
   // ---- named solids pass (+ shape-only mic detection)
   if (solids.length) {
-    type Hit = { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number; down?: true; what?: string };
+    type Hit = { kind: Bit['kind']; wall?: -2 | -3 | -7 | -8; box: [number, number, number, number]; lo: number; hi: number; pts: [number, number][]; past: number; down?: true; what?: string; drop?: true };
     const dispSolids: { s: Solid; top: number }[] = [];
     const hits: Hit[] = [], extraHits: Hit[] = [];
     const pushHit = (list: Hit[], h: Hit, anyWhat = false) => {
@@ -349,6 +351,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
         same.lo = Math.min(same.lo, h.lo); same.hi = Math.max(same.hi, h.hi); for (let k = 0; k < h.pts.length; k++) same.pts.push(h.pts[k]);
         same.past = Math.max(same.past, h.past);
         if (!same.what && h.what) same.what = h.what;
+        if (!h.drop) delete same.drop;
       } else list.push(h);
     };
     for (let i = 0; i < solids.length; i++) {
@@ -363,7 +366,11 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       const rule = named ? BIT_RULES.find(([, re]) => re.test(s.name)) : undefined;
       const extraNamed = !rule && named && EXTRA_SOCKET_RE.test(s.name);
       if (solids.length === 1 && (rule?.[0] === 'socket' || extraNamed)) { matched = true; continue; }   // a single solid is the whole part, not a socket mounted on a board
-      const kind: Bit['kind'] | undefined = rule ? rule[0] : extraNamed ? 'socket' : micShaped(sb, faceZ, B?.min[2]) ? 'mic' : undefined;
+      const oldTact = !rule && !extraNamed && named && OLD_TACT_RE.test(s.name);
+      const looseMic = !rule && !extraNamed && !oldTact && micShaped(sb, faceZ, B?.min[2], false);
+      const tightMic = looseMic && micShaped(sb, faceZ, B?.min[2], true, partDx * partDy);
+      const kind: Bit['kind'] | undefined = rule ? rule[0] : extraNamed ? 'socket' : oldTact ? 'button' : looseMic ? 'mic' : undefined;
+      const drop: true | undefined = oldTact || (looseMic && !tightMic) ? true : undefined;
       if (!kind) continue;
       const near = [
         { d: bx1 - sb.max[0], axis: 0 as const, sign: 1 as const },
@@ -386,13 +393,13 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
       // sensor there is not seen. A reverse-mount light sensor looks up through a hole in its board, its top just under the board's face
       const down = kind !== 'button' && kind !== 'switch' && kind !== 'socket' && sb.max[2] <= faceZ + (kind === 'sensor' ? -0.3 : 0.05) || undefined;
       if (down && kind !== 'sound' && kind !== 'mic') continue;
-      if (rule || extraNamed) matched = true;
+      if (rule || extraNamed || oldTact) matched = true;
       const pts: [number, number][] = [];
       for (let v = s.start * 3, end = (s.start + s.count) * 3; v < end; v += 3) pts.push([pa[v], pa[v + 1]]);
       const box: [number, number, number, number] = [sb.min[0], sb.max[0], sb.min[1], sb.max[1]];
       // merge multi-body solids of the same component (e.g. switch body + plunger, USB shell + tongue) when their footprints overlap
       const what = kind === 'socket' ? SOCKET_NAMES.find(([, re]) => re.test(s.name))?.[0] : undefined;
-      pushHit(extraNamed ? extraHits : hits, { kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? pastOf(sb, near.axis, near.sign) : 0, down, what });
+      pushHit(extraNamed ? extraHits : hits, { kind, wall, box, lo: sb.min[2], hi: sb.max[2], pts, past: wall ? pastOf(sb, near.axis, near.sign) : 0, down, what, ...(drop && { drop }) });
     }
     // Unnamed / generic SOLID-* edge sockets on a multi-solid board (e.g. 5723 USB-A host, 4755 barrel jack, Waveshare USB4105).
     // Appended after `hits` so existing bit indices (saved link `off` masks) never shift.
@@ -441,7 +448,7 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
     }
     for (const h of [...hits, ...extraHits]) {
       const plan = hull2D(h.pts);
-      bits.push({ kind: h.kind, plan: plan.length ? plan : rectPlan(h.box[0], h.box[1], h.box[2], h.box[3]), lo: h.lo, hi: h.hi, ...(h.wall ? { wall: h.wall, past: h.past } : {}), ...(h.down ? { down: h.down } : {}), ...(h.what ? { what: h.what } : {}), on: true });
+      bits.push({ kind: h.kind, plan: plan.length ? plan : rectPlan(h.box[0], h.box[1], h.box[2], h.box[3]), lo: h.lo, hi: h.hi, ...(h.wall ? { wall: h.wall, past: h.past } : {}), ...(h.down ? { down: h.down } : {}), ...(h.what ? { what: h.what } : {}), on: true, ...(h.drop && { drop: true as const }) });
     }
   }
 
@@ -560,9 +567,22 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
               hit.box = [Math.min(hit.box[0], isle.box[0]), Math.max(hit.box[1], isle.box[1]), Math.min(hit.box[2], isle.box[2]), Math.max(hit.box[3], isle.box[3])];
             } else btns.push({ ...isle, pts: [...isle.pts] });
           }
+          const isStepped = (bt: Isle) => {
+            const [x0, x1, y0, y1] = bt.box;
+            let tx0 = Infinity, tx1 = -Infinity, ty0 = Infinity, ty1 = -Infinity, lx0 = Infinity, lx1 = -Infinity, ly0 = Infinity, ly1 = -Infinity;
+            for (const tr of tris) {
+              const mx = (tr.ax + tr.cx + tr.dx) / 3, my = (tr.ay + tr.cy + tr.dy) / 3;
+              if (mx < x0 - 0.1 || mx > x1 + 0.1 || my < y0 - 0.1 || my > y1 + 0.1) continue;
+              if (tr.z >= bt.hi - 0.25) { tx0 = Math.min(tx0, tr.ax, tr.cx, tr.dx); tx1 = Math.max(tx1, tr.ax, tr.cx, tr.dx); ty0 = Math.min(ty0, tr.ay, tr.cy, tr.dy); ty1 = Math.max(ty1, tr.ay, tr.cy, tr.dy); }
+              else { lx0 = Math.min(lx0, tr.ax, tr.cx, tr.dx); lx1 = Math.max(lx1, tr.ax, tr.cx, tr.dx); ly0 = Math.min(ly0, tr.ay, tr.cy, tr.dy); ly1 = Math.max(ly1, tr.ay, tr.cy, tr.dy); }
+            }
+            return lx1 > lx0 && tx1 > tx0 && (tx1 - tx0) * (ty1 - ty0) < 0.72 * (lx1 - lx0) * (ly1 - ly0);
+          };
           for (const bt of btns) {
+            const dx = bt.box[1] - bt.box[0], dy = bt.box[3] - bt.box[2], mx = Math.max(dx, dy), mn = Math.min(dx, dy);
+            const drop = mn < 1.35 || mx > 16 || mx / Math.max(0.01, mn) > 2.8 || dx >= 0.92 * partDx || dy >= 0.92 * partDy || (btns.length >= 5 && !isStepped(bt));
             const plan = hull2D(bt.pts);
-            bits.push({ kind: 'button', plan: plan.length ? plan : rectPlan(bt.box[0], bt.box[1], bt.box[2], bt.box[3]), lo: boardTop, hi: bt.hi, on: true });
+            bits.push({ kind: 'button', plan: plan.length ? plan : rectPlan(bt.box[0], bt.box[1], bt.box[2], bt.box[3]), lo: boardTop, hi: bt.hi, on: true, ...(drop && { drop: true as const }) });
           }
         }
       }
@@ -570,11 +590,15 @@ export function bitsOf(geo: THREE.BufferGeometry, solids: Solid[] = [], port = 0
   }
 
   const kept = bits.filter(bit => !(own && (bit.kind === 'socket' || bit.kind === 'button')));
-  return {
-    bits: kept.filter(bit => !(bit.wall && bit.wall === port)),
-    portBits: [-2, -3, -7, -8].includes(port) ? kept.filter(bit => bit.wall === port) : [],
-    glass,
-  };
+  const pre = kept.filter(bit => !(bit.wall && bit.wall === port));
+  const live = pre.reduce<Bit[]>((out, bit, i) => {
+    if (bit.drop) return out;
+    const { drop: _, ...clean } = bit;
+    out.push(out.length === i ? clean : { ...clean, idx: i });
+    return out;
+  }, []);
+  const portBits = [-2, -3, -7, -8].includes(port) ? kept.filter(bit => !bit.drop && bit.wall === port).map(({ drop: _, ...clean }) => clean) : [];
+  return { bits: live, portBits, glass };
 }
 const bitKey = (b: Bit) => `${b.kind}:${b.wall ?? ''}:${b.plan.map(v => v.toFixed(0)).join()}`;
 /** Re-run bitsOf after a port or header change, preserving any extra openings the user turned off. */

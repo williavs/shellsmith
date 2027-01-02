@@ -104,6 +104,79 @@ function wallflushTests() {
     console.log('ok  wallflush 7: low up-facing opening clears boss thread wall or warns'); }
 }
 if (process.argv.includes('--wallflush')) { wallflushTests(); console.log('all wallflush checks passed'); process.exit(0); }
+function falseBitsTests() {
+  const mkNamed = (items: [string, THREE.BufferGeometry][]) => {
+    const partsG = items.map(([, g]) => { const ng = g.index ? g.toNonIndexed() : g.clone(); ng.deleteAttribute('uv'); ng.deleteAttribute('normal'); return ng; });
+    const geo = mergeGeometries(partsG, false)!; geo.computeBoundingBox();
+    let start = 0;
+    const solids: Solid[] = items.map(([name], i) => { const count = partsG[i].attributes.position.count; const s = { name, start, count }; start += count; return s; });
+    return { geo, solids };
+  };
+  // 1. G1: CONTACT does not trigger button, SPST_TACTILE_RA still does, MICROBUILDER does not trigger mic
+  { const { geo, solids } = mkNamed([
+      ['Board', new THREE.BoxGeometry(40, 25, 1.6)],
+      ['M22-713_CONTACT', new THREE.BoxGeometry(2, 2, 3).translate(-10, 0, 2.3)],
+      ['Contact_transformed', new THREE.BoxGeometry(2, 2, 3).translate(-5, 0, 2.3)],
+      ['MICROBUILDER_0805-NO', new THREE.BoxGeometry(2, 1.25, 1).translate(0, 0, -1.3)],
+      ['SPST_TACTILE_RA', new THREE.BoxGeometry(4, 3, 2).translate(10, 0, 1.8)],
+    ]);
+    const f = bitsOf(geo, solids, 0);
+    assert.equal(f.bits.length, 1, `expected only SPST_TACTILE_RA, got ${f.bits.length}`);
+    assert.equal(f.bits[0].kind, 'button');
+    assert.equal(f.bits[0].idx, 2, `SPST_TACTILE_RA must preserve old index 2 after 2 CONTACT bits dropped, got ${f.bits[0].idx}`); }
+  // 2. G3: real 3.64x2.65x0.69 MEMS mic kept; 4.0x3.0x0.8 crystal and standalone 3.6x2.6 IC dropped
+  { const { geo, solids } = mkNamed([
+      ['Board', new THREE.BoxGeometry(40, 25, 1.6)],
+      ['', new THREE.BoxGeometry(4.0, 3.0, 0.8).translate(-10, 0, 1.2)],
+      ['', new THREE.BoxGeometry(3.64, 2.65, 0.69).translate(10, 0, 1.15)],
+    ]);
+    const f = bitsOf(geo, solids, 0);
+    assert.equal(f.bits.length, 1, `expected only real MEMS mic, got ${f.bits.length}`);
+    assert.equal(f.bits[0].kind, 'mic');
+    assert.equal(f.bits[0].idx, 1, `real MEMS mic must preserve old index 1 after crystal dropped, got ${f.bits[0].idx}`);
+    const loneIc = mkNamed([['', new THREE.BoxGeometry(4.0, 3.0, 0.3)], ['', new THREE.BoxGeometry(3.6, 2.6, 0.85).translate(0, 0, 0.575)]]);
+    assert.equal(bitsOf(loneIc.geo, loneIc.solids, 0).bits.filter(b => b.kind === 'mic').length, 0, 'standalone IC must not emit micShaped'); }
+  // 3. Shape-button: dense populated unnamed board keeps stepped BOOT/RST buttons, drops flat SMDs/regulator/LED/2-pin header, and preserves saved link off-masks
+  { const items: [string, THREE.BufferGeometry][] = [
+      ['', new THREE.BoxGeometry(25.4, 58, 1.6)],                                                // PCB
+      ['', new THREE.BoxGeometry(18, 20, 0.5).translate(0, 14, 1.05)],                           // main island (>= 20% board area)
+      ['', new THREE.BoxGeometry(3.25, 5.75, 2.0).translate(-6, -4, 1.8)],                       // SOT-223 regulator (flat)
+      ['', new THREE.BoxGeometry(4, 4, 1.0).translate(6, -4, 1.3)],                              // QFN LED (flat)
+      ['', new THREE.BoxGeometry(4, 3, 1.2).translate(-5, -16, 1.4)],                            // BOOT body
+      ['', new THREE.BoxGeometry(2.8, 1.6, 0.9).translate(-5, -16, 2.45)],                       // BOOT plunger (stepped!)
+      ['', new THREE.BoxGeometry(4, 3, 1.2).translate(5, -16, 1.4)],                             // RST body
+      ['', new THREE.BoxGeometry(2.8, 1.6, 0.9).translate(5, -16, 2.45)],                        // RST plunger (stepped!)
+      ['', new THREE.BoxGeometry(5.4, 2.54, 2.5).translate(0, -24, 2.05)],                       // 2-pin header shroud
+      ['', new THREE.BoxGeometry(5.4, 2.4, 6.0).translate(0, -24, 6.3)],                         // 2-pin header pins (same span -> not stepped)
+      ['', new THREE.BoxGeometry(2.8, 1.2, 1.0).translate(-8, -10, 1.3)],                        // SMD cap
+      ['', new THREE.BoxGeometry(2.8, 1.2, 1.0).translate(8, -10, 1.3)],                         // SMD cap
+    ];
+    const { geo, solids } = mkNamed(items);
+    const f = bitsOf(geo, solids, 0);
+    assert.equal(f.bits.length, 2, `expected 2 stepped buttons (BOOT & RST), got ${f.bits.length}`);
+    assert.ok(f.bits.every(b => b.idx !== undefined), 'kept bits after dropped earlier bits must carry idx');
+    const [i0, i1] = f.bits.map(b => b.idx!);
+    // Old link turning off first button only:
+    const mask0 = 1 << i0;
+    const c0 = f.bits.map(b => ({ ...b, on: true }));
+    c0.forEach((b, j) => { if (isBitOff(mask0, b.idx ?? j)) b.on = false; });
+    assert.deepEqual(c0.map(b => b.on), [false, true], 'old link mask0 turned off wrong button');
+    assert.equal(encodeOff(c0), mask0, 'encodeOff did not round-trip stable idx mask');
+    // Old link turning off only dropped false bits leaves both real buttons ON:
+    const maskFalseOnly = 1 << 0;
+    if (i0 > 0) {
+      const cF = f.bits.map(b => ({ ...b, on: true }));
+      cF.forEach((b, j) => { if (isBitOff(maskFalseOnly, b.idx ?? j)) b.on = false; });
+      assert.deepEqual(cF.map(b => b.on), [true, true], 'turning off dropped false bit affected real buttons');
+    } }
+  // 4. Shape-button rejects full-width body (Keystone 104 / Wurth DITU) and thin high-aspect slivers (EMI tabs / bezel strips)
+  { const wide = mkNamed([['', new THREE.BoxGeometry(26, 13, 1.6)], ['', new THREE.BoxGeometry(20, 10, 0.5).translate(0, 0, 1.05)], ['', new THREE.BoxGeometry(25, 11, 6).translate(0, 0, 4.3)]]);
+    assert.equal(bitsOf(wide.geo, wide.solids, 0).bits.length, 0, 'full-width body must not emit button');
+    const sliver = mkNamed([['', new THREE.BoxGeometry(40, 20, 1.6)], ['', new THREE.BoxGeometry(30, 15, 0.5).translate(0, 0, 1.05)], ['', new THREE.BoxGeometry(20, 0.8, 3).translate(0, 0, 2.8)]]);
+    assert.equal(bitsOf(sliver.geo, sliver.solids, 0).bits.length, 0, 'high-aspect thin sliver must not emit button'); }
+  console.log('ok  false-bits: G1 tact boundary, G3 micShaped, stepped shape-button, wide/sliver reject, saved link idx');
+}
+if (process.argv.includes('--falsebits')) { falseBitsTests(); console.log('all falsebits checks passed'); process.exit(0); }
 async function wallplaceTests() {
   const from = mark();
   const { registerHooks } = await import('node:module');
@@ -4767,5 +4840,6 @@ console.log(`ok  hardware: a controller and jack seat on every flat board (${Obj
     assert.ok(hmHit < 1e-3, `THT HDMI 20x10 plug centred on metal shell hit built body: ${hmHit.toFixed(2)} mm³`); }
   release(from);
   console.log('ok  box-ports: USB-only, two-socket, built Metro wall, round board, touchscreen + overhanging-glass USB, slide switch, remeasureBits, rulings A-E, USB-C nose'); }
+falseBitsTests();
 await wallplaceTests();
 console.log('all checks passed');

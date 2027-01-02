@@ -191,7 +191,7 @@ function place(name: string, mesh: THREE.Mesh, { port = 0, loose = false, side =
   }
   dropdown(hole); dropdown(where);
   if (headers) setHeaders(q, true);                                  // a link's choices: headers back on, then the openings it turned off
-  q.bits?.forEach((b, i) => { if (isBitOff(off, i)) b.on = false; });
+  q.bits?.forEach((b, i) => { if (isBitOff(off, b.idx ?? i)) b.on = false; });
   showBits();
   li.onclick = () => select(q);
   x.onclick = e => { e.stopPropagation(); q.drop(); };
