@@ -221,7 +221,21 @@ function falseBitsTests() {
     assert.equal(bitsOf(wide.geo, wide.solids, wBat.port ?? 0, !!wBat.bare, !!wBat.own, !!wBat.keepBits).bits.length, 0, 'battery holder may close');
     const wConn = wants('DE9_Header_Horizontal_PTH', wide.geo);
     assert.equal(!!wConn.keepBits, false, 'bare connector must not set keepBits'); }
-  console.log('ok  false-bits: G1 tact boundary, G3 micShaped, stepped shape-button, wide/sliver reject, saved link idx, A1/A2/A3');
+  // 8. MP34DT family MEMS mic kept by name (Arduino Nicla Vision MP34DT06J, 3x4x1) while unnamed 3x4x1 crystal stays dropped; 12 gas/CO2/dust/air sensors keepBits
+  { const { geo, solids } = mkNamed([
+      ['Board', new THREE.BoxGeometry(22.86, 22.86, 1.6)],
+      ['MP34DT06J', new THREE.BoxGeometry(3.0, 4.0, 1.0).translate(5, 0, 1.3)],
+      ['', new THREE.BoxGeometry(3.0, 4.0, 1.0).translate(-5, 0, 1.3)],
+    ]);
+    const f = bitsOf(geo, solids, 0);
+    assert.equal(f.bits.length, 1, `expected only MP34DT06J mic, got ${f.bits.length}`);
+    assert.equal(f.bits[0].kind, 'mic');
+    assert.equal(f.bits[0].idx, undefined, 'MP34DT06J at index 0 keeps index 0');
+    const g = new THREE.BoxGeometry(20, 20, 1.6);
+    for (const nm of ['5187 SCD-40 C02 Sensor', 'SCD4x', 'SEN5x', '5964 SEN5X Adapter Breakout', 'SPS30', 'PMS7003', 'BME680', '3660 BME680', '5046 BME688 Sensor', '5606 ENS160 Sensor', 'Arduino Nicla Sense Me', 'Arduino Nicla Sense Env']) {
+      assert.equal(wants(nm, g).keepBits, true, `${nm} must set keepBits`);
+    } }
+  console.log('ok  false-bits: G1 tact boundary, G3 micShaped, stepped shape-button, wide/sliver reject, saved link idx, A1/A2/A3, MP34DT + gas sensors');
 }
 if (process.argv.includes('--falsebits')) { falseBitsTests(); console.log('all falsebits checks passed'); process.exit(0); }
 async function wallplaceTests() {

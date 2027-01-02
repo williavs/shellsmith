@@ -63,7 +63,7 @@ function socketWall(geo: THREE.BufferGeometry, w: Spot) {
   return socks.length ? (socks.find(b => b.what === 'USB-C' || b.what === 'micro-USB') ?? socks[0]).wall : undefined;
 }
 /** Bare switches (DIP, rotary, toggle, push, key switches) and gas / CO2 sensors must reach the outside: keep their openings as on 688ae13. */
-const KEEP_OPEN_RE = /^sw_wurth_ws-(?:dit[uv]|rstv|totv|pbtl)|^sw_(?:cherry_mx|mx_pcb|kailh_choc)|^kailh_choc$|^pg1350$|^choc v[12]\b|^mx silent\b|\b(?:scd30|scd4\d|stc31|stcc4|pmsa003i?|bmv080|gp2y10\w*|sgp\d\d|ccs811|co2|gas.?sensor)\b/i;
+const KEEP_OPEN_RE = /^sw_wurth_ws-(?:dit[uv]|rstv|totv|pbtl)|^sw_(?:cherry_mx|mx_pcb|kailh_choc)|^kailh_choc$|^pg1350$|^choc v[12]\b|^mx silent\b|\b(?:scd30|scd-?4[\dx]|sen5[\dx]|sps30|stc31|stcc4|pmsa003i?|pms7003|bmv080|bme68[08]|ens160|gp2y10\w*|sgp\d\d|ccs811|c[o0]2|gas.?sensor|nicla sense (?:me|env))\b/i;
 /** What a part wants by its kind: its opening, or that it stands up through the top. A socket's end and a knob's stem are read off its
  *  shape; a knob is also turned stem up, whichever way its file was drawn. */
 export function wants(name: string, geo: THREE.BufferGeometry): Spot {
@@ -122,7 +122,7 @@ const BIT_RULES: [Bit['kind'], RegExp][] = [
   ['button', /btn|button|(?:^|[^a-z])tact|kmr|evq|6mm_smt|skrp|pts\d|sw_?push/i],
   ['switch', /^(?!.*sw_dip).*(?:spdt|slide|ss-?12|js20|mss)/i],
   ['light', /led|neopixel|ws2812|sk6812|apa102/i],
-  ['mic', /\b(?:mics?|microphone)\b|ics-?4|sph0|spk0|inmp|mems/i],
+  ['mic', /\b(?:mics?|microphone)\b|ics-?4|sph0|spk0|inmp|mems|mp34dt/i],
   ['sensor', /\bals\b|als-|ldr|pt26|photo|vcnl|apds/i],
   ['sound', /buzzer|speaker/i],
 ];
